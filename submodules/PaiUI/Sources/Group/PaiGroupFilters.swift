@@ -34,7 +34,7 @@ struct PaiGroupFilters: View {
     }
 }
 
-/// One chip: it bounces when pressed, its unread count pops in and out.
+/// One chip: it squashes when pressed, its unread count pops in and out and bumps each time it grows.
 @available(iOS 16.0, *)
 private struct PaiFilterChip: View {
     let title: String
@@ -44,15 +44,16 @@ private struct PaiFilterChip: View {
     let on: Bool
     let toggle: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var bump = false
+    @State private var presses = 0
+    /// How many times the count grew while shown, and the count last seen.
+    @State private var growths = 0
+    @State private var seen = 0
 
     var body: some View {
         Button {
             UISelectionFeedbackGenerator().selectionChanged()
             toggle()
-            guard !reduceMotion else { return }
-            bump = true
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.45)) { bump = false }
+            presses += 1
         } label: {
             HStack(spacing: 6) {
                 if let agent {
@@ -72,6 +73,7 @@ private struct PaiFilterChip: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Color.accentColor, in: Capsule())
+                        .modifier(PaiBump(trigger: growths, scale: 1.25))
                         .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                 }
             }
@@ -81,10 +83,38 @@ private struct PaiFilterChip: View {
             .background(on ? Color.accentColor.opacity(0.16) : Color(.tertiarySystemFill), in: Capsule())
             .overlay(Capsule().stroke(on ? Color.accentColor.opacity(0.45) : .clear, lineWidth: 1))
             .foregroundStyle(on ? Color.primary : Color.secondary)
-            .scaleEffect(bump ? 0.88 : 1)
+            .modifier(PaiBump(trigger: presses, scale: 0.88))
             .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.6), value: unread)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
+        .onAppear { seen = unread }
+        .onChange(of: unread) { now in
+            if now > seen { growths += 1 }
+            seen = now
+        }
+    }
+}
+
+/// A short bump each time `trigger` changes: out to `scale` and sprung back; with Reduce Motion a brief fade instead.
+@available(iOS 16.0, *)
+private struct PaiBump: ViewModifier {
+    let trigger: Int
+    let scale: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var out = false
+
+    private static let outFor: TimeInterval = 0.12
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(out && !reduceMotion ? scale : 1)
+            .opacity(out && reduceMotion ? 0.45 : 1)
+            .onChange(of: trigger) { _ in
+                withAnimation(.easeOut(duration: Self.outFor)) { out = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.outFor) {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.5)) { out = false }
+                }
+            }
     }
 }
