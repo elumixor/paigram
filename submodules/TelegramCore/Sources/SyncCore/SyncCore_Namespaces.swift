@@ -178,8 +178,8 @@ public struct Namespaces {
         public static let archive = PeerGroupId(rawValue: 1)
         /// Every email chat, behind one row in the chat list. Local: Telegram's server has no such folder.
         public static let email = PeerGroupId(rawValue: 2)
-        /// Where an earlier Paigram kept pai's agents' chats, behind a "pai" row. Agents have no chats now (their
-        /// topics in the pai bot's chat are), so it stays empty; reserved so a database that held them stays quiet.
+        /// Where an earlier Paigram kept pai's agents' chats, behind a "pai" row. Agents have no chats now (they talk
+        /// in the app's group chat), so it stays empty; reserved so a database that held them stays quiet.
         public static let pai = PeerGroupId(rawValue: 3)
     }
 }

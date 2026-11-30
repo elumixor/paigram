@@ -31,8 +31,10 @@ public struct PaiAgentsState: Codable, Equatable {
     public var agents: [PaiAgentInfo]
     /// The agent chats an earlier build kept on the device (local history under a "pai" row) are cleared.
     public var cleared: Bool?
+    /// pai's log rows the 0.4.3-0.4.5 builds stored in the pai bot's forum topics are cleared (`clearPaiBotLog`).
+    public var botLogCleared: Bool?
 
-    public static let empty = PaiAgentsState(agents: [], cleared: nil)
+    public static let empty = PaiAgentsState(agents: [], cleared: nil, botLogCleared: nil)
 
     public func agent(slug: String) -> PaiAgentInfo? {
         return self.agents.first(where: { $0.slug == slug })
@@ -103,7 +105,32 @@ func clearPaiAgentChat(transaction: Transaction, slug: String) {
     }
 }
 
-/// The agents the app read from pai (`/agents`): agent peers made or updated; the agent chats an earlier build kept go, once.
+/// pai's log rows the 0.4.3-0.4.5 builds stored in the pai bot's forum topics: `Box` messages in a Telegram user's
+/// chat, which no other build ever wrote there. The bot's peer is not kept any more, so every user chat in the chat
+/// lists holding any loses them, with the topics' history holes.
+func clearPaiBotLog(transaction: Transaction) {
+    for groupId in [PeerGroupId.root, Namespaces.PeerGroup.archive] {
+        for peer in transaction.getChatListPeers(groupId: groupId, filterPredicate: nil, additionalFilter: nil) where peer.id.namespace == Namespaces.Peer.CloudUser {
+            guard transaction.getTopPeerMessageId(peerId: peer.id, namespace: Namespaces.Message.Box) != nil else {
+                continue
+            }
+            var threads = Set<Int64>()
+            transaction.withAllMessages(peerId: peer.id, namespace: Namespaces.Message.Box) { message in
+                if let threadId = message.threadId {
+                    threads.insert(threadId)
+                }
+                return true
+            }
+            transaction.clearHistory(peer.id, threadId: nil, minTimestamp: nil, maxTimestamp: nil, namespaces: .just([Namespaces.Message.Box]), forEachMedia: nil)
+            for threadId in threads {
+                transaction.removeHole(peerId: peer.id, threadId: threadId, namespace: Namespaces.Message.Box, space: .everywhere, range: 1 ... Int32.max - 1)
+            }
+        }
+    }
+}
+
+/// The agents the app read from pai (`/agents`): agent peers made or updated; what earlier builds kept on the device
+/// (agent chats, the bot topics' log) goes, once.
 func updatePaiAgents(postbox: Postbox, agents: [PaiAgentInfo]) -> Signal<Void, NoError> {
     return postbox.transaction { transaction -> Void in
         let previous = currentPaiAgentsState(transaction: transaction)
@@ -113,6 +140,10 @@ func updatePaiAgents(postbox: Postbox, agents: [PaiAgentInfo]) -> Signal<Void, N
                 clearPaiAgentChat(transaction: transaction, slug: slug)
             }
             state.cleared = true
+        }
+        if state.botLogCleared != true {
+            clearPaiBotLog(transaction: transaction)
+            state.botLogCleared = true
         }
         if state.agents != agents {
             for agent in agents {
