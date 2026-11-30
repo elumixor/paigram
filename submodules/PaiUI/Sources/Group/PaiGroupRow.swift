@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// One row of the group chat, by what it is: an event as a service pill, his message on the right, an agent's on the
-/// left with its face beside the last of a run, as words (its name in its hue inside the first bubble, `PaiAgentColor`)
+/// left with its face under the last of a run, as words (its name in its hue inside the first bubble, `PaiAgentColor`)
 /// or, under its name, an ask, a connector card, a passkey change card, a draft or a call's card.
 @available(iOS 16.0, *)
 struct PaiGroupRow: View {
@@ -44,19 +44,9 @@ struct PaiGroupRow: View {
         return row.from
     }
 
+    /// The bubble takes the row's whole width, the face under the last of a run.
     private var agentRow: some View {
-        HStack(alignment: .bottom, spacing: 2) {
-            Group {
-                if place.last {
-                    Button { if let agent { openProfile(agent.slug) } } label: {
-                        AgentFace(who: agent.map(AgentFace.Who.of) ?? .init(slug: row.from, name: name, avatar: nil), size: Self.face)
-                    }
-                    .buttonStyle(PaiPressStyle())
-                } else {
-                    Color.clear
-                }
-            }
-            .frame(width: Self.face, height: Self.face)
+        HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
                 if place.first, !PaiGroupItems.isWords(row) {
                     Text(name)
@@ -67,6 +57,12 @@ struct PaiGroupRow: View {
                         .padding(.leading, 6)
                 }
                 content
+                if place.last {
+                    Button { if let agent { openProfile(agent.slug) } } label: {
+                        AgentFace(who: agent.map(AgentFace.Who.of) ?? .init(slug: row.from, name: name, avatar: nil), size: Self.face)
+                    }
+                    .buttonStyle(PaiPressStyle())
+                }
             }
             Spacer(minLength: 36)
         }
