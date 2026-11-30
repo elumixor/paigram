@@ -40,9 +40,15 @@ open class PaiHostedController: ViewController {
         self.presentationDataDisposable?.dispose()
     }
 
-    /// Subclasses hand over the screen once; it is themed, placed, and told about the insets from then on.
-    public func host<Content: View>(_ view: Content) {
-        self.hosting = UIHostingController(rootView: view.environmentObject(self.insets))
+    /// Subclasses hand over the screen once; it is themed, placed, and told about the insets from then on. A screen
+    /// that stands its bottom on `insets.bottom` (the keyboard included) turns SwiftUI's own keyboard avoidance off:
+    /// both at once lifted the whole screen and left a gap over the keyboard.
+    public func host<Content: View>(_ view: Content, placesOverKeyboard: Bool = false) {
+        let hosting = UIHostingController(rootView: view.environmentObject(self.insets))
+        if placesOverKeyboard, #available(iOS 16.4, *) {
+            hosting.safeAreaRegions = .container
+        }
+        self.hosting = hosting
         self.applyTheme()
     }
 

@@ -64,7 +64,7 @@ final class PaiGroupChatController: PaiHostedController {
             PaiLookedChat(look: look) {
                 PaiGroupChatView(store: PaiHost.store, chat: chat, back: back, openProfile: profile, openChange: change)
             }
-        })
+        }, placesOverKeyboard: true)
     }
 
     required init(coder aDecoder: NSCoder) {

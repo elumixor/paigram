@@ -39,7 +39,6 @@ struct PaiGroupChatView: View {
             PaiGroupComposer(chat: chat, replyTo: $replyTo)
                 .padding(.bottom, insets.bottom)
         }
-        .ignoresSafeArea(.keyboard)
         .environment(\.openURL, OpenURLAction { url in
             guard let link = PaiLink(url) else { return .systemAction }
             chat.open(agents: link.agents, message: link.message)
