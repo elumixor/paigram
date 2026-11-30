@@ -1,15 +1,6 @@
 import AVKit
 import SwiftUI
 
-@available(iOS 16.0, *)
-extension AgentFace.Who {
-    /// The face of an agent by its slug, from the list the chat keeps.
-    static func of(_ slug: String) -> AgentFace.Who {
-        let agent = PaiChat.agent(slug)
-        return AgentFace.Who(slug: slug, name: agent?.name ?? slug, avatar: agent?.avatar)
-    }
-}
-
 /// A phone button that calls an agent; borderless, so it works inside list rows and links.
 @available(iOS 16.0, *)
 struct PaiCallButton: View {

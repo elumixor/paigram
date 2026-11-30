@@ -1,7 +1,8 @@
 import SwiftUI
 import SwiftSignalKit
 
-/// An agent's portrait in a circle, its initials on its colour until the portrait loads.
+/// An agent's portrait in a circle, its initials on its colour until the portrait loads; who it is (`Who.of`), and
+/// up to three of them overlapping (`PaiFaceStack`).
 @available(iOS 16.0, *)
 struct AgentFace: View {
     struct Who: Equatable {
@@ -30,5 +31,37 @@ struct AgentFace: View {
                 let _ = PaiAvatars.image(url).start(next: { continuation.resume(returning: $0) })
             }
         }
+    }
+}
+
+/// Up to three faces overlapping, the first on top; a lone face for one agent.
+@available(iOS 16.0, *)
+struct PaiFaceStack: View {
+    let agents: [PaiAgent]
+    let size: CGFloat
+
+    var body: some View {
+        let face = agents.count > 1 ? size * 0.72 : size
+        ZStack(alignment: .leading) {
+            ForEach(Array(agents.enumerated().reversed()), id: \.element.slug) { index, agent in
+                AgentFace(who: .of(agent), size: face)
+                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
+                    .offset(x: CGFloat(index) * face * 0.45)
+            }
+        }
+        .frame(width: agents.isEmpty ? size : face + CGFloat(max(0, agents.count - 1)) * face * 0.45, height: size, alignment: .leading)
+    }
+}
+
+@available(iOS 16.0, *)
+extension AgentFace.Who {
+    /// An agent's face, its portrait at its absolute address.
+    static func of(_ agent: PaiAgent) -> AgentFace.Who {
+        AgentFace.Who(slug: agent.slug, name: agent.name, avatar: PaiAvatars.address(agent.avatar))
+    }
+
+    /// The face of an agent by its slug, from the list the chat keeps; its initials when the list does not have it.
+    static func of(_ slug: String) -> AgentFace.Who {
+        PaiChat.agent(slug).map(of) ?? AgentFace.Who(slug: slug, name: slug, avatar: nil)
     }
 }

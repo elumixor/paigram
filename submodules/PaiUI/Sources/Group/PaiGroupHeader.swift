@@ -68,30 +68,3 @@ struct PaiGroupHeader: View {
         .onReceive(NotificationCenter.default.publisher(for: PaiChat.needsChanged)) { _ in store.objectWillChange.send() }
     }
 }
-
-/// Up to three faces overlapping, the first on top; a lone face for one agent.
-@available(iOS 16.0, *)
-struct PaiFaceStack: View {
-    let agents: [PaiAgent]
-    let size: CGFloat
-
-    var body: some View {
-        let face = agents.count > 1 ? size * 0.72 : size
-        ZStack(alignment: .leading) {
-            ForEach(Array(agents.enumerated().reversed()), id: \.element.slug) { index, agent in
-                AgentFace(who: .of(agent), size: face)
-                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
-                    .offset(x: CGFloat(index) * face * 0.45)
-            }
-        }
-        .frame(width: agents.isEmpty ? size : face + CGFloat(max(0, agents.count - 1)) * face * 0.45, height: size, alignment: .leading)
-    }
-}
-
-@available(iOS 16.0, *)
-extension AgentFace.Who {
-    /// An agent's face, its portrait at its absolute address.
-    static func of(_ agent: PaiAgent) -> AgentFace.Who {
-        AgentFace.Who(slug: agent.slug, name: agent.name, avatar: PaiAvatars.address(agent.avatar))
-    }
-}
