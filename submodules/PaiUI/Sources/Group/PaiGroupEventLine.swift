@@ -1,14 +1,14 @@
 import SwiftUI
 
-/// An event (an agent made or closed, a routine fired, an item came in) as one quiet centred line with its icon:
-/// the headline when the box wrote one, else the row's first line.
+/// An event (an agent made or closed, a routine fired, an item came in) as one quiet centred line with its icon (the
+/// box's, a bell when it names none): the headline when the box wrote one, else the row's first line.
 @available(iOS 16.0, *)
 struct PaiGroupEventLine: View {
     let row: PaiLogMessage
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: PaiEventIcon.symbol(event: row.meta.event, icon: row.meta.icon)).font(.caption2.weight(.semibold))
+            Image(systemName: row.icon ?? "bell").font(.caption2.weight(.semibold))
             Text(row.meta.headline?.paiNonEmpty ?? row.firstLine).font(.caption).lineLimit(2).multilineTextAlignment(.center)
         }
         .foregroundStyle(.secondary)

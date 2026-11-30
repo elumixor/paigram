@@ -128,20 +128,6 @@ public struct PaiRoutine: Codable, Identifiable, Equatable {
     public var isScheduled: Bool { !schedule.isEmpty }
 }
 
-/// A plain thread an agent started, listed under it in the tree.
-public struct PaiAgentThread: Codable, Identifiable, Equatable {
-    public let sessionId: String
-    public let shortId: String
-    public let title: String
-    public let project: String?
-    public let state: String
-    public let lastActivity: Double
-    public let costUsd: Double?
-
-    public var id: String { sessionId }
-    public var isRunning: Bool { state == "busy" || state == "starting" }
-}
-
 /// One event of the SSE stream; `payload` is decoded per `kind` by the consumer.
 public struct PaiEvent: Decodable {
     /// First on every (re)connect of the stream: a client catches up on what it missed while away.
@@ -286,20 +272,15 @@ public struct PaiHealth: Decodable {
 public struct PaiAgent: Codable, Identifiable, Equatable {
     public let slug: String
     public let name: String
-    /// orchestrator (pai), standing, sub, service.
+    /// root, sub.
     public let kind: String
     public let parent: String?
     public let brief: String?
     /// idle, queued, working, waiting, closed.
     public let status: String?
-    public let turnsToday: Int?
     public let costUsd: Double?
     public let lastActive: Double?
-    public let depth: Int?
-    public let breadcrumb: String?
     public let openTasks: Int?
-    public let queued: Int?
-    public var threads: [PaiAgentThread]? = nil
     /// Its session now, when it has one: pai's tells whether pai itself is mid-turn.
     public var session: SessionState? = nil
     /// Portrait, public (`/avatars/` needs no token); nil draws initials.
@@ -314,8 +295,6 @@ public struct PaiAgent: Codable, Identifiable, Equatable {
     public var keepPage: String? = nil
     /// What it is for, in a line (the server's `goalOf`: the brief's Goal, else its outcome, page title or role).
     public var goal: String? = nil
-    /// How many dev sessions it waits on run or stalled now.
-    public var dev: DevCounts? = nil
     /// Its current session, the one its chat talks to; its session events end an optimistic busy.
     public var sessionId: String? = nil
     /// When each of its words to him past his read mark in its chat was written (ms), for the unread count.
@@ -323,11 +302,6 @@ public struct PaiAgent: Codable, Identifiable, Equatable {
 
     public struct SessionState: Codable, Equatable {
         public let state: String
-    }
-
-    public struct DevCounts: Codable, Equatable {
-        public let running: Int?
-        public let stalled: Int?
     }
 
     public var id: String { slug }
@@ -398,7 +372,6 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
         }
 
         public var event: String?
-        public var icon: String?
         public var askId: Int?
         public var options: [String]?
         public var priority: String?
@@ -418,6 +391,8 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
         public var engine: String?
         public var headline: String?
         public var reached: Reached?
+        /// His message: the filter chips he had on when he sent it, so it stays in that view whoever took it.
+        public var showing: [String]?
         public var route: Route?
         public var card: Card?
         public var draftId: Int?
@@ -436,7 +411,6 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             func field<T: Decodable>(_ key: CodingKeys) -> T? { (try? c.decodeIfPresent(T.self, forKey: key)) ?? nil }
             event = field(.event)
-            icon = field(.icon)
             askId = field(.askId)
             options = field(.options)
             priority = field(.priority)
@@ -453,6 +427,7 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
             engine = field(.engine)
             headline = field(.headline)
             reached = field(.reached)
+            showing = field(.showing)
             route = field(.route)
             card = field(.card)
             draftId = field(.draftId)
@@ -473,8 +448,10 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
     public let body: String
     public var meta: Meta
     public let createdAt: Double
+    /// An event row's SF Symbol, drawn by the box from pai's one table (`EVENT_ICONS`); nil for any other row.
+    public let icon: String?
 
-    public init(id: Int, from: String, to: String, kind: String, body: String, meta: Meta = Meta(), createdAt: Double) {
+    public init(id: Int, from: String, to: String, kind: String, body: String, meta: Meta = Meta(), createdAt: Double, icon: String? = nil) {
         self.id = id
         self.from = from
         self.to = to
@@ -482,6 +459,7 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
         self.body = body
         self.meta = meta
         self.createdAt = createdAt
+        self.icon = icon
     }
 
     public init(from decoder: Decoder) throws {
@@ -493,6 +471,7 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
         body = (try? c.decodeIfPresent(String.self, forKey: .body)) ?? ""
         meta = (try? c.decodeIfPresent(Meta.self, forKey: .meta)) ?? Meta()
         createdAt = (try? c.decodeIfPresent(Double.self, forKey: .createdAt)) ?? 0
+        icon = try? c.decodeIfPresent(String.self, forKey: .icon)
     }
 
     public var date: Date { Date(timeIntervalSince1970: createdAt / 1000) }

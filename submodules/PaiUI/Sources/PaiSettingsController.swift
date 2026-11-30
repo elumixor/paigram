@@ -187,7 +187,7 @@ struct SettingsView: View {
 }
 
 /// The "Transcribe calls" switch: on (the default), every 1:1 Telegram call is recorded from the moment it connects
-/// and sent to pai, which posts the transcript to the General chat.
+/// and sent to pai, which posts its summary and transcript in the root agent's chat (the group chat).
 @available(iOS 16.0, *)
 struct PaiCallsSection: View {
     @State private var transcribe = CallRecordingSettings.isEnabled

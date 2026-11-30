@@ -1,9 +1,9 @@
 import Foundation
 import UIKit
 
-/// The Pai row at the top of the chat list, where the bot's chat used to be: the faces of the agents with something
-/// new (else the latest active), "Pai" with the count of their words he has not read, and under it what waits on him
-/// and the group chat's last line. A tap opens the group chat.
+/// The Pai row at the top of the chat list: the faces of the agents with something new (else the latest active), "Pai"
+/// with the count of their words he has not read, and under it what waits on him and the group chat's last line. A
+/// tap opens the group chat.
 public enum PaiGroupEntry {
     public struct Notice: Equatable {
         public let title: String

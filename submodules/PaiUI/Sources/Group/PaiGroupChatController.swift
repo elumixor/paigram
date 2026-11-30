@@ -7,8 +7,7 @@ import SwiftUI
 import TelegramCore
 import UIKit
 
-/// The group chat with every agent, where the pai bot's chat used to be: pushed from the chat list's Pai row, an
-/// agent's profile, a widget link or a push.
+/// The group chat with every agent: pushed from the chat list's Pai row, an agent's profile, a widget link or a push.
 public enum PaiGroupChat {
     /// The group chat on screen, asked whether it shows an agent's rows. Main thread only.
     fileprivate static var onScreen: ((String) -> Bool)?
