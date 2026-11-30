@@ -67,19 +67,7 @@ struct PaiGroupAgentBubble: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !row.body.isEmpty || lead != nil {
-                PaiBubble(incoming: true, place: place) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if place.first {
-                            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(PaiAgentColor.name(row.from))
-                        }
-                        if let lead { PaiTurnLead(tools: lead) }
-                        if !row.body.isEmpty { MarkdownView(text: row.body) }
-                        PaiBubbleTime(date: row.date, color: look.incoming.secondary).frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    .foregroundStyle(look.incoming.text)
-                    .tint(look.incoming.link)
-                }
-                .contextMenu { PaiBubbleMenu(text: row.body, reply: reply) }
+                words.modifier(PaiBubbleMenu(text: row.body, reply: reply, preview: words))
             }
             ForEach(row.meta.artifacts?.filter(\.isDrawable).prefix(PaiArtifact.maxPerMessage).map { $0 } ?? [], id: \.file) { artifact in
                 PaiGroupArtifact(artifact: artifact)
@@ -87,6 +75,21 @@ struct PaiGroupAgentBubble: View {
             if !row.blockPictures.isEmpty {
                 PaiGroupBlocks(paths: row.blockPictures)
             }
+        }
+    }
+
+    private var words: some View {
+        PaiBubble(incoming: true, place: place) {
+            VStack(alignment: .leading, spacing: 4) {
+                if place.first {
+                    Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(PaiAgentColor.name(row.from))
+                }
+                if let lead { PaiTurnLead(tools: lead) }
+                if !row.body.isEmpty { MarkdownView(text: row.body) }
+                PaiBubbleTime(date: row.date, color: look.incoming.secondary).frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .foregroundStyle(look.incoming.text)
+            .tint(look.incoming.link)
         }
     }
 }
@@ -106,10 +109,7 @@ struct PaiGroupMyBubble: View {
                 PaiImageStrip(paths: images.map { "/attachments/\($0)" })
             }
             if !row.body.isEmpty || row.meta.quote != nil || !(row.meta.files ?? []).isEmpty {
-                PaiMyWords(text: row.body, quote: row.meta.quote, files: (row.meta.files ?? []).map(\.name), place: place) {
-                    PaiBubbleTime(date: row.date, color: $0)
-                }
-                .contextMenu { PaiBubbleMenu(text: row.body, reply: reply) }
+                words.modifier(PaiBubbleMenu(text: row.body, reply: reply, preview: words))
             }
             HStack(spacing: 6) {
                 if let route = row.meta.route, route.session != nil {
@@ -119,6 +119,12 @@ struct PaiGroupMyBubble: View {
                     PaiReachedChip(reached: reached, store: store)
                 }
             }
+        }
+    }
+
+    private var words: some View {
+        PaiMyWords(text: row.body, quote: row.meta.quote, files: (row.meta.files ?? []).map(\.name), place: place) {
+            PaiBubbleTime(date: row.date, color: $0)
         }
     }
 }
@@ -233,14 +239,29 @@ struct PaiQuote: View {
     }
 }
 
-/// A bubble's long press: copy its words, or answer it.
+/// A bubble's long press: copy its words, or answer it. The preview is the bubble drawn afresh at its size on screen:
+/// the list is drawn upside down (`PaiGroupChatView`), and the system's own preview took the row's flip without the
+/// list's, so it showed the bubble mirrored and folded it through zero height on the way back.
 @available(iOS 16.0, *)
-private struct PaiBubbleMenu: View {
+private struct PaiBubbleMenu<Preview: View>: ViewModifier {
     let text: String
     let reply: () -> Void
+    let preview: Preview
+    @State private var size: CGSize = .zero
+    @Environment(\.paiLook) private var look
 
-    var body: some View {
-        Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
-        Button(action: reply) { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+    func body(content: Content) -> some View {
+        content
+            .background(GeometryReader { proxy in
+                Color.clear
+                    .onAppear { size = proxy.size }
+                    .onChange(of: proxy.size) { size = $0 }
+            })
+            .contextMenu {
+                Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                Button(action: reply) { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+            } preview: {
+                preview.frame(width: size.width, height: size.height).environment(\.paiLook, look)
+            }
     }
 }
