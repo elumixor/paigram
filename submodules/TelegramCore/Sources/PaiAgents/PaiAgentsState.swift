@@ -1,5 +1,6 @@
 import Foundation
 import Postbox
+import SwiftSignalKit
 
 /// One of pai's agents as the app knows it from `/agents`; the app hands the list over (`TelegramEngine.PaiAgents.update`),
 /// so TelegramCore never reads that route itself.
@@ -11,35 +12,27 @@ public struct PaiAgentInfo: Codable, Equatable {
     /// An absolute address of the agent's portrait, set once the app stored it at `paiAgentAvatarResource(url:)`.
     public let avatar: String?
     public let parent: String?
-    /// The pai bot's forum topic the agent talks in: its chat.
-    public let threadId: Int64?
     /// Closed or done.
     public let closed: Bool
 
-    public init(slug: String, name: String, role: String?, avatar: String?, parent: String?, threadId: Int64?, closed: Bool) {
+    public init(slug: String, name: String, role: String?, avatar: String?, parent: String?, closed: Bool) {
         self.slug = slug
         self.name = name
         self.role = role
         self.avatar = avatar
         self.parent = parent
-        self.threadId = threadId
         self.closed = closed
     }
 }
 
-/// What this device keeps of pai's agents: the agents (each a peer that is only an identity: portrait, name, role, for
-/// its profile), the bot whose forum topics are their chats, and the topics given a hole for pai's log from before
-/// the topic (`PaiTopicHistory.swift`).
+/// What this device keeps of pai's agents: the agents, each a peer that is only an identity (portrait, name, role)
+/// for its profile.
 public struct PaiAgentsState: Codable, Equatable {
     public var agents: [PaiAgentInfo]
-    /// The pai bot's peer.
-    public var botPeerId: Int64?
-    /// Topics given a `Box` hole for the agent's history older than the topic.
-    public var historyTopics: [Int64]?
     /// The agent chats an earlier build kept on the device (local history under a "pai" row) are cleared.
     public var cleared: Bool?
 
-    public static let empty = PaiAgentsState(agents: [], botPeerId: nil, historyTopics: nil, cleared: nil)
+    public static let empty = PaiAgentsState(agents: [], cleared: nil)
 
     public func agent(slug: String) -> PaiAgentInfo? {
         return self.agents.first(where: { $0.slug == slug })
@@ -47,10 +40,6 @@ public struct PaiAgentsState: Codable, Equatable {
 
     public func agent(peerId: PeerId) -> PaiAgentInfo? {
         return self.agents.first(where: { paiAgentPeerId(slug: $0.slug) == peerId })
-    }
-
-    public func agent(thread: Int64) -> PaiAgentInfo? {
-        return self.agents.first(where: { $0.threadId == thread })
     }
 }
 
@@ -69,7 +58,7 @@ func updatePaiAgentsState(transaction: Transaction, _ f: (PaiAgentsState) -> Pai
 private let paiAgentIdBase: Int64 = 1 << 52
 
 public extension PeerId {
-    /// One of pai's agents: a local user peer, its profile; its chat is its topic in the pai bot's chat.
+    /// One of pai's agents: a local user peer, its profile; its chat is the app's group chat.
     var isPaiAgent: Bool {
         return self.namespace == Namespaces.Peer.Email && self.id._internalGetInt64Value() >= paiAgentIdBase
     }
@@ -111,5 +100,28 @@ func clearPaiAgentChat(transaction: Transaction, slug: String) {
     if case .notIncluded = transaction.getPeerChatListInclusion(peerId) {
     } else {
         transaction.updatePeerChatListInclusion(peerId, inclusion: .notIncluded)
+    }
+}
+
+/// The agents the app read from pai (`/agents`): agent peers made or updated; the agent chats an earlier build kept go, once.
+func updatePaiAgents(postbox: Postbox, agents: [PaiAgentInfo]) -> Signal<Void, NoError> {
+    return postbox.transaction { transaction -> Void in
+        let previous = currentPaiAgentsState(transaction: transaction)
+        var state = previous
+        if state.cleared != true {
+            for slug in Set((state.agents + agents).map(\.slug)) {
+                clearPaiAgentChat(transaction: transaction, slug: slug)
+            }
+            state.cleared = true
+        }
+        if state.agents != agents {
+            for agent in agents {
+                storePaiAgentPeer(transaction: transaction, agent: agent)
+            }
+            state.agents = agents
+        }
+        if state != previous {
+            updatePaiAgentsState(transaction: transaction, { _ in state })
+        }
     }
 }

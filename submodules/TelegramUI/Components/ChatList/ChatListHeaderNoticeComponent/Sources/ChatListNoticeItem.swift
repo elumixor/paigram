@@ -105,6 +105,7 @@ final class ChatListNoticeItemNode: ItemListRevealOptionsItemNode {
     
     private var avatarNode: AvatarNode?
     private var avatarsNode: MergedAvatarsNode?
+    private var facesNode: ASImageNode?
     
     private var closeButton: HighlightableButtonNode?
     
@@ -180,6 +181,8 @@ final class ChatListNoticeItemNode: ItemListRevealOptionsItemNode {
             let textString: NSAttributedString
             var avatarPeer: EnginePeer?
             var avatarPeers: [EnginePeer] = []
+            var faces: UIImage?
+            var textLines = 10
             
             var okButtonLayout: (TextNodeLayout, () -> TextNode)?
             var cancelButtonLayout: (TextNodeLayout, () -> TextNode)?
@@ -346,9 +349,15 @@ final class ChatListNoticeItemNode: ItemListRevealOptionsItemNode {
             case .accountFreeze:
                 titleString = NSAttributedString(string: item.strings.ChatList_FrozenAccount_Title, font: titleFont, textColor: item.theme.list.itemDestructiveColor)
                 textString = NSAttributedString(string: item.strings.ChatList_FrozenAccount_Text, font: smallTextFont, textColor: item.theme.rootController.navigationBar.secondaryTextColor)
-            case let .paiNeeds(count, text):
-                titleString = NSAttributedString(string: count == 1 ? "1 decision waiting" : "\(count) decisions waiting", font: titleFont, textColor: item.theme.list.itemAccentColor.cgColor.alpha >= 0.5 ? item.theme.list.itemAccentColor : item.theme.list.itemPrimaryTextColor)
+            case let .pai(title, text, unread, facesImage):
+                let attributedTitle = NSMutableAttributedString(attributedString: NSAttributedString(string: title, font: titleBoldFont, textColor: item.theme.rootController.navigationBar.primaryTextColor))
+                if unread > 0 {
+                    attributedTitle.append(NSAttributedString(string: " · \(unread) new", font: titleFont, textColor: item.theme.rootController.navigationBar.accentTextColor))
+                }
+                titleString = attributedTitle
                 textString = NSAttributedString(string: text, font: smallTextFont, textColor: item.theme.rootController.navigationBar.secondaryTextColor)
+                faces = facesImage
+                textLines = 2
             case let .link(_, _, title, subtitle):
                 titleString = stringWithAppliedEntities(title.string, entities: title.entities, baseColor: item.theme.list.itemPrimaryTextColor, linkColor: item.theme.list.itemAccentColor, baseFont: titleFont, linkFont: titleFont, boldFont: titleBoldFont, italicFont: titleItalicFont, boldItalicFont: titleBoldItalicFont, fixedFont: titleFont, blockQuoteFont: titleFont, message: nil)
                 textString = stringWithAppliedEntities(subtitle.string, entities: subtitle.entities, baseColor: item.theme.list.itemPrimaryTextColor, linkColor: item.theme.list.itemAccentColor, baseFont: textFont, linkFont: textFont, boldFont: textBoldFont, italicFont: textItalicFont, boldItalicFont: textBoldItalicFont, fixedFont: textFont, blockQuoteFont: textFont, message: nil)
@@ -361,11 +370,13 @@ final class ChatListNoticeItemNode: ItemListRevealOptionsItemNode {
             } else if let _ = avatarPeer {
                 let avatarsWidth: CGFloat = 40.0
                 leftInset += avatarsWidth + 6.0
+            } else if let faces {
+                leftInset += faces.size.width + 6.0
             }
             
             let titleLayout = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleString, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - titleRightInset, height: 100.0), alignment: alignment, lineSpacing: 0.18))
             
-            let textLayout = makeTextLayout(TextNodeLayoutArguments(attributedString: textString, maximumNumberOfLines: 10, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - rightInset, height: 100.0), alignment: alignment, lineSpacing: 0.18))
+            let textLayout = makeTextLayout(TextNodeLayoutArguments(attributedString: textString, maximumNumberOfLines: textLines, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - rightInset, height: 100.0), alignment: alignment, lineSpacing: 0.18))
             
             var contentSize = CGSize(width: params.width, height: verticalInset * 2.0 + titleLayout.0.size.height + textLayout.0.size.height)
             if let okButtonLayout {
@@ -440,6 +451,23 @@ final class ChatListNoticeItemNode: ItemListRevealOptionsItemNode {
                     } else if let avatarNode = strongSelf.avatarNode {
                         avatarNode.removeFromSupernode()
                         strongSelf.avatarNode = nil
+                    }
+                    
+                    if let faces {
+                        let facesNode: ASImageNode
+                        if let current = strongSelf.facesNode {
+                            facesNode = current
+                        } else {
+                            facesNode = ASImageNode()
+                            facesNode.isUserInteractionEnabled = false
+                            strongSelf.addSubnode(facesNode)
+                            strongSelf.facesNode = facesNode
+                        }
+                        facesNode.image = faces
+                        facesNode.frame = CGRect(origin: CGPoint(x: sideInset - 6.0, y: floor((layout.size.height - faces.size.height) / 2.0)), size: faces.size)
+                    } else if let facesNode = strongSelf.facesNode {
+                        facesNode.removeFromSupernode()
+                        strongSelf.facesNode = nil
                     }
                     
                     if let image = strongSelf.arrowNode.image {

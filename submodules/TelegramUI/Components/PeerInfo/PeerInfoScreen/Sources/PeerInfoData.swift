@@ -2589,8 +2589,9 @@ func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: CachedPeerData?, isOpe
         }
         var callsAvailable = false
         var videoCallsAvailable = false
-        // One of pai's agents: its chat is its topic of the pai bot's chat, and a call is pai's own voice call.
+        // One of pai's agents: Message opens the group chat filtered to it, and a call is pai's own voice call.
         if user.id.isPaiAgent {
+            result.append(.message)
             result.append(.call)
             return result
         }

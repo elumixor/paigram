@@ -1,12 +1,6 @@
 import Foundation
 import PaiPlaces
 
-public struct PaiTelegramInfo: Decodable {
-    public let botUsername: String
-    /// The forum topic pai's own chat is in.
-    public let mainThread: Int64?
-}
-
 public struct PaiClientError: LocalizedError {
     public let message: String
     public var errorDescription: String? { message }
@@ -34,7 +28,7 @@ public final class PaiClient {
     }
 
     private func token() throws -> String {
-        guard let token = PaiAuth.token else { throw PaiClientError(message: "Not signed in to pai: open pai's profile from its chat and sign in") }
+        guard let token = PaiAuth.token else { throw PaiClientError(message: "Not signed in to pai: open Pai and sign in") }
         return token
     }
 
@@ -83,97 +77,73 @@ public final class PaiClient {
         return data
     }
 
-    // MARK: Threads
+    // MARK: Agents and the group chat
 
     public func tasks() async throws -> PaiTasks { try await call(PaiTasks.self, "/tasks") }
-    public func projects() async throws -> [PaiProject] { try await call([PaiProject].self, "/projects") }
-
-    public func transcript(session id: String) async throws -> [PaiTranscriptMessage] {
-        try await call([PaiTranscriptMessage].self, "/transcript", query: ["session": id, "limit": "200"])
-    }
-
-    public func newThread(text: String, project: String?) async throws -> PaiSession {
-        var body: [String: Any] = ["title": "", "text": text]
-        if let project { body["project"] = project }
-        return try await call(PaiSession.self, "/task", method: "POST", body: body)
-    }
-
-    public func send(session id: String, text: String) async throws -> PaiSession {
-        try await call(PaiSession.self, "/send", method: "POST", body: ["id": id, "text": text])
-    }
-
-    public func answer(session id: String, text: String) async throws {
-        struct Answered: Decodable { let answered: Bool; let error: String? }
-        let result = try await call(Answered.self, "/answer", method: "POST", body: ["id": id, "text": text])
-        if !result.answered { throw PaiClientError(message: result.error ?? "No question is pending") }
-    }
-
-    public func stop(session id: String) async throws {
-        struct Ok: Decodable { let ok: Bool }
-        _ = try await call(Ok.self, "/stop", method: "POST", body: ["id": id])
-    }
-
-    public func allThreads() async throws -> [PaiThread] { try await call([PaiThread].self, "/threads/all", query: ["per": "50"]) }
-
-    /// A conversation held on disk becomes a live session; the bot gives it a topic.
-    public func adopt(session id: String, cwd: String, title: String) async throws -> PaiSession {
-        try await call(PaiSession.self, "/adopt", method: "POST", body: ["id": id, "cwd": cwd, "title": title])
-    }
-
-    public func telegramInfo() async throws -> PaiTelegramInfo { try await call(PaiTelegramInfo.self, "/m/telegram/info") }
-
-    /// A row of pai's log posted by the bot as real messages so it can be forwarded (Paigram's Forward on a topic's
-    /// history from before the topic): once per row, the same messages every time.
-    public func materialize(row id: Int) async throws -> PaiMaterialized {
-        try await call(PaiMaterialized.self, "/telegram/materialize", method: "POST", body: ["messageId": id])
-    }
-
-    // MARK: Agents
-
     public func agents() async throws -> [PaiAgent] { try await call([PaiAgent].self, "/agents") }
 
-    /// What an agent waits on now: its dev sessions' live state drives the strip's colour.
-    public func waiting(agent slug: String) async throws -> PaiWaitingOn { try await call(PaiWaitingOn.self, "/agents/\(slug)/waiting") }
-
-    /// One agent's chat, oldest first: the latest `limit` rows, or the ones after `after`.
-    public func messages(agent slug: String, after: Int? = nil, limit: Int = 100) async throws -> [PaiLogMessage] {
-        var query = ["agent": slug, "limit": String(limit)]
-        if let after { query["after"] = String(after) }
+    /// The group chat, oldest first: every row between him and the agents, narrowed to `agents` when any are given;
+    /// the newest `limit`, or the ones before the row `before`.
+    public func groupMessages(agents: [String], before: Int? = nil, limit: Int = 60) async throws -> [PaiLogMessage] {
+        var query = ["group": "1", "limit": String(limit)]
+        if !agents.isEmpty { query["agents"] = agents.joined(separator: ",") }
+        if let before { query["before"] = String(before) }
         return try await call([PaiLogMessage].self, "/messages", query: query)
     }
 
-    /// The user writes to an agent directly; pai is told.
-    public func message(agent slug: String, text: String) async throws {
-        _ = try await call(JSONValue.self, "/agents/\(slug)/message", method: "POST", body: ["text": text])
+    /// His message in the group chat (`POST /group/message`): the box picks who acts; what it replies to and the
+    /// agents he is looking at are context only. Pictures and files go as base64 (`Upload`). Answers his row.
+    public func sendGroup(text: String, uploads: [PaiUpload], replyTo: Int?, showing: [String]) async throws -> PaiLogMessage {
+        var body: [String: Any] = ["text": text, "showing": showing]
+        let images = uploads.filter(\.isImage).map(\.json)
+        let files = uploads.filter { !$0.isImage }.map(\.json)
+        if !images.isEmpty { body["images"] = images }
+        if !files.isEmpty { body["files"] = files }
+        if let replyTo { body["replyTo"] = replyTo }
+        return try await call(PaiLogMessage.self, "/group/message", method: "POST", body: body)
+    }
+
+    /// How far he has read, by place (`chat:<slug>`), in ms; the box holds it, so every client agrees.
+    public func readMarks() async throws -> [String: Double] {
+        struct Marks: Decodable { let marks: [String: Double] }
+        return try await call(Marks.self, "/reads").marks
+    }
+
+    public func markRead(place: String, at: Double) async throws {
+        _ = try await call(JSONValue.self, "/reads", method: "POST", body: ["place": place, "at": at])
+    }
+
+    /// A voice message's transcript (`POST /transcribe`), sent as his words.
+    public func transcribe(audio: Data, mediaType: String) async throws -> String {
+        struct Transcript: Decodable { let text: String }
+        return try await call(Transcript.self, "/transcribe", method: "POST", body: ["media_type": mediaType, "data": audio.base64EncodedString()]).text
     }
 
     public func answer(ask id: Int, text: String) async throws {
         _ = try await call(JSONValue.self, "/asks/\(id)/answer", method: "POST", body: ["text": text])
     }
 
-    // MARK: Settings
-
-    /// Interrupts an agent's turn (and its sub-agents'); for pai, its one session.
-    public func stop(agent slug: String) async throws {
-        struct Stopped: Decodable { let stopped: [String]? }
-        _ = try await call(Stopped.self, "/agents/\(slug)/stop", method: "POST", body: [String: Any]())
+    /// Presses a connector card's button (`POST /cards/:id/press`); the box answers an error when it refused.
+    public func press(card id: Int, button: String, row: String?) async throws {
+        struct Pressed: Decodable { let error: String? }
+        var body: [String: Any] = ["button": button]
+        if let row { body["row"] = row }
+        if let error = try await call(Pressed.self, "/cards/\(id)/press", method: "POST", body: body).error {
+            throw PaiClientError(message: error)
+        }
     }
+
+    // MARK: Decisions and drafts
 
     public func needs() async throws -> [PaiNeed] { try await call([PaiNeed].self, "/needs") }
 
     /// One tap on an option, or a typed answer: the daemon routes it — an ask to its agent, a question to its
     /// session, a task's Done or Drop to the list (anything else to whoever owns it).
-    public func answer(_ need: PaiNeed, text: String) async throws {
-        try await answer(need: need.id, text: text)
-    }
-
     public func answer(need id: String, text: String) async throws {
         struct Answered: Decodable { let answered: Bool?; let error: String? }
         let result = try await call(Answered.self, "/needs/answer", method: "POST", body: ["id": id, "text": text])
         if result.answered == false { throw PaiClientError(message: result.error ?? "Nothing to answer") }
     }
-
-    // MARK: Drafts
 
     public func drafts() async throws -> [PaiDraft] {
         struct Drafts: Decodable { let drafts: [PaiDraft] }
@@ -188,22 +158,13 @@ public final class PaiClient {
         _ = try await call(JSONValue.self, "/drafts/\(id)/discard", method: "POST", body: [String: Any]())
     }
 
-    // MARK: Tasks and routines
+    // MARK: Profile and settings
 
     public func taskItems(includeClosed: Bool = false) async throws -> [PaiTaskItem] {
         try await call(PaiTasks.self, "/tasks", query: includeClosed ? ["all": "1"] : [:]).items ?? []
     }
 
-    public func updateTask(_ id: Int, status: String) async throws -> PaiTaskItem {
-        try await call(PaiTaskItem.self, "/tasks/\(id)", method: "PATCH", body: ["status": status])
-    }
-
     public func routines() async throws -> [PaiRoutine] { try await call([PaiRoutine].self, "/routines") }
-
-    public func setRoutine(_ id: Int, enabled: Bool) async throws -> PaiRoutine {
-        try await call(PaiRoutine.self, "/routines/\(id)", method: "PATCH", body: ["enabled": enabled])
-    }
-
     public func context() async throws -> PaiContext { try await call(PaiContext.self, "/context") }
     public func usage() async throws -> PaiUsage { try await call(PaiUsage.self, "/usage") }
     public func health() async throws -> PaiHealth { try await call(PaiHealth.self, "/health") }
@@ -216,13 +177,11 @@ public final class PaiClient {
     // MARK: Events
 
     /// `GET /events?follow=1`; yields one decoded event per `data:` line, until cancelled or the server hangs up.
-    public func events(session id: String?, deltas: Bool) -> AsyncThrowingStream<PaiEvent, Error> {
+    public func events() -> AsyncThrowingStream<PaiEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    var query = ["follow": "1", "replay": "0", "deltas": deltas ? "1" : "0", "token": try token()]
-                    if let id { query["session"] = id }
-                    var request = try request("/events", query: query)
+                    var request = try request("/events", query: ["follow": "1", "replay": "0", "deltas": "0"])
                     request.timeoutInterval = 3600
                     let (bytes, response) = try await session.bytes(for: request)
                     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
@@ -245,8 +204,18 @@ public final class PaiClient {
     }
 }
 
-/// What `POST /telegram/materialize` answers: the bot's messages for the row, in order, and the topic they are in.
-public struct PaiMaterialized: Decodable {
-    public let messageIds: [Int32]
-    public let thread: Int64?
+/// A picture or file he attaches to a message, as the box takes it (`Upload`: base64 with his name for it).
+public struct PaiUpload: Equatable {
+    public let name: String
+    public let mediaType: String
+    public let data: Data
+
+    public init(name: String, mediaType: String, data: Data) {
+        self.name = name
+        self.mediaType = mediaType
+        self.data = data
+    }
+
+    public var isImage: Bool { mediaType.hasPrefix("image/") }
+    var json: [String: String] { ["name": name, "media_type": mediaType, "data": data.base64EncodedString()] }
 }

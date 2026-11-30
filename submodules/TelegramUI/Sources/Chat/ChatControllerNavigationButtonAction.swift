@@ -2,7 +2,6 @@ import Foundation
 import UIKit
 import SwiftSignalKit
 import Display
-import PaiUI
 import AsyncDisplayKit
 import TelegramCore
 import SafariServices
@@ -398,15 +397,6 @@ extension ChatControllerImpl {
                 })
             }
         case let .openChatInfo(expandAvatar, section):
-            // The pai bot's title (its breadcrumb) opens its topic list; its avatar the topic's agent's profile.
-            if PaiChat.isBot(self.presentationInterfaceState.renderedPeer?.peer) {
-                if !expandAvatar {
-                    self.openPaiTopics()
-                    return
-                }
-                self.openPaiProfile()
-                return
-            }
             let _ = self.presentVoiceMessageDiscardAlert(action: { [weak self] in
                 guard let self else {
                     return

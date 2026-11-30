@@ -1,7 +1,7 @@
 import Foundation
 
 /// Which UI mock an artifact is, and which version of it (pai's `MockRef`, `src/protocol/mock.ts`).
-public struct PaiMockRef: Decodable, Equatable {
+public struct PaiMockRef: Codable, Equatable {
     public let id: String
     public let version: Int
 
@@ -72,8 +72,9 @@ public enum PaiMockFoot: Equatable {
 
 /// Mocks' states by id, read once when a card asks (`GET /mocks/<id>`), again when older than 30 s while drawn, and
 /// kept current by the `mock.changed` event (`PaiStore`). Approve & build is his press (`POST /mocks/<id>/approve`),
-/// which the box takes only from a person: the device token. Every change posts `PaiRows.changed`, so cards redraw.
+/// which the box takes only from a person: the device token. Every change posts `changed`, so cards redraw.
 public enum PaiMocks {
+    public static let changed = Notification.Name("pai.mocksChanged")
     private static let lock = NSLock()
     private static var states: [String: PaiMockState] = [:]
     private static var readAt: [String: Date] = [:]
@@ -124,7 +125,7 @@ public enum PaiMocks {
         approving.insert(id)
         errors[id] = nil
         lock.unlock()
-        changed()
+        post()
         var failure: String?
         do {
             // A 401 here says the press was not a person's, not that the device token is gone.
@@ -137,7 +138,7 @@ public enum PaiMocks {
         approving.remove(id)
         errors[id] = failure
         lock.unlock()
-        changed()
+        post()
         return failure
     }
 
@@ -159,10 +160,10 @@ public enum PaiMocks {
         states[state.id] = state
         readAt[state.id] = Date()
         lock.unlock()
-        if post, old != state { changed() }
+        if post, old != state { self.post() }
     }
 
-    private static func changed() {
-        DispatchQueue.main.async { NotificationCenter.default.post(name: PaiRows.changed, object: nil) }
+    private static func post() {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: changed, object: nil) }
     }
 }

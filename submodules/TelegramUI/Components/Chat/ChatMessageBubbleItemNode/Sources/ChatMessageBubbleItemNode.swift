@@ -78,8 +78,6 @@ import ChatMessageDisableCopyProtectionBubbleContentNode
 import ChatMessageGiveawayBubbleContentNode
 import ChatMessageJoinedChannelBubbleContentNode
 import ChatMessageFactCheckBubbleContentNode
-import ChatMessagePaiToolsBubbleContentNode
-import PaiUI
 import ChatMessageUnlockMediaNode
 import ChatMessageStarsMediaInfoNode
 import UIKitRuntimeUtils
@@ -347,41 +345,6 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
             }
         }
                 
-        // A pai bot message: its tool metadata gets a node of its own above the text, and a status card is nothing but that node.
-        // Rows from pai's message log are nothing but their own node: an event is a service row, a delegation or report a card.
-        // The "N steps" row the history builder puts after a folded run of an agent's topic.
-        if PaiRunFold.row(message) != nil {
-            result.removeAll(where: { $0.0.id == message.id })
-            result.append((message, ChatMessagePaiEventBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
-            needReactions = false
-            isAction = true
-            continue
-        }
-        let paiTrailer = PaiTrailer.find(message)
-        if let paiTrailer, paiTrailer.meta.isEvent || paiTrailer.meta.isCard {
-            result.removeAll(where: { $0.0.id == message.id })
-            result.append((message, paiTrailer.meta.isEvent ? ChatMessagePaiEventBubbleContentNode.self : ChatMessagePaiCardBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
-            needReactions = false
-            isAction = paiTrailer.meta.isEvent
-            continue
-        }
-        // What pai's log row adds to an agent's reply or a notice: a notice drawing a connector card is nothing but the
-        // card; a reply's HTML pages go under its words.
-        let paiRow = paiTrailer != nil ? PaiRows.meta(message) : nil
-        if paiRow?.card != nil {
-            result.removeAll(where: { $0.0.id == message.id })
-            result.append((message, ChatMessagePaiConnectorCardBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
-            needReactions = false
-            continue
-        }
-        if let paiTrailer, paiTrailer.meta.isStatus || !(paiTrailer.meta.tools ?? []).isEmpty || paiTrailer.meta.durationMs != nil {
-            result.append((message, ChatMessagePaiToolsBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
-            needReactions = false
-            if paiTrailer.meta.isStatus {
-                skipText = true
-            }
-        }
-        
         if !messageText.isEmpty || (message.attributes.contains(where: { $0 is TypingDraftMessageAttribute }) && richText == nil) || isUnsupportedMedia || isStoryWithText {
             if !skipText {
                 if case .group = item.content, !isFile {
@@ -443,19 +406,8 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
             }
         }
         
-        // An ask whose options carry pictures, lines or pages: its options as rows under the question. One with several
-        // questions: all of them, answered together.
-        if paiTrailer?.meta.kind == "ask", PaiAsk.card(message) != nil || PaiAsk.rows(message) != nil {
-            result.append((message, ChatMessagePaiAskBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
-        }
-        
         if richText != nil && !skipText {
             result.append((message, ChatMessageRichDataBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
-            needReactions = false
-        }
-        
-        if let paiRow, !paiRow.artifacts.isEmpty {
-            result.append((message, ChatMessagePaiArtifactBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
             needReactions = false
         }
         
@@ -2212,24 +2164,6 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     if !updatedRows.isEmpty {
                         replyMarkup = ReplyMarkupMessageAttribute(rows: updatedRows, flags: attribute.flags, placeholder: attribute.placeholder)
                     }
-                } else if let card = PaiAsk.card(firstMessage) {
-                    // The card draws its questions and its Send; only links stay as buttons.
-                    let updatedRows = attribute.rows.compactMap { row -> ReplyMarkupRow? in
-                        let buttons = row.buttons.filter { !PaiAsk.isAskButton($0, askId: card.askId) }
-                        return buttons.isEmpty ? nil : ReplyMarkupRow(buttons: buttons)
-                    }
-                    if !updatedRows.isEmpty {
-                        replyMarkup = ReplyMarkupMessageAttribute(rows: updatedRows, flags: attribute.flags, placeholder: attribute.placeholder)
-                    }
-                } else if let askId = PaiTrailer.find(firstMessage)?.meta.askId, PaiAsk.rows(firstMessage) != nil {
-                    // The ask's options are drawn as rows in the bubble; only Done, Skip and links stay as buttons.
-                    let updatedRows = attribute.rows.compactMap { row -> ReplyMarkupRow? in
-                        let buttons = row.buttons.filter { !PaiAsk.isOptionButton($0, askId: askId) }
-                        return buttons.isEmpty ? nil : ReplyMarkupRow(buttons: buttons)
-                    }
-                    if !updatedRows.isEmpty {
-                        replyMarkup = ReplyMarkupMessageAttribute(rows: updatedRows, flags: attribute.flags, placeholder: attribute.placeholder)
-                    }
                 } else {
                     replyMarkup = attribute
                 }
@@ -3552,7 +3486,6 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         var totalContentNodesHeight: CGFloat = 0.0
         var currentContainerGroupOverlap: CGFloat = 0.0
         var detachedContentNodesHeight: CGFloat = 0.0
-        var detachedBelowHeight: CGFloat = 0.0
         var additionalTopHeight: CGFloat = 0.0
         
         var mosaicStatusOrigin: CGPoint?
@@ -3657,8 +3590,6 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 if properties.isDetached {
                     detachedContentNodesHeight += size.height + 4.0
                     totalContentNodesHeight += 4.0
-                    // The part of a detached node that hangs below the bubble (pai's footer line): the bubble moves up by it.
-                    detachedBelowHeight += properties.detachedBottomHeight
                 }
             }
         }
@@ -3763,11 +3694,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         let contentUpperRightCorner: CGPoint
         switch alignment {
             case .none:
-                backgroundFrame = CGRect(origin: CGPoint(x: incoming ? (params.leftInset + layoutConstants.bubble.edgeInset + avatarInset) : (params.width - params.rightInset - layoutBubbleSize.width - layoutConstants.bubble.edgeInset - deliveryFailedInset), y: detachedContentNodesHeight - detachedBelowHeight + additionalTopHeight), size: layoutBubbleSize)
+                backgroundFrame = CGRect(origin: CGPoint(x: incoming ? (params.leftInset + layoutConstants.bubble.edgeInset + avatarInset) : (params.width - params.rightInset - layoutBubbleSize.width - layoutConstants.bubble.edgeInset - deliveryFailedInset), y: detachedContentNodesHeight + additionalTopHeight), size: layoutBubbleSize)
                 contentOrigin = CGPoint(x: backgroundFrame.origin.x + (incoming ? layoutConstants.bubble.contentInsets.left : layoutConstants.bubble.contentInsets.right), y: backgroundFrame.origin.y + layoutConstants.bubble.contentInsets.top + headerSize.height + contentVerticalOffset)
                 contentUpperRightCorner = CGPoint(x: backgroundFrame.maxX - (incoming ? layoutConstants.bubble.contentInsets.right : layoutConstants.bubble.contentInsets.left), y: backgroundFrame.origin.y + layoutConstants.bubble.contentInsets.top + headerSize.height)
             case .center:
-                backgroundFrame = CGRect(origin: CGPoint(x: params.leftInset + floor((availableWidth - layoutBubbleSize.width) / 2.0), y: detachedContentNodesHeight - detachedBelowHeight), size: layoutBubbleSize)
+                backgroundFrame = CGRect(origin: CGPoint(x: params.leftInset + floor((availableWidth - layoutBubbleSize.width) / 2.0), y: detachedContentNodesHeight), size: layoutBubbleSize)
                 let contentOriginX: CGFloat
                 if !hideBackground {
                     contentOriginX = (incoming ? layoutConstants.bubble.contentInsets.left : layoutConstants.bubble.contentInsets.right)
@@ -3851,7 +3782,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 nameNodeSizeApply: nameNodeSizeApply,
                 viaWidth: viaWidth,
                 contentOrigin: contentOrigin.offsetBy(dx: 0.0, dy: layoutInsets.top),
-                nameNodeOriginY: layoutInsets.top + nameNodeOriginY + detachedContentNodesHeight - detachedBelowHeight + additionalTopHeight,
+                nameNodeOriginY: layoutInsets.top + nameNodeOriginY + detachedContentNodesHeight + additionalTopHeight,
                 hasTitleAvatar: hasTitleAvatar,
                 hasTitleTopicNavigation: hasTitleTopicNavigation,
                 authorNameColor: authorNameColor,
@@ -3859,18 +3790,18 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 currentCredibilityIcon: currentCredibilityIcon,
                 rankBadgeNodeSizeApply: rankBadgeNodeSizeApply,
                 ephemeralBadgeNodeSizeApply: ephemeralBadgeNodeSizeApply,
-                ephemeralBadgeOriginY: layoutInsets.top + ephemeralBadgeOriginY + detachedContentNodesHeight - detachedBelowHeight + additionalTopHeight,
+                ephemeralBadgeOriginY: layoutInsets.top + ephemeralBadgeOriginY + detachedContentNodesHeight + additionalTopHeight,
                 ephemeralBadgeIconSize: ephemeralBadgeIconSize,
                 ephemeralBadgeIconSpacing: ephemeralBadgeIconSpacing,
                 ephemeralBadgeHorizontalInset: ephemeralBadgeHorizontalInset,
                 boostNodeSizeApply: boostNodeSizeApply,
                 contentUpperRightCorner: contentUpperRightCorner,
                 threadInfoSizeApply: threadInfoSizeApply,
-                threadInfoOriginY: layoutInsets.top + threadInfoOriginY + detachedContentNodesHeight - detachedBelowHeight + additionalTopHeight,
+                threadInfoOriginY: layoutInsets.top + threadInfoOriginY + detachedContentNodesHeight + additionalTopHeight,
                 forwardInfoSizeApply: forwardInfoSizeApply,
-                forwardInfoOriginY: layoutInsets.top + forwardInfoOriginY + detachedContentNodesHeight - detachedBelowHeight + additionalTopHeight,
+                forwardInfoOriginY: layoutInsets.top + forwardInfoOriginY + detachedContentNodesHeight + additionalTopHeight,
                 replyInfoSizeApply: replyInfoSizeApply,
-                replyInfoOriginY: layoutInsets.top + replyInfoOriginY + detachedContentNodesHeight - detachedBelowHeight + additionalTopHeight,
+                replyInfoOriginY: layoutInsets.top + replyInfoOriginY + detachedContentNodesHeight + additionalTopHeight,
                 removedContentNodeIndices: removedContentNodeIndices,
                 updatedContentNodeOrder: updatedContentNodeOrder,
                 addedContentNodes: addedContentNodes,
@@ -5183,33 +5114,27 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         var shouldClipOnTransitions = true
         var contentNodeIndex = 0
         for (relativeFrame, properties, useContentOrigin, apply) in contentNodeFramesPropertiesAndApply {
+            apply(animation, synchronousLoads, applyInfo)
+            
             if contentNodeIndex >= strongSelf.contentNodes.count {
-                apply(animation, synchronousLoads, applyInfo)
                 break
             }
-
+            
             let contentNode = strongSelf.contentNodes[contentNodeIndex]
-
+            
             if contentNode.disablesClipping {
                 shouldClipOnTransitions = false
             }
-
+            
             var effectiveContentOriginX = contentOrigin.x
             var effectiveContentOriginY = useContentOrigin ? contentOrigin.y : 0.0
             if properties.isDetached {
-                // pai metadata sits flush with the bubble's text, the way a tool line sits above an answer; other detached content is centered.
-                effectiveContentOriginX = contentNode is ChatMessagePaiToolsBubbleContentNode ? contentOrigin.x + layoutConstants.text.bubbleInsets.left : floorToScreenPixels((layout.size.width - relativeFrame.width) / 2.0)
+                effectiveContentOriginX = floorToScreenPixels((layout.size.width - relativeFrame.width) / 2.0)
                 effectiveContentOriginY = layoutInsets.top
             }
-
+            
             let contentNodeFrame = relativeFrame.offsetBy(dx: effectiveContentOriginX, dy: effectiveContentOriginY)
-            // Must land before `apply`: it lays out the footer this frame, from this same-pass value — a
-            // stale (or default-zero) bubbleBottom here is what let the footer draw into the next bubble.
-            if let paiNode = contentNode as? ChatMessagePaiToolsBubbleContentNode {
-                paiNode.bubbleBottom = backgroundFrame.maxY - contentNodeFrame.minY
-            }
-            apply(animation, synchronousLoads, applyInfo)
-
+            
             if case let .System(duration, _) = animation {
                 var animateFrame = false
                 var animateAlpha = false
@@ -7268,12 +7193,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                             case .none:
                                 break
                             case .reply:
-                                // A pai card leads into its agent's chat: swiping it left goes in instead of replying.
-                                if let meta = PaiTrailer.find(item.message)?.meta, meta.isCard, meta.agent != nil || meta.thread != nil, let openPaiAgent = item.controllerInteraction.openPaiAgent {
-                                    openPaiAgent(meta.agent, meta.thread)
-                                } else {
-                                    item.controllerInteraction.setupReply(item.message.id)
-                                }
+                                item.controllerInteraction.setupReply(item.message.id)
                             }
                         }
                     }

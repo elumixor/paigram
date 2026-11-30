@@ -143,19 +143,7 @@ public enum PaiPill {
     private static let barePattern = try! NSRegularExpression(pattern:
         "(?<![\\w/:.#@-])(balance:block/[A-Za-z0-9_-]+|keep:page/[0-9A-Za-z-]{6,36}|dev:session/[0-9A-Za-z-]{6,36}|people:person/[0-9A-Za-z-]+|pai:thread/\(threadSource)#(?:msg|at)/\\d{1,15}|pai:(?:thread|agent)/[0-9A-Za-z_-]+|pai:(?:draft|ask|card)/\\d{1,6}|git:@?[\\w-]+(?:\\.[\\w-]+)*(?:/[\\w-]+(?:\\.[\\w-]+)*)?(?:@[0-9a-f]{7,40}|#\\d{1,7}))(?![\\w/-])")
     private static let hashPattern = try! NSRegularExpression(pattern: "(?<![\\w/:.#@-])([0-9a-f]{7,40})(?![\\w/-])")
-    private static let keepLink = try! NSRegularExpression(pattern: "^https://keep\\.desk\\.atmagaming\\.com/p/([0-9a-f-]{36})(?:[/?#].*)?$")
-    private static let devLink = try! NSRegularExpression(pattern: "^https://[^/]*dev[^/]*/.*[?&]session=([0-9a-f-]{36})")
-    private static let cardLink = try! NSRegularExpression(pattern: "/#/(draft|ask)/(\\d{1,6})$")
-    private static let messageLink = try! NSRegularExpression(pattern: "^https://pai\\.desk\\.atmagaming\\.com/t/(\(threadSource))/?\\?(?:[^#]*&)?(msg|at)=(\\d{1,15})(?:[&#]|$)")
-    private static let oldMessageLink = try! NSRegularExpression(pattern: "^https://pai\\.desk\\.atmagaming\\.com/?#/msg/(\(threadSource))/(msg|at)/(\\d{1,15})$")
     private static let messageUrn = try! NSRegularExpression(pattern: "^pai:thread/(\(threadSource))#(msg|at)/(\\d{1,15})$")
-
-    /// A message link as pai's web client writes it (`/t/<session>?msg=<id>`, or the old hash address) as its URN.
-    public static func messageRef(fromLink url: String) -> Ref? {
-        let url = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let groups = capture(messageLink, url) ?? capture(oldMessageLink, url), groups.count == 3 else { return nil }
-        return Ref(kind: .message, urn: "pai:thread/\(groups[0])#\(groups[1])/\(groups[2])")
-    }
 
     /// The web client's path for a message URN.
     private static func messagePath(_ urn: String) -> String? {
@@ -169,48 +157,14 @@ public enum PaiPill {
         return (1 ... max(1, regex.numberOfCaptureGroups)).map { ns.substring(with: match.range(at: $0)) }
     }
 
-    /// The reference a link points at: a Keep page, a dev session, a draft or ask in pai, or a URN as the target.
-    private static func ref(fromLink url: String) -> Ref? {
-        if let message = messageRef(fromLink: url) { return message }
-        if let id = capture(keepLink, url)?.first { return Ref(kind: .keepPage, urn: "keep:page/\(id)") }
-        if let id = capture(devLink, url)?.first { return Ref(kind: .devSession, urn: "dev:session/\(id)") }
-        if let groups = capture(cardLink, url), groups.count == 2 { return Ref(kind: .card, urn: "pai:\(groups[0])/\(groups[1])") }
-        if let found = ref(url), found.kind != .hash { return found }
-        return nil
-    }
-
-    /// Every reference in a message: link targets first, then bare ones outside links and code blocks.
-    public static func matches(text: String, entities: [MessageTextEntity] = []) -> [Match] {
+    /// Every bare reference in a text, outside code spans.
+    public static func matches(text: String) -> [Match] {
         let ns = text as NSString
         var found: [Match] = []
-        var blocked: [NSRange] = []
-        for entity in entities {
-            let range = NSRange(location: entity.range.lowerBound, length: entity.range.count)
-            guard range.location >= 0, range.upperBound <= ns.length else { continue }
-            switch entity.type {
-            case let .TextUrl(url):
-                blocked.append(range)
-                if let linked = ref(fromLink: url) {
-                    found.append(Match(ref: linked, range: range, label: ns.substring(with: range), url: url))
-                }
-            case .Url:
-                blocked.append(range)
-                // A pasted message link draws as the message's pill.
-                let url = ns.substring(with: range)
-                if let linked = messageRef(fromLink: url) {
-                    found.append(Match(ref: linked, range: range, label: nil, url: url))
-                }
-            case .Email, .Pre, .Mention, .TextMention, .Hashtag:
-                blocked.append(range)
-            default:
-                break
-            }
-        }
         let all = NSRange(location: 0, length: ns.length)
         for (pattern, isHash) in [(barePattern, false), (hashPattern, true)] {
             for match in pattern.matches(in: text, range: all) {
                 var range = match.range(at: 1)
-                if blocked.contains(where: { NSIntersectionRange($0, range).length > 0 }) { continue }
                 if found.contains(where: { NSIntersectionRange($0.range, range).length > 0 }) { continue }
                 let urn = ns.substring(with: range)
                 if isHash, urn.rangeOfCharacter(from: .decimalDigits) == nil || urn.rangeOfCharacter(from: .letters) == nil { continue }
@@ -235,17 +189,6 @@ public enum PaiPill {
     private static let lock = NSLock()
     private static var entries: [String: Entry] = [:]
     private static var inFlight: Set<String> = []
-    /// The agent whose chat shows a resolved message (`pai` = General's), by the message's URN.
-    private static var messageChats: [String: String] = [:]
-
-    /// The agent chat a message link opens in the app: known once the link has resolved; nil for a plain thread's
-    /// turn or a link not resolved yet, which opens in the browser.
-    public static func messageChat(link url: String) -> String? {
-        guard let ref = messageRef(fromLink: url) else { return nil }
-        lock.lock()
-        defer { lock.unlock() }
-        return messageChats[ref.urn]
-    }
 
     /// The record's look as known now; asks for it when unknown or older than a minute.
     public static func state(_ ref: Ref) -> State {
@@ -464,9 +407,6 @@ public enum PaiPill {
             look.external = false
         case "pai:message":
             if let avatar = PaiAvatars.address(r.message?.avatar ?? r.avatar) { look.mark = .avatar(avatar) }
-            lock.lock()
-            messageChats[ref.urn] = r.message?.chat?.paiNonEmpty
-            lock.unlock()
         case "dev:session":
             if label == nil || label == "dev session" { look.title = "Dev session \(tail(r.urn ?? ref.urn).prefix(6))" }
         default:

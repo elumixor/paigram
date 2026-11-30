@@ -2,7 +2,6 @@ import AccountContext
 import Display
 import Foundation
 import ItemListUI
-import Postbox
 import PresentationDataUtils
 import SwiftSignalKit
 import TelegramCore
@@ -68,49 +67,10 @@ public func paiNeedsController(context: AccountContext, navigationController: Na
     return ItemListController(context: context, state: signal)
 }
 
-/// Into the ask's message in its topic, highlighted; into the agent's chat when the message is not stored here.
+/// Into the group chat, filtered to the asking agent, at the ask's card.
 private func openPaiNeed(_ need: PaiNeed, context: AccountContext, navigationController: NavigationController) {
-    let fallback = { [weak navigationController] in
-        guard let navigationController else {
-            return
-        }
-        PaiAgentList.open(slug: need.agent ?? PaiChat.rootSlug, context: context, navigationController: navigationController)
-    }
-    guard let askId = need.askId else {
-        fallback()
+    guard #available(iOS 16.0, *) else {
         return
     }
-    let _ = (PaiAgentList.botPeer(context: context)
-    |> mapToSignal { peer -> Signal<(EnginePeer, MessageId, Int64?)?, NoError> in
-        guard let peer else {
-            return .single(nil)
-        }
-        return context.account.postbox.transaction { transaction -> (EnginePeer, MessageId, Int64?)? in
-            var found: (MessageId, Int64?)?
-            transaction.scanTopMessages(peerId: peer.id, namespace: Namespaces.Message.Cloud, limit: 500) { message in
-                if let meta = PaiTrailer.find(message)?.meta, meta.kind == "ask", meta.askId == askId {
-                    found = (message.id, message.threadId)
-                    return false
-                }
-                return true
-            }
-            return found.map { (peer, $0.0, $0.1) }
-        }
-    }
-    |> deliverOnMainQueue).startStandalone(next: { [weak navigationController] result in
-        guard let navigationController else {
-            return
-        }
-        guard let (peer, messageId, threadId) = result else {
-            fallback()
-            return
-        }
-        let location: NavigateToChatControllerParams.Location
-        if let threadId {
-            location = .replyThread(ChatReplyThreadMessage(peerId: peer.id, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: true, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false))
-        } else {
-            location = .peer(peer)
-        }
-        context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: location, subject: .message(id: .id(messageId), highlight: ChatControllerSubject.MessageHighlight(), timecode: nil, setupReply: false)))
-    })
+    PaiGroupChat.open(context: context, navigationController: navigationController, agent: need.agent ?? PaiChat.rootSlug, ask: need.askId)
 }

@@ -4,13 +4,11 @@ import SwiftSignalKit
 import TelegramCore
 
 /// The app's half of the agents' identities (TelegramCore holds the rest): the agents pai lists become peers with
-/// their portraits, for their profiles, and TelegramCore learns which topic of the pai bot's chat is whose, to load
-/// each topic's history from before it (`PaiTopicHistory.swift`). pai's event stream, which only the app follows,
-/// keeps the agent list fresh.
+/// their portraits, for their profiles. Attaching also starts pai's event stream (`PaiHost.store`), which keeps the
+/// agent list fresh, at launch and on every sign-in.
 public enum PaiAgentPeers {
     private static var engine: TelegramEngine?
     private static let updateDisposable = MetaDisposable()
-    private static let botDisposable = MetaDisposable()
     private static var observers: [NSObjectProtocol] = []
     private static var loadingAvatars = Set<String>()
 
@@ -27,7 +25,6 @@ public enum PaiAgentPeers {
                 }),
             ]
         }
-        self.resolveBot()
         self.push()
         self.follow()
     }
@@ -45,28 +42,10 @@ public enum PaiAgentPeers {
         }
     }
 
-    /// The pai bot's peer, so its topics get their history before the chat is first opened.
-    private static func resolveBot() {
-        guard PaiChat.botPeerId == nil, let engine = self.engine else {
-            return
-        }
-        self.botDisposable.set((engine.peers.resolvePeerByName(name: PaiSecrets.botUsername, referrer: nil)
-        |> deliverOnMainQueue).start(next: { result in
-            guard case let .result(peer) = result, let peer else {
-                return
-            }
-            if PaiChat.botPeerId == nil {
-                PaiChat.botPeerId = peer.id
-            }
-            self.push()
-        }))
-    }
-
     private static func push() {
         guard let engine = self.engine else {
             return
         }
-        let base = PaiSecrets.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let agents = PaiChat.agents.map { agent -> PaiAgentInfo in
             // The peer gets its photo once the portrait is stored; until then it shows its initials.
             let avatar = PaiAvatars.address(agent.avatar).flatMap { url -> String? in
@@ -76,12 +55,12 @@ public enum PaiAgentPeers {
                 self.loadAvatar(engine: engine, url: url)
                 return nil
             }
-            return PaiAgentInfo(slug: agent.slug, name: agent.name, role: agent.role, avatar: avatar, parent: agent.parent, threadId: agent.threadId, closed: agent.isClosed || agent.status == "done")
+            return PaiAgentInfo(slug: agent.slug, name: agent.name, role: agent.role, avatar: avatar, parent: agent.parent, closed: agent.isClosed || agent.status == "done")
         }
         guard !agents.isEmpty else {
             return
         }
-        self.updateDisposable.set(engine.paiAgents.update(agents: agents, botPeerId: PaiChat.botPeerId).start())
+        self.updateDisposable.set(engine.paiAgents.update(agents: agents).start())
     }
 
     /// An agent's portrait as stored for its peer (256 pixels square), for lists that draw it: nil until downloaded.

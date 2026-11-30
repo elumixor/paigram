@@ -10,32 +10,23 @@ public enum PaiNotificationAnswer {
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.\(bundleId)")?.appendingPathComponent("pai.json").path
     }
 
-    /// Leaves the box's address, this phone's token and the bot's user id in the app group, where the extension
-    /// reads them; signed out, the file is removed. The bot's id is known once its chat has been open.
-    public static func writeConfig(basePath: String, botUserId: Int64) {
-        io.async { write(botUserId: String(botUserId)) }
-    }
-
-    /// At launch and after a sign-in or out: mail and WhatsApp pushes need the token for their senders' pictures
-    /// whether or not the bot's chat was ever opened.
+    /// Leaves the box's address and this phone's token in the app group, where the extension reads them (the
+    /// senders' pictures, the answer buttons); signed out, the file is removed. Written at launch and on every sign-in or out.
     static func refreshConfig() {
-        io.async { write(botUserId: nil) }
+        io.async { write() }
     }
 
     /// The app group's file is read and written in order here, off the main thread.
     private static let io = DispatchQueue(label: "pai.notification-config", qos: .utility)
 
-    private static func write(botUserId: String?) {
+    private static func write() {
         guard let path else { return }
         guard let token = PaiAuth.token else {
             try? FileManager.default.removeItem(atPath: path)
             return
         }
-        let existing = (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
-        var config = ["baseURL": PaiSecrets.baseURL, "token": token]
-        if let botUserId = botUserId ?? existing["botUserId"] {
-            config["botUserId"] = botUserId
-        }
+        let config = ["baseURL": PaiSecrets.baseURL, "token": token]
+        let existing = (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] }
         if existing == config { return }
         guard let data = try? JSONSerialization.data(withJSONObject: config) else { return }
         try? data.write(to: URL(fileURLWithPath: path), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

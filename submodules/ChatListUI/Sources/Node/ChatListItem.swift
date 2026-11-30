@@ -4,7 +4,6 @@ import AsyncDisplayKit
 import Display
 import SwiftSignalKit
 import TelegramCore
-import PaiUI
 import TelegramPresentationData
 import ItemListUI
 import PresentationDataUtils
@@ -2393,9 +2392,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     contentPeer = .chat(peerValue)
                     combinedReadState = combinedReadStateValue
                     if let combinedReadState = combinedReadState, promoInfoValue == nil && !ignoreUnreadBadge {
-                        // Paigram: decisions waiting on the user (`paiReadCounters`) never count as muted.
-                        let isPaiWaiting = PaiChat.isBot(peerValue.peer?._asPeer()) && PaiChat.needs(thread: threadInfoValue?.id) > 0
-                        unreadCount = (combinedReadState.count, combinedReadState.isUnread, !isPaiWaiting && (isRemovedFromTotalUnreadCountValue || combinedReadState.isMuted), nil, !combinedReadState.hasEverRead)
+                        unreadCount = (combinedReadState.count, combinedReadState.isUnread, isRemovedFromTotalUnreadCountValue || combinedReadState.isMuted, nil, !combinedReadState.hasEverRead)
                     } else {
                         unreadCount = (0, false, false, nil, false)
                     }
@@ -4395,10 +4392,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         }
                         
                         let avatarIconContent: EmojiStatusComponent.Content
-                        // Paigram: an agent's topic of the pai bot shows the agent's portrait.
-                        if case let .forum(peerId) = item.chatListLocation, peerId == PaiChat.botPeerId, let portrait = PaiAgentList.topicIcon(thread: threadInfo.id, size: 32.0) {
-                            avatarIconContent = .image(image: portrait, tintColor: nil)
-                        } else if threadInfo.id == 1 {
+                        if threadInfo.id == 1 {
                             avatarIconContent = .image(image: PresentationResourcesChatList.generalTopicIcon(item.presentationData.theme), tintColor: nil)
                         } else if let fileId = threadInfo.info.icon, fileId != 0 {
                             avatarIconContent = .animation(content: .customEmoji(fileId: fileId), size: CGSize(width: 48.0, height: 48.0), placeholderColor: item.presentationData.theme.list.mediaPlaceholderColor, themeColor: item.presentationData.theme.list.itemAccentColor, loopMode: .count(0))

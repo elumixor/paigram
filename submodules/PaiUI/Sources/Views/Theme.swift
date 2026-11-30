@@ -2,36 +2,14 @@ import Combine
 import SwiftUI
 
 extension Color {
-    /// One accent for "needs you", one for dictation; running uses the app accent.
+    /// One accent for "needs you", one for recording; running uses the app accent.
     static let paiWaiting = Color(red: 0.93, green: 0.62, blue: 0.10)
     static let paiRecording = Color(red: 0.90, green: 0.25, blue: 0.30)
-    static let paiIdle = Color.secondary.opacity(0.55)
 }
 
 extension Font {
     static let paiMono = Font.system(.footnote, design: .monospaced)
     static let paiMonoSmall = Font.system(.caption, design: .monospaced)
-}
-
-/// The state dot: filled and breathing while busy, amber ring while waiting on you, hollow otherwise —
-/// a thread's or an agent's activity read the same way.
-@available(iOS 16.0, *)
-struct StateDot: View {
-    let waiting: Bool
-    let busy: Bool
-
-    var body: some View {
-        Group {
-            if waiting {
-                Circle().strokeBorder(Color.paiWaiting, lineWidth: 2.5)
-            } else if busy {
-                Circle().fill(Color.accentColor).modifier(Breathing())
-            } else {
-                Circle().fill(Color.paiIdle)
-            }
-        }
-        .frame(width: 10, height: 10)
-    }
 }
 
 /// Opacity that breathes while something runs; still when the system asks for less motion.
@@ -47,24 +25,6 @@ struct Breathing: ViewModifier {
                 guard !reduceMotion else { return }
                 withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { on = true }
             }
-    }
-}
-
-/// Where a tool line came from, by the daemon's summary shape.
-@available(iOS 16.0, *)
-enum ToolGlyph {
-    static func symbol(for name: String, summary: String) -> String {
-        if summary.hasPrefix("$ ") { return "terminal" }
-        switch name {
-        case "Bash": return "terminal"
-        case "Read": return "doc.text"
-        case "Edit", "Write", "NotebookEdit": return "pencil.line"
-        case "Grep", "Glob": return "magnifyingglass"
-        case "WebSearch", "WebFetch": return "globe"
-        case "Agent", "Task": return "person.2"
-        case "AskUserQuestion": return "questionmark.bubble"
-        default: return name.hasPrefix("mcp__") || summary.contains(":") ? "puzzlepiece" : "wrench"
-        }
     }
 }
 

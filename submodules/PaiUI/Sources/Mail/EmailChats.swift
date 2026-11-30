@@ -89,17 +89,20 @@ public enum EmailChats {
         #endif
     }
     
-    /// The device token, so the box can push new mail here, through the gateway it belongs to (`apnsEnvironment`).
+    /// The device token, so the box can push here (new mail, WhatsApp, agents' messages: `messages`, the group chat's
+    /// pushes), through the gateway it belongs to (`apnsEnvironment`). Sent on every launch, so a phone registered
+    /// before a feature takes it up.
     public static func register(pushToken: Data) {
         self.pushToken = pushToken
         guard let token = PaiAuth.token, let url = URL(string: PaiSecrets.baseURL + "/push/devices") else {
             return
         }
         let environment = self.apnsEnvironment
-        let body: [String: String] = [
+        let body: [String: Any] = [
             "token": pushToken.map { String(format: "%02x", $0) }.joined(),
             "bundleId": Bundle.main.bundleIdentifier ?? "",
-            "env": environment
+            "env": environment,
+            "features": ["messages"]
         ]
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

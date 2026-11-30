@@ -2621,15 +2621,10 @@ final class NotificationService: UNNotificationServiceExtension {
                         
                         strongSelf.contentHandler = nil
                         
-                        let generated: UNNotificationContent?
                         if let content = content.with({ $0 }) {
-                            generated = content.generate()
-                        } else {
-                            generated = strongSelf.initialContent
-                        }
-                        if let generated {
-                            // A question from pai gets its answers as buttons; anything else passes through.
-                            PaiNotification.decorate(generated, appGroupPath: paiAppGroupPath(), completion: contentHandler)
+                            contentHandler(content.generate())
+                        } else if let initialContent = strongSelf.initialContent {
+                            contentHandler(initialContent)
                         }
                     } else {
                         Logger.shared.log("NotificationService \(episode)", "Attempted to repeatedly complete handling notification")

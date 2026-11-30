@@ -1,5 +1,4 @@
 import Foundation
-import PaiUI
 import UIKit
 import Postbox
 import SwiftSignalKit
@@ -4862,9 +4861,6 @@ extension ChatControllerImpl {
             return self
         }, statuses: ChatPanelInterfaceInteractionStatuses(editingMessage: self.editingMessage.get(), startingBot: self.startingBot.get(), unblockingPeer: self.unblockingPeer.get(), searching: self.searching.get(), loadingMessage: self.loadingMessage.get(), inlineSearch: self.performingInlineSearch.get()))
         
-        interfaceInteraction.openPai = { [weak self] in
-            self?.openPaiTopics()
-        }
         self.interfaceInteraction = interfaceInteraction
         
         if let search = self.focusOnSearchAfterAppearance {

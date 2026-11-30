@@ -1,6 +1,6 @@
 /**
  * `bun run ci-secrets`: fills every GitHub repo secret the TestFlight workflow needs, once, from the
- * Mac that holds the Apple material. Seven of the ten values already live on the box and are read
+ * Mac that holds the Apple material. Six of the nine values already live on the box and are read
  * over `pai ssh`; the App Store Connect key and the distribution certificate exist nowhere but this
  * Mac. Each value reaches `gh secret set` on stdin, so none of them lands in argv or shell history,
  * and this file holds no secret of its own.
@@ -13,7 +13,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { root } from "./repo.ts";
-import { fetchBotUsername } from "./secrets.ts";
 
 /** What the box can answer for, read in one round trip. `PAI_BOX_URL` is derived from the domain. */
 const boxReader = `
@@ -167,7 +166,6 @@ if (!repo) throw new Error(`cannot read the GitHub repo out of origin (${origin}
 await requireTooling(repo);
 
 const boxValues = await fromBox();
-const botUsername = await fetchBotUsername(boxValues.PAI_BOX_URL);
 
 const keychain = (await $`security default-keychain -d user`.text()).trim().replace(/"/g, "");
 const workdir = mkdtempSync(`${tmpdir()}/paigram-ci-secrets-`);
@@ -181,7 +179,6 @@ try {
 
   const secrets = {
     ...boxValues,
-    PAI_BOT_USERNAME: botUsername,
     ASC_KEY_P8: await appStoreConnectKey(boxValues.ASC_KEY_ID),
     DIST_CERT_P12: p12,
     DIST_CERT_P12_PASSWORD: p12Password,

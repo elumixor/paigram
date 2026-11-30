@@ -302,17 +302,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var rightNavigationButton: ChatNavigationButton?
     var secondaryRightNavigationButton: ChatNavigationButton?
     var chatInfoNavigationButton: ChatNavigationButton?
-    var paiAgentsObserver: NSObjectProtocol?
-    var paiProjectObserver: NSObjectProtocol?
-    var paiUsageObserver: NSObjectProtocol?
-    var paiNeedsObserver: NSObjectProtocol?
-    var paiWaitingObserver: NSObjectProtocol?
-    var paiDraftsObserver: NSObjectProtocol?
-    var paiURNObserver: NSObjectProtocol?
-    var paiRowsObserver: NSObjectProtocol?
-    let paiUsageNode = PaiUsageRingNode()
-    var paiUsageNavigationButton: ChatNavigationButton?
-
+    
     var moreBarButton: MoreHeaderButton
     var moreInfoNavigationButton: ChatNavigationButton?
     
@@ -1721,7 +1711,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let message = messages.first else {
                 return
             }
-            if Namespaces.Message.allEphemeral.contains(message.id.namespace) || PaiChat.isHistoryRow(message) {
+            if Namespaces.Message.allEphemeral.contains(message.id.namespace) {
                 return
             }
             if case .default = reaction, strongSelf.chatLocation.peerId == strongSelf.context.account.peerId {
@@ -3706,10 +3696,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }, setupReply: { [weak self] messageId in
             self?.interfaceInteraction?.setupReplyMessage(messageId, nil, { _, f in f() })
         }, canSetupReply: { [weak self] message in
-            // pai's log in an agent's topic: no Telegram message to reply to.
-            if PaiChat.isHistoryRow(message) {
-                return .none
-            }
             if Namespaces.Message.allEphemeral.contains(message.id.namespace) {
                 if !message.flags.contains(.Incoming) {
                     return .none
@@ -5955,39 +5941,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }, automaticMediaDownloadSettings: self.automaticMediaDownloadSettings, pollActionState: ChatInterfacePollActionState(), stickerSettings: self.stickerSettings, presentationContext: ChatPresentationContext(context: context, backgroundNode: self.chatBackgroundNode))
         controllerInteraction.enableFullTranslucency = context.sharedContext.energyUsageSettings.fullTranslucency
         
-        // The pai bot's New Thread card: which project the thread starts in. Whether this chat is the
-        // bot's is only known once the peer has loaded, so the card checks the peer itself.
-        controllerInteraction.selectPaiProject = { [weak self] in
-            guard let self, let navigationController = self.effectiveNavigationController else {
-                return
-            }
-            if #available(iOS 16.0, *) {
-                let picker = PaiProjectPickerController(context: self.context)
-                picker.picked = { [weak navigationController, weak picker] in
-                    guard let navigationController, let picker else {
-                        return
-                    }
-                    navigationController.filterController(picker, animated: true)
-                }
-                navigationController.pushViewController(picker)
-            }
-        }
-        
-        // The pai bot's event rows and agent cards: into that agent's chat.
-        controllerInteraction.openPaiAgent = { [weak self] slug, thread in
-            self?.openPaiAgent(slug: slug, thread: thread)
-        }
-
-        // A reply's "started […]" link, by the short id it carries in its own text.
-        controllerInteraction.openPaiThread = { [weak self] shortId in
-            self?.openPaiThread(shortId: shortId)
-        }
-
-        // The stop control on a busy status card.
-        controllerInteraction.stopPaiSession = { [weak self] session in
-            self?.stopPaiSession(session)
-        }
-
         self.controllerInteraction = controllerInteraction
         
         self.navigationBar?.allowsCustomTransition = { [weak self] in
@@ -6370,15 +6323,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         chatInfoButtonItem.target = self
         chatInfoButtonItem.action = #selector(self.rightNavigationButtonAction)
         self.chatInfoNavigationButton = ChatNavigationButton(action: .openChatInfo(expandAvatar: true, section: nil), buttonItem: chatInfoButtonItem)
-        // Only the pai bot's chat shows it (rightNavigationButtonForChatInterfaceState); it costs nothing elsewhere.
-        let paiUsageItem = UIBarButtonItem(customDisplayNode: self.paiUsageNode)!
-        paiUsageItem.target = self
-        paiUsageItem.action = #selector(self.rightNavigationButtonAction)
-        self.paiUsageNavigationButton = ChatNavigationButton(action: .openChatInfo(expandAvatar: true, section: nil), buttonItem: paiUsageItem)
-        self.paiUsageNode.update(usage: PaiChat.usage, theme: self.presentationData.theme)
-        self.paiUsageNode.call = { [weak self] in
-            self?.startPaiCall()
-        }
         
         self.moreBarButton.setContent(.more(MoreHeaderButton.optionsCircleImage(color: self.presentationData.theme.rootController.navigationBar.buttonColor)))
         self.moreInfoNavigationButton = ChatNavigationButton(action: .toggleInfoPanel, buttonItem: UIBarButtonItem(customDisplayNode: self.moreBarButton)!)
@@ -7031,30 +6975,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     deinit {
         let _ = ChatControllerCount.modify { value in
             return value - 1
-        }
-        if let paiProjectObserver = self.paiProjectObserver {
-            NotificationCenter.default.removeObserver(paiProjectObserver)
-        }
-        if let paiUsageObserver = self.paiUsageObserver {
-            NotificationCenter.default.removeObserver(paiUsageObserver)
-        }
-        if let paiNeedsObserver = self.paiNeedsObserver {
-            NotificationCenter.default.removeObserver(paiNeedsObserver)
-        }
-        if let paiWaitingObserver = self.paiWaitingObserver {
-            NotificationCenter.default.removeObserver(paiWaitingObserver)
-        }
-        if let paiDraftsObserver = self.paiDraftsObserver {
-            NotificationCenter.default.removeObserver(paiDraftsObserver)
-        }
-        if let paiURNObserver = self.paiURNObserver {
-            NotificationCenter.default.removeObserver(paiURNObserver)
-        }
-        if let paiRowsObserver = self.paiRowsObserver {
-            NotificationCenter.default.removeObserver(paiRowsObserver)
-        }
-        if let paiAgentsObserver = self.paiAgentsObserver {
-            NotificationCenter.default.removeObserver(paiAgentsObserver)
         }
 
         self.richTextCheckboxCompletionObserver?.dispose()
@@ -7760,56 +7680,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         
-        let wasAppearedBefore = self.didAppear
         self.didAppear = true
-        
-        // The pai bot's chat keeps its activity feed alive while open; a new agent list, project or usage redraws the title.
-        if !wasAppearedBefore, PaiChat.isBot(self.presentationInterfaceState.renderedPeer?.peer) {
-            if #available(iOS 16.0, *) {
-                PaiHost.store.start()
-            }
-            if let peerId = self.chatLocation.peerId {
-                PaiNotificationAnswer.writeConfig(basePath: self.context.sharedContext.basePath, botUserId: peerId.id._internalGetInt64Value())
-            }
-            let redrawTitle: (Notification) -> Void = { [weak self] _ in
-                guard let self else { return }
-                self.paiUsageNode.update(usage: PaiChat.usage, theme: self.presentationData.theme)
-                self.updateChatPresentationInterfaceState(animated: false, interactive: false, { $0 })
-                self.requestLayout(transition: .immediate)
-            }
-            self.paiAgentsObserver = NotificationCenter.default.addObserver(forName: PaiChat.agentsChanged, object: nil, queue: .main, using: redrawTitle)
-            self.paiProjectObserver = NotificationCenter.default.addObserver(forName: PaiChat.projectChanged, object: nil, queue: .main, using: redrawTitle)
-            self.paiUsageObserver = NotificationCenter.default.addObserver(forName: PaiChat.usageChanged, object: nil, queue: .main, using: redrawTitle)
-            self.paiNeedsObserver = NotificationCenter.default.addObserver(forName: PaiChat.needsChanged, object: nil, queue: .main, using: redrawTitle)
-            self.paiWaitingObserver = NotificationCenter.default.addObserver(forName: PaiChat.waitingChanged, object: nil, queue: .main, using: redrawTitle)
-            self.paiDraftsObserver = NotificationCenter.default.addObserver(forName: PaiChat.draftsChanged, object: nil, queue: .main, using: redrawTitle)
-            // A referenced record's look arrived: the messages naming one redraw its pill.
-            self.paiURNObserver = NotificationCenter.default.addObserver(forName: PaiPill.resolved, object: nil, queue: .main, using: { [weak self] _ in
-                guard let self else { return }
-                var ids: [MessageId] = []
-                self.chatDisplayNode.historyNode.forEachVisibleMessageItemNode { itemNode in
-                    if let message = itemNode.item?.message, !PaiPill.matches(text: message.text, entities: message.textEntitiesAttribute?.entities ?? []).isEmpty {
-                        ids.append(message.id)
-                    }
-                }
-                for id in ids {
-                    self.chatDisplayNode.historyNode.requestMessageUpdate(id)
-                }
-            })
-            // An agent's log rows arrived or changed: replies and notices redraw their pages and cards.
-            self.paiRowsObserver = NotificationCenter.default.addObserver(forName: PaiRows.changed, object: nil, queue: .main, using: { [weak self] _ in
-                guard let self else { return }
-                var ids: [MessageId] = []
-                self.chatDisplayNode.historyNode.forEachVisibleMessageItemNode { itemNode in
-                    if let message = itemNode.item?.message, PaiRows.wants(message) {
-                        ids.append(message.id)
-                    }
-                }
-                for id in ids {
-                    self.chatDisplayNode.historyNode.requestMessageUpdate(id)
-                }
-            })
-        }
         
         self.chatDisplayNode.historyNode.experimentalSnapScrollToItem = false
         self.chatDisplayNode.historyNode.canReadHistory.set(self.computedCanReadHistoryPromise.get())
@@ -8988,33 +8859,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }
     }
         
-    /// A new pai thread starts in the project chosen for it: the bot reads the first line of the first message.
-    private func withPaiProject(_ messages: [EnqueueMessage]) -> [EnqueueMessage] {
-        guard self.chatLocation.threadId == nil, PaiChat.isBot(self.presentationInterfaceState.renderedPeer?.peer), let project = PaiChat.pendingProject else {
-            return messages
-        }
-        var prefixed = false
-        let result = messages.map { message -> EnqueueMessage in
-            guard !prefixed, case let .message(text, attributes, inlineStickers, mediaReference, threadId, replyToMessageId, replyToStoryId, localGroupingKey, correlationId, bubbleUpEmojiOrStickersets) = message else {
-                return message
-            }
-            prefixed = true
-            let prefix = PaiChat.prefixed("", project: project)
-            let offset = (prefix as NSString).length
-            let shifted = attributes.map { attribute -> MessageAttribute in
-                guard let entities = attribute as? TextEntitiesMessageAttribute else { return attribute }
-                return TextEntitiesMessageAttribute(entities: entities.entities.map { MessageTextEntity(range: ($0.range.lowerBound + offset)..<($0.range.upperBound + offset), type: $0.type) })
-            }
-            return .message(text: prefix + text, attributes: shifted, inlineStickers: inlineStickers, mediaReference: mediaReference, threadId: threadId, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, localGroupingKey: localGroupingKey, correlationId: correlationId, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets)
-        }
-        if prefixed {
-            PaiChat.pendingProject = nil
-        }
-        return result
-    }
-
     func transformEnqueueMessages(_ messages: [EnqueueMessage], silentPosting: Bool, scheduleTime: Int32? = nil, repeatPeriod: Int32? = nil, postpone: Bool = false) -> [EnqueueMessage] {
-        let messages = self.withPaiProject(messages)
         var defaultThreadId: Int64?
         var defaultReplyMessageSubject: EngineMessageReplySubject?
         switch self.chatLocation {
@@ -9178,11 +9023,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             
             if commit || !isScheduledMessages {
                 self.commitPurposefulAction()
-                
-                // A message to a pai agent's thread shows it busy at once, until its session answers (PaiExpected).
-                if !isScheduledMessages, PaiChat.isBot(self.presentationInterfaceState.renderedPeer?.peer), let slug = PaiChat.agent(thread: self.chatLocation.threadId)?.slug {
-                    PaiExpected.expect(slug)
-                }
                 
                 let _ = (enqueueMessages(account: self.context.account, peerId: peerId, messages: self.transformEnqueueMessages(messages, postpone: postpone))
                 |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
@@ -10051,14 +9891,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             progress?.set(.single(false))
             self.chatDisplayNode.dismissInput()
             navigationController.pushViewController(BrowserScreen(context: self.context, subject: .webPage(url: url)))
-            return
-        }
-
-        // A link to a message of an agent's chat opens that chat here; a plain thread's turn stays the web client's.
-        if PaiChat.isBot(self.presentationInterfaceState.renderedPeer?.peer), let chat = PaiPill.messageChat(link: url), PaiChat.thread(of: chat) != nil {
-            progress?.set(.single(false))
-            self.chatDisplayNode.dismissInput()
-            self.openPaiAgent(slug: chat, thread: nil)
             return
         }
 
@@ -11274,9 +11106,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
     
     public func updateChatLocationThread(threadId: Int64?, animationDirection: ChatControllerAnimateInnerChatSwitchDirection? = nil, replaceInline: Bool = false, transferInputState: Bool = false, completion: (() -> Void)? = nil) {
-        if PaiChat.isBot(self.presentationInterfaceState.renderedPeer?.peer) {
-            PaiChat.lastThreadId = threadId
-        }
         Task { @MainActor [weak self] in
             guard let self else {
                 completion?()

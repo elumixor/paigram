@@ -239,7 +239,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     let globalControlPanelsContext: GlobalControlPanelsContext
     private(set) var globalControlPanelsContextState: GlobalControlPanelsContext.State?
     private var globalControlPanelsContextStateDisposable: Disposable?
-    private var paiNeedsObserver: NSObjectProtocol?
+    private var paiObservers: [NSObjectProtocol] = []
     
     public override func updateNavigationCustomData(_ data: Any?, progress: CGFloat, transition: ContainedViewLayoutTransition) {
         if self.isNodeLoaded {
@@ -786,9 +786,11 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             self.globalControlPanelsContextState = state
             self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
         })
-        // Paigram: the "decisions waiting" notice follows the asks.
-        self.paiNeedsObserver = NotificationCenter.default.addObserver(forName: PaiChat.needsChanged, object: nil, queue: .main) { [weak self] _ in
-            self?.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
+        // Paigram: the Pai row follows the agents, what waits on him and the group chat's last line.
+        self.paiObservers = [PaiChat.agentsChanged, PaiChat.needsChanged, PaiGroupEntry.lineChanged, PaiAuth.didChange].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
+            }
         }
     }
 
@@ -797,10 +799,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     }
     
     deinit {
-        self.openMessageFromSearchDisposable.dispose()
-        if let paiNeedsObserver = self.paiNeedsObserver {
-            NotificationCenter.default.removeObserver(paiNeedsObserver)
+        for observer in self.paiObservers {
+            NotificationCenter.default.removeObserver(observer)
         }
+        self.openMessageFromSearchDisposable.dispose()
         self.badgeDisposable?.dispose()
         self.badgeIconDisposable?.dispose()
         self.passcodeLockTooltipDisposable.dispose()
@@ -1468,17 +1470,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                         return
                     }
                     
-                    // Paigram: a topic of a bot's forum (the pai bot's agents) opens as that topic, not as the bot's chat.
-                    if case .user = peer, case .forum = self.location, let threadId {
-                        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(
-                            navigationController: navigationController,
-                            context: self.context,
-                            chatLocation: .replyThread(ChatReplyThreadMessage(peerId: peer.id, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: true, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false)),
-                            subject: subject,
-                            keepStack: .always
-                        ))
-                        self.chatListDisplayNode.clearHighlightAnimated(true)
-                    } else if case let .channel(channel) = peer, channel.isForumOrMonoForum, let threadId {
+                    if case let .channel(channel) = peer, channel.isForumOrMonoForum, let threadId {
                         self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(
                             navigationController: navigationController,
                             context: self.context,

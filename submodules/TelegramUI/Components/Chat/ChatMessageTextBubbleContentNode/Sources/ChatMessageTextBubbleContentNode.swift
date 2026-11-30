@@ -27,7 +27,6 @@ import ChatControllerInteraction
 import InteractiveTextComponent
 import ShimmeringMask
 import StreamingTextReveal
-import PaiUI
 import UndoUI
 
 private final class CachedChatMessageText {
@@ -94,8 +93,6 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
     private let textAccessibilityOverlayNode: TextAccessibilityOverlayNode
     public var statusNode: ChatMessageDateAndStatusNode?
     private var linkHighlightingNode: LinkHighlightingNode?
-    /// The capsules, marks and statuses of the pai pills in the text, under it.
-    private var paiPillsLayer: CALayer?
     private var shimmeringNode: ShimmeringLinkNode?
     private var textSelectionNode: TextSelectionNode?
     
@@ -460,51 +457,6 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     }
                 }
                 
-                var paiPills: [PaiPill.Placed] = []
-                // The pai bot's trailing metadata link is for this client to read, not to show.
-                if let trailer = PaiTrailer.find(text: rawText, entities: messageEntities ?? []) {
-                    rawText = (rawText as NSString).substring(to: trailer.textEnd)
-                    messageEntities = messageEntities?.filter { $0.range.upperBound <= trailer.textEnd }
-                    // An ask drawing its options as rows does not also list them in its text.
-                    if trailer.meta.kind == "ask", PaiAsk.card(item.message) != nil {
-                        // A card drawing all its questions keeps only the line saying where it comes from.
-                        let (heading, headingEntities) = PaiAsk.cardHeading(text: rawText, entities: messageEntities ?? [])
-                        rawText = heading
-                        messageEntities = headingEntities
-                    } else if trailer.meta.kind == "ask", let rows = PaiAsk.rows(item.message) {
-                        let (strippedText, strippedEntities) = PaiAsk.stripOptionLines(text: rawText, entities: messageEntities ?? [], options: rows.map { $0.label })
-                        rawText = strippedText
-                        messageEntities = strippedEntities
-                    } else if trailer.meta.callRecording != nil {
-                        let card = PaiCallTranscriptCard.card(text: rawText, entities: messageEntities ?? [])
-                        rawText = card.text
-                        messageEntities = card.entities
-                    }
-                } else if PaiChat.isBot(item.message.peers[item.message.id.peerId]), PaiCallTranscriptCard.isHeader(rawText) {
-                    // A long transcript's first chunk: the trailer rides only on the last one.
-                    let card = PaiCallTranscriptCard.card(text: rawText, entities: messageEntities ?? [])
-                    rawText = card.text
-                    messageEntities = card.entities
-                }
-                // Nor is the project line this client put in front of a thread's first message.
-                if PaiChat.isBot(item.message.peers[item.message.id.peerId]) {
-                    let cut = PaiChat.prefixLength(in: rawText)
-                    if cut > 0 {
-                        rawText = (rawText as NSString).substring(from: cut)
-                        messageEntities = messageEntities?.compactMap { entity in
-                            guard entity.range.lowerBound >= cut else { return nil }
-                            return MessageTextEntity(range: (entity.range.lowerBound - cut)..<(entity.range.upperBound - cut), type: entity.type)
-                        }
-                    }
-                    // Records it names (Keep pages, calendar blocks, commits, cards…) show as pills, never as raw URNs.
-                    let (linkedText, linkedEntities, pills) = PaiPill.rewrite(text: rawText, entities: messageEntities ?? [])
-                    if !pills.isEmpty {
-                        rawText = linkedText
-                        messageEntities = linkedEntities
-                        paiPills = pills
-                    }
-                }
-                
                 var formattedDateUpdatePeriod: Int32?
                 if let messageEntities {
                     for entity in messageEntities {
@@ -681,11 +633,6 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                         updatedString.replaceCharacters(in: range, with: insertString)
                     }
                     attributedText = updatedString
-                }
-                if !paiPills.isEmpty {
-                    let styled = NSMutableAttributedString(attributedString: attributedText)
-                    PaiPill.style(styled, pills: paiPills, textColor: messageTheme.primaryTextColor)
-                    attributedText = styled
                 }
                                 
                 var customTruncationToken: ((UIFont, Bool) -> NSAttributedString?)?
@@ -944,7 +891,6 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                             ))
                             animation.animator.updatePosition(layer: strongSelf.textNode.textNode.layer, position: realTextFrame.center, completion: nil)
                             animation.animator.updateBounds(layer: strongSelf.textNode.textNode.layer, bounds: CGRect(origin: CGPoint(), size: realTextFrame.size), completion: nil)
-                            strongSelf.updatePaiPills(frame: realTextFrame, textColor: messageTheme.primaryTextColor)
                             
                             
                             switch strongSelf.visibility {
@@ -1196,34 +1142,6 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         }
     }
     
-    private func updatePaiPills(frame: CGRect, textColor: UIColor) {
-        let textNode = self.textNode.textNode
-        guard let string = textNode.cachedLayout?.attributedString, string.length > 0 else {
-            self.paiPillsLayer?.removeFromSuperlayer()
-            self.paiPillsLayer = nil
-            return
-        }
-        let layers = PaiPill.layers(in: string, textColor: textColor, rects: { textNode.rangeRects(in: $0)?.rects ?? [] })
-        if layers.isEmpty {
-            self.paiPillsLayer?.removeFromSuperlayer()
-            self.paiPillsLayer = nil
-            return
-        }
-        let container: CALayer
-        if let current = self.paiPillsLayer {
-            container = current
-        } else {
-            container = CALayer()
-            self.paiPillsLayer = container
-            self.containerNode.layer.insertSublayer(container, below: textNode.layer)
-        }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        container.frame = frame
-        container.sublayers = layers
-        CATransaction.commit()
-    }
-    
     override public func tapActionAtPoint(_ point: CGPoint, gesture: TapLongTapOrDoubleTapGesture, isEstimating: Bool) -> ChatMessageBubbleContentTapAction {
         if case .tap = gesture {
         } else {
@@ -1296,21 +1214,11 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
             } else if let url = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] as? String {
                 var concealed = true
                 var urlRange: NSRange?
-                var attributeText: String?
-                if let (text, fullText, urlRangeValue) = self.textNode.textNode.attributeSubstringWithRange(name: TelegramTextAttributes.URL, index: index) {
-                    attributeText = text
+                if let (attributeText, fullText, urlRangeValue) = self.textNode.textNode.attributeSubstringWithRange(name: TelegramTextAttributes.URL, index: index) {
                     urlRange = urlRangeValue
-                    concealed = !doesUrlMatchText(url: url, text: text, fullText: fullText)
+                    concealed = !doesUrlMatchText(url: url, text: attributeText, fullText: fullText)
                 }
-
-                // "started [… · 323f24]" — a reply mentioning a thread by its short id: into that
-                // thread's chat in the app, not out to whatever the bot happened to put in the link.
-                if let item = self.item, PaiChat.isBot(item.message.peers[item.message.id.peerId]), let attributeText, let shortId = PaiThreadLink.shortId(in: attributeText) {
-                    return ChatMessageBubbleContentTapAction(content: .custom({ [weak item] in
-                        item?.controllerInteraction.openPaiThread?(shortId)
-                    }), rects: rects, activate: makeActivate(urlRange))
-                }
-
+                
                 var content: ChatMessageBubbleContentTapAction.Content
                 if url.hasPrefix("tel:") {
                     content = .phone(url.replacingOccurrences(of: "tel:", with: ""))

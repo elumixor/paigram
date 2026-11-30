@@ -687,7 +687,7 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
             continue loop
         }
         var updatedMessages = entry.messages
-        var updatedCombinedReadState = paiReadCounters(entry)
+        var updatedCombinedReadState = entry.readCounters
         if let peerId = peerId, state.pendingClearHistoryPeerIds.contains(ChatListNodeState.ItemId(peerId: peerId, threadId: threadId)) {
             updatedMessages = []
             updatedCombinedReadState = nil
@@ -884,7 +884,7 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
                         index: .chatList(EngineChatList.Item.Index.ChatList(pinningIndex: pinningIndex, messageIndex: index.messageIndex)),
                         presentationData: state.presentationData,
                         messages: item.item.messages,
-                        readState: paiReadCounters(item.item),
+                        readState: item.item.readCounters,
                         isRemovedFromTotalUnreadCount: item.item.isMuted,
                         draftState: draftState,
                         mediaDraftContentType: item.item.mediaDraftContentType,

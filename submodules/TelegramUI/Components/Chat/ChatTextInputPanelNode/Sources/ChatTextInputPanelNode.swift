@@ -1,5 +1,4 @@
 import Foundation
-import PaiUI
 import UniformTypeIdentifiers
 import UIKit
 import Display
@@ -266,9 +265,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private let menuButtonClippingNode: ASDisplayNode
     private let menuButtonIconNode: MenuIconNode
     private let menuButtonTextNode: ImmediateTextNode
-    /// A dot on the Pai button while a thread runs or waits.
-    private let paiIndicatorNode = ASDisplayNode()
-    private var paiIndicatorObserver: NSObjectProtocol?
     
     private let startButton: SolidRoundedButtonNode
     
@@ -1054,15 +1050,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.menuButton.addSubnode(self.menuButtonClippingNode)
         self.menuButtonClippingNode.addSubnode(self.menuButtonTextNode)
         self.menuButton.addSubnode(self.menuButtonIconNode)
-        self.addSubnode(self.paiIndicatorNode)
-        if #available(iOS 16.0, *) {
-            self.paiIndicatorNode.isHidden = !MainActor.assumeIsolated { PaiHost.store.hasActive }
-        } else {
-            self.paiIndicatorNode.isHidden = true
-        }
-        self.paiIndicatorObserver = NotificationCenter.default.addObserver(forName: PaiChat.activityChanged, object: nil, queue: .main) { [weak self] notification in
-            self?.paiIndicatorNode.isHidden = !((notification.object as? Bool) ?? false)
-        }
         
         self.sendAsAvatarContainerNode.addSubnode(self.sendAsAvatarReferenceNode)
         self.sendAsAvatarReferenceNode.addSubnode(self.sendAsAvatarNode)
@@ -1825,8 +1812,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         var displayBotStartButton = false
         if case .scheduledMessages = interfaceState.subject {
         } else {
-            // The pai bot's chat shows nothing but the New Thread card outside a topic; that is not an empty chat.
-            if let user = interfaceState.renderedPeer?.peer as? TelegramUser, user.botInfo != nil, !PaiChat.isBot(user) {
+            if let user = interfaceState.renderedPeer?.peer as? TelegramUser, user.botInfo != nil {
                 if let chatHistoryState = interfaceState.chatHistoryState, case .loaded(true, _) = chatHistoryState, interfaceState.chatLocation.threadId == nil {
                     displayBotStartButton = true
                 } else if interfaceState.peerIsBlocked {
@@ -1846,10 +1832,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         } else if case .webView = interfaceState.botMenuButton {
             shouldDisplayMenuButton = true
         }
-        // pai's Projects open from the chat's title, so its chat has no menu button at all.
-        if PaiChat.isBot(interfaceState.renderedPeer?.peer) {
-            shouldDisplayMenuButton = false
-        }
         
         var displaySendAsAvatarButton = false
         let mediaRecordingState = interfaceState.inputTextPanelState.mediaRecordingState
@@ -1867,8 +1849,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         } else if let peer = interfaceState.renderedPeer?.peer as? TelegramUser, let _ = peer.botInfo, shouldDisplayMenuButton && interfaceState.editMessageState == nil {
             hasMenuButton = true
             
-            // The Pai button is its icon alone.
-            if !inputHasText && !PaiChat.isBot(peer) {
+            if !inputHasText {
                 switch interfaceState.inputMode {
                 case .none, .inputButtons:
                     menuButtonExpanded = true
@@ -1973,8 +1954,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 self.menuButtonIconNode.enqueueState(.menu, animated: false)
             }
             if themeUpdated || isFirstTime {
-                // The Pai button sits on glass, not on the accent fill, so its icon takes the theme's control colour.
-                self.menuButtonIconNode.customColor = PaiChat.isBot(interfaceState.renderedPeer?.peer) ? interfaceState.theme.chat.inputPanel.panelControlColor : interfaceState.theme.chat.inputPanel.actionControlForegroundColor
+                self.menuButtonIconNode.customColor = interfaceState.theme.chat.inputPanel.actionControlForegroundColor
                 self.startButton.updateTheme(SolidRoundedButtonTheme(theme: interfaceState.theme))
                 
                 self.sendAsCloseIconView.image = generateImage(CGSize(width: 34.0, height: 34.0), rotatedContext: { size, context in
@@ -2007,9 +1987,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
             
             let buttonTitle: String
-            if PaiChat.isBot(interfaceState.renderedPeer?.peer) {
-                buttonTitle = "Pai"
-            } else if case let .webView(title, _) = interfaceState.botMenuButton {
+            if case let .webView(title, _) = interfaceState.botMenuButton {
                 buttonTitle = title
             } else {
                 buttonTitle = interfaceState.strings.Conversation_InputMenu
@@ -2647,11 +2625,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let menuButtonFrame = CGRect(x: leftInset + 8.0, y: menuButtonOriginY, width: menuButtonExpanded ? menuButtonWidth : menuCollapsedButtonWidth, height: menuButtonHeight)
         transition.updateFrameAsPositionAndBounds(node: self.menuButton, frame: menuButtonFrame)
-        self.paiIndicatorNode.frame = CGRect(x: menuButtonFrame.maxX - 10.0, y: menuButtonFrame.minY + 2.0, width: 9.0, height: 9.0)
-        self.paiIndicatorNode.cornerRadius = 4.5
-        self.paiIndicatorNode.backgroundColor = interfaceState.theme.chat.inputPanel.panelControlAccentColor
-        self.paiIndicatorNode.borderWidth = 1.5
-        self.paiIndicatorNode.borderColor = interfaceState.theme.chat.inputPanel.panelBackgroundColor.cgColor
         transition.updateFrame(view: self.menuButtonBackgroundView, frame: CGRect(origin: CGPoint(), size: menuButtonFrame.size))
         self.menuButtonBackgroundView.update(size: menuButtonFrame.size, cornerRadius: menuButtonFrame.height * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintWithInnerColor, transition: ComponentTransition(transition))
         transition.updateFrame(node: self.menuButtonClippingNode, frame: CGRect(origin: CGPoint(x: 19.0, y: 0.0), size: CGSize(width: menuButtonWidth - 19.0, height: menuButtonFrame.height)))
@@ -5685,9 +5658,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             return
         }
         
-        if PaiChat.isBot(presentationInterfaceState.renderedPeer?.peer) {
-            self.interfaceInteraction?.openPai?()
-        } else if let sendAsPeers = presentationInterfaceState.sendAsPeers, !sendAsPeers.isEmpty {
+        if let sendAsPeers = presentationInterfaceState.sendAsPeers, !sendAsPeers.isEmpty {
             self.interfaceInteraction?.updateShowSendAsPeers { value in
                 return !value
             }

@@ -16,16 +16,16 @@ public enum PaiSettled {
     public static func add(_ key: String) {
         let until = Date().addingTimeInterval(ttl)
         lock.lock(); keys[key] = until; lock.unlock()
-        postOnMain(PaiChat.needsChanged, PaiChat.changed)
+        postOnMain(PaiChat.needsChanged)
         DispatchQueue.main.asyncAfter(deadline: .now() + ttl) {
             lock.lock(); let lapsed = keys[key] == until; if lapsed { keys[key] = nil }; lock.unlock()
-            if lapsed { postOnMain(PaiChat.needsChanged, PaiChat.changed) }
+            if lapsed { postOnMain(PaiChat.needsChanged) }
         }
     }
 
     public static func remove(_ key: String) {
         lock.lock(); let removed = keys.removeValue(forKey: key) != nil; lock.unlock()
-        if removed { postOnMain(PaiChat.needsChanged, PaiChat.changed) }
+        if removed { postOnMain(PaiChat.needsChanged) }
     }
 
     /// Whether `id` names something settled: a key exactly, or a key ending in `:` it starts with.
@@ -55,17 +55,17 @@ public enum PaiExpected {
     public static func expect(_ slug: String) {
         let at = Date()
         lock.lock(); sent[slug] = at; lock.unlock()
-        postOnMain(PaiChat.agentsChanged, PaiChat.changed)
+        postOnMain(PaiChat.agentsChanged)
         DispatchQueue.main.asyncAfter(deadline: .now() + ttl) {
             lock.lock(); let lapsed = sent[slug] == at; if lapsed { sent[slug] = nil }; lock.unlock()
-            if lapsed { postOnMain(PaiChat.agentsChanged, PaiChat.changed) }
+            if lapsed { postOnMain(PaiChat.agentsChanged) }
         }
     }
 
     public static func unexpect(_ slug: String?) {
         guard let slug else { return }
         lock.lock(); let removed = sent.removeValue(forKey: slug) != nil; lock.unlock()
-        if removed { postOnMain(PaiChat.agentsChanged, PaiChat.changed) }
+        if removed { postOnMain(PaiChat.agentsChanged) }
     }
 
     public static func isExpected(_ slug: String) -> Bool {
@@ -78,6 +78,8 @@ public enum PaiExpected {
 /// Card rows just pressed: drawn as running ("Starting…", no buttons) until the connector redraws the row (its state is
 /// no longer the one it had when pressed) or 60 s pass. A refused press takes the row back (`release`).
 public enum PaiPressed {
+    /// Posted on the main thread when a pressed row starts or stops drawing as running.
+    public static let changed = Notification.Name("pai.pressedChanged")
     private static let hold: TimeInterval = 60
     private static let lock = NSLock()
     private static var pressed: [String: (at: Date, was: String?)] = [:]
@@ -91,16 +93,16 @@ public enum PaiPressed {
         guard !isLive(was) else { return }
         let at = Date()
         lock.lock(); pressed[key(card, row)] = (at, was); lock.unlock()
-        postOnMain(PaiRows.changed)
+        postOnMain(changed)
         DispatchQueue.main.asyncAfter(deadline: .now() + hold) {
             lock.lock(); let lapsed = pressed[key(card, row)]?.at == at; if lapsed { pressed[key(card, row)] = nil }; lock.unlock()
-            if lapsed { postOnMain(PaiRows.changed) }
+            if lapsed { postOnMain(changed) }
         }
     }
 
     public static func release(card: Int, row: String) {
         lock.lock(); let removed = pressed.removeValue(forKey: key(card, row)) != nil; lock.unlock()
-        if removed { postOnMain(PaiRows.changed) }
+        if removed { postOnMain(changed) }
     }
 
     /// The row as it should draw now: running while its press holds, else as the connector sent it.

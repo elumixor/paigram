@@ -7,7 +7,7 @@ import TelegramCore
 
 /// What an agent's profile (Telegram's profile screen on its peer, `PeerInfoPaiItems.swift`) shows of it, and the lists
 /// its rows open: the agent's tasks and routines, and on pai's own profile what the sessions are given, the calls and
-/// the settings. The lists read; changing a task or a routine is said to the agent in its topic.
+/// the settings. The lists read; changing a task or a routine is said to the agent in the group chat.
 public enum PaiProfile {
     /// A list one of the profile's rows opens.
     public enum List {

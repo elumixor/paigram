@@ -1,16 +1,8 @@
 import Foundation
 
-/// What the draft card above an agent's composer shows (`PaiDraftsPanelComponent` in TelegramUI): the agent's
-/// pending drafts and, per draft, which thread messages the user opened. Mirrors pai web's `DraftCard.svelte`.
+/// What a draft card in the group chat shows (`PaiGroupDraftCard`): per draft, which thread messages the user opened,
+/// and the words for its parts. Mirrors pai web's `DraftCard.svelte`.
 public enum PaiDraftCard {
-    /// The open topic's pending drafts: its agent's, and for pai's main topic also the ones no agent wrote.
-    @available(iOS 16.0, *)
-    @MainActor
-    public static func drafts(thread: Int64?) -> [PaiDraft] {
-        let slug = PaiChat.agent(thread: thread)?.slug ?? PaiChat.rootSlug
-        return PaiHost.store.drafts.filter { $0.agent == slug || (slug == PaiChat.rootSlug && $0.agent == nil) }
-    }
-
     /// The thread messages always shown: the last two.
     public static let shownTail = 2
 

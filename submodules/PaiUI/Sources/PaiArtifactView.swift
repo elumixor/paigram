@@ -2,6 +2,39 @@ import Foundation
 import UIKit
 import WebKit
 
+/// An HTML page an agent attached to a message (`meta.artifacts` on a log row, `pai/src/protocol/artifact.ts`), drawn
+/// live under the message's words. Only pages are drawn here; an entry whose file is not `<16 hex>.html` or that
+/// weighs over 2 MB is left out.
+public struct PaiArtifact: Codable, Equatable {
+    public let file: String
+    public let name: String
+    public let size: Int
+    public let title: String?
+    /// A UI mock's page (pai's `protocol/mock.ts`): the card draws its version and Approve & build under it.
+    public let mock: PaiMockRef?
+
+    public static let maxBytes = 2 * 1024 * 1024
+    public static let maxPerMessage = 4
+    private static let pattern = try! NSRegularExpression(pattern: "^[0-9a-f]{16}\\.html$")
+
+    public var heading: String { title?.paiNonEmpty ?? name.paiNonEmpty ?? "Artifact" }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        file = try c.decode(String.self, forKey: .file)
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        size = (try? c.decodeIfPresent(Int.self, forKey: .size)) ?? 0
+        title = try? c.decodeIfPresent(String.self, forKey: .title)
+        mock = try? c.decodeIfPresent(PaiMockRef.self, forKey: .mock)
+    }
+
+    public var isDrawable: Bool {
+        size > 0 && size <= PaiArtifact.maxBytes && PaiArtifact.pattern.firstMatch(in: file, range: NSRange(location: 0, length: (file as NSString).length)) != nil
+    }
+
+    private enum CodingKeys: String, CodingKey { case file, name, size, title, mock }
+}
+
 /// Drawing an artifact page the way pai's web client does (`frameDocument` in `pai/src/protocol/artifact.ts`): the
 /// page with pai's CSP, the chat's colours as CSS variables, a storage stand-in and a height reporter put in front of
 /// it, loaded as a string with no base URL in a web view that keeps nothing (no cookies, no storage) and reaches

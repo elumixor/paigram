@@ -956,11 +956,22 @@ final class AuthorizedApplicationContext {
                 }
                 return
             }
+            // Paigram: an agent's message push, into the group chat at that message (`paigram://group?agent=&msg=`).
+            if url.scheme == "paigram" && url.host == "group" {
+                if #available(iOS 16.0, *) {
+                    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                    let value = { (name: String) in query.first(where: { $0.name == name })?.value }
+                    PaiGroupChat.open(context: self.context, navigationController: self.rootController, agent: value("agent"), message: value("msg").flatMap { Int($0) })
+                }
+                return
+            }
             // Paigram: the widget's and the usage alerts' links.
             if let target = PaiGlanceLink.parse(url) {
                 switch target {
                 case let .agent(slug):
-                    PaiAgentList.open(slug: slug, context: self.context, navigationController: self.rootController)
+                    if #available(iOS 16.0, *) {
+                        PaiGroupChat.open(context: self.context, navigationController: self.rootController, agent: slug)
+                    }
                 case .usage:
                     // The stats screen is iOS 16+, like the widget that links here.
                     if #available(iOS 16.0, *) {

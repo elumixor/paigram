@@ -242,6 +242,18 @@ private func paiInstallURL(_ value: Any?) -> URL? {
     }
 }
 
+/// Where a tap on an agent's message push goes: the group chat at that message (`data.paiMessage {id, agent}`).
+private func paiMessageURL(_ value: Any?) -> String? {
+    guard let message = value as? [String: Any], let id = (message["id"] as? NSNumber)?.intValue else {
+        return nil
+    }
+    var components = URLComponents()
+    components.scheme = "paigram"
+    components.host = "group"
+    components.queryItems = [URLQueryItem(name: "msg", value: String(id))] + ((message["agent"] as? String).map { [URLQueryItem(name: "agent", value: $0)] } ?? [])
+    return components.string
+}
+
 @objc(AppDelegate) class AppDelegate: UIResponder, UIApplicationDelegate, PKPushRegistryDelegate, UNUserNotificationCenterDelegate, URLSessionDelegate, URLSessionTaskDelegate {
     @objc var window: UIWindow?
     var nativeWindow: (UIWindow & WindowHost)?
@@ -2923,10 +2935,10 @@ private func paiInstallURL(_ value: Any?) -> URL? {
         let _ = (accountIdFromNotification(response.notification, sharedContext: self.sharedContextPromise.get())
         |> deliverOnMainQueue).start(next: { accountId in
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier || response.actionIdentifier == "pai.change.approve" {
-                // The box's usage and change pushes carry `paiUsage` / `paiChange` and no url when they skipped the notification service.
+                // The box's usage, change and agent message pushes carry `paiUsage` / `paiChange` / `paiMessage` and no url when they skipped the notification service.
                 let userInfo = response.notification.request.content.userInfo
                 let paiChangeHash = (userInfo["paiChange"] as? [String: Any])?["hash"] as? String
-                if let dataUrl = userInfo["url"] as? String ?? paiChangeHash.map({ "paigram://change/\($0)" }) ?? (userInfo["paiUsage"] != nil ? "paigram://usage" : nil) {
+                if let dataUrl = userInfo["url"] as? String ?? paiChangeHash.map({ "paigram://change/\($0)" }) ?? (userInfo["paiUsage"] != nil ? "paigram://usage" : nil) ?? paiMessageURL(userInfo["paiMessage"]) {
                     if let url = URL(string: dataUrl) {
                         self.openUrlWhenReady(accountId: accountId, url: url, external: true)
                     }
@@ -3125,6 +3137,11 @@ private func paiInstallURL(_ value: Any?) -> URL? {
         }
         if WhatsAppChats.isWhatsAppPush(notification.request.content.userInfo) {
             WhatsAppChats.syncNow()
+            completionHandler([])
+            return
+        }
+        // An agent's message while the group chat is on screen is already there.
+        if notification.request.content.userInfo["paiMessage"] != nil, PaiGroupChat.isVisible {
             completionHandler([])
             return
         }

@@ -238,7 +238,7 @@ struct SettingsRow: View {
 /// One limit window: a ring for how much of it is used (like the menu bar app's quota rings), the name,
 /// and when it resets.
 @available(iOS 16.0, *)
-private struct UsageRow: View {
+struct UsageRow: View {
     let window: PaiUsageWindow
 
     private var resetDate: Date? { window.resetDate }

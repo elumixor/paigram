@@ -5,7 +5,7 @@ import SwiftSignalKit
 import TelegramCore
 import UIKit
 
-/// pai's agents in Telegram's screens: an agent's peer is its profile, its chat is its topic of the bot's chat.
+/// pai's agents in Telegram's screens: an agent's peer is its profile; its chat is the group chat filtered to it.
 public enum PaiAgentList {
     /// The agent whose peer this is.
     public static func slug(peerId: EnginePeer.Id) -> String? {
@@ -39,42 +39,6 @@ public enum PaiAgentList {
             return "closed"
         }
         return nil
-    }
-
-    /// Into an agent's chat: its topic of the bot's chat (pai's is the main topic, as is any agent without a topic yet).
-    public static func open(slug: String, context: AccountContext, navigationController: NavigationController) {
-        let threadId = PaiChat.thread(of: slug) ?? PaiChat.mainThreadId
-        let _ = (botPeer(context: context) |> deliverOnMainQueue).startStandalone(next: { [weak navigationController] peer in
-            guard let navigationController, let peer else {
-                return
-            }
-            let location: NavigateToChatControllerParams.Location
-            if let threadId {
-                location = .replyThread(ChatReplyThreadMessage(peerId: peer.id, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: true, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false))
-            } else {
-                location = .peer(peer)
-            }
-            context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: location))
-        })
-    }
-
-    static func botPeer(context: AccountContext) -> Signal<EnginePeer?, NoError> {
-        if let botPeerId = PaiChat.botPeerId {
-            return context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: botPeerId))
-        }
-        return context.engine.peers.resolvePeerByName(name: PaiSecrets.botUsername, referrer: nil)
-        |> mapToSignal { result -> Signal<EnginePeer?, NoError> in
-            guard case let .result(peer) = result else {
-                return .complete()
-            }
-            return .single(peer)
-        }
-        |> take(1)
-    }
-
-    /// A topic's icon in the bot chat's topic list: its agent's portrait. Nil for a topic that is no agent's.
-    public static func topicIcon(thread: Int64, size: CGFloat) -> UIImage? {
-        return PaiChat.agent(thread: thread).map { portrait(agent: $0, size: size) }
     }
 
     /// An agent's portrait in a circle as it is stored for its peer, its initials until then.

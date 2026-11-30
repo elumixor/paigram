@@ -1,7 +1,6 @@
 import Foundation
 import Postbox
 import TelegramCore
-import PaiUI
 import SwiftSignalKit
 import Display
 import TelegramUIPreferences
@@ -295,9 +294,8 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
         let readStateKey: PostboxViewKey = .combinedReadState(peerId: peerId, handleThreads: false)
         
         var isFirst = false
-        // Paigram: the pai bot's topics are drawn again when the decisions waiting on the user change.
-        return combineLatest(account.postbox.combinedView(keys: [viewKey, readStateKey]), PaiChat.needsSignal)
-        |> map { views, _ -> ChatListNodeViewUpdate in
+        return account.postbox.combinedView(keys: [viewKey, readStateKey])
+        |> map { views -> ChatListNodeViewUpdate in
             guard let view = views.views[viewKey] as? MessageHistoryThreadIndexView else {
                 preconditionFailure()
             }
@@ -313,9 +311,6 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
             }
             
             var items: [EngineChatList.Item] = []
-            // Paigram: the pai bot's topics run in the agent tree's order (pai's main topic first); a topic that is no
-            // agent's (a plain thread) follows them by its last message.
-            let isPaiBot = PaiChat.isBot(view.peer)
             for item in view.items {
                 guard let peer = view.peer else {
                     continue
@@ -388,15 +383,9 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
                     }
                 }
                 
-                var sortTimestamp = item.index.timestamp
-                if isPaiBot, let rank = PaiChat.topicRank(thread: item.id) {
-                    // A topic with a decision waiting on the user goes above the rest.
-                    let waitingBand: Int32 = PaiChat.needs(thread: item.id) > 0 ? 0 : 100_000
-                    sortTimestamp = Int32.max - 1 - waitingBand - Int32(clamping: rank)
-                }
                 items.append(EngineChatList.Item(
                     id: .forum(item.id),
-                    index: .forum(pinnedIndex: pinnedIndex, timestamp: sortTimestamp, threadId: item.id, namespace: item.index.id.namespace, id: item.index.id.id),
+                    index: .forum(pinnedIndex: pinnedIndex, timestamp: item.index.timestamp, threadId: item.id, namespace: item.index.id.namespace, id: item.index.id.id),
                     messages: item.topMessage.flatMap { [EngineMessage($0)] } ?? [],
                     readCounters: readCounters,
                     isMuted: isMuted,
@@ -417,22 +406,6 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
                     isPremiumRequiredToMessage: false,
                     mediaDraftContentType: nil
                 ))
-            }
-            // The list runs in the order given, not by index: the pai bot's topics go by the index given them above,
-            // top row first like `view.items` (pinned, then the highest timestamp), as the list is reversed below.
-            if isPaiBot {
-                items.sort(by: { lhs, rhs in
-                    guard case let .forum(lhsPinned, lhsTimestamp, lhsThreadId, _, _) = lhs.index, case let .forum(rhsPinned, rhsTimestamp, rhsThreadId, _, _) = rhs.index else {
-                        return false
-                    }
-                    if lhsPinned != rhsPinned {
-                        return lhsPinned < rhsPinned
-                    }
-                    if lhsTimestamp != rhsTimestamp {
-                        return lhsTimestamp > rhsTimestamp
-                    }
-                    return lhsThreadId > rhsThreadId
-                })
             }
             
             let list = EngineChatList(
@@ -545,20 +518,4 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
             return ChatListNodeViewUpdate(list: list, type: type, scrollPosition: nil)
         }
     }
-}
-
-/// Paigram: a chat or topic of the pai bot with decisions waiting on the user counts them as its unread badge.
-func paiReadCounters(_ base: EngineChatList.Item) -> EnginePeerReadCounters? {
-    guard let peer = base.renderedPeer.peer, PaiChat.isBot(peer._asPeer()) else {
-        return base.readCounters
-    }
-    var threadId: Int64?
-    if case let .forum(_, _, threadIdValue, _, _) = base.index {
-        threadId = threadIdValue
-    }
-    let waiting = PaiChat.needs(thread: threadId)
-    guard waiting > 0 else {
-        return base.readCounters
-    }
-    return EnginePeerReadCounters(state: CombinedPeerReadState(states: [(Namespaces.Message.Cloud, .idBased(maxIncomingReadId: 1, maxOutgoingReadId: 0, maxKnownId: 1, count: Int32(waiting), markedUnread: false))]), isMuted: false)
 }

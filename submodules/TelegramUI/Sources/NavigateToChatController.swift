@@ -23,15 +23,11 @@ import ChatMessageNotificationItem
 import FaceScanScreen
 
 public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {
-    // The pai bot's chat opens straight on pai's own topic (the last thread before pai's is known); no switch after the fact.
-    if case let .peer(peer) = params.chatLocation, PaiChat.isBot(peer._asPeer()), let threadId = PaiChat.mainThreadId ?? PaiChat.lastThreadId {
-        let thread = ChatReplyThreadMessage(peerId: peer.id, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: true, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false)
-        navigateToChatControllerImpl(params.with(chatLocation: .replyThread(thread)))
-        return
-    }
-    // An agent's chat is its topic of the bot chat; its peer is only its profile.
+    // An agent's peer is only its profile: its chat is the group chat filtered to it.
     if case let .peer(peer) = params.chatLocation, let slug = PaiAgentList.slug(peerId: peer.id) {
-        PaiAgentList.open(slug: slug, context: params.context, navigationController: params.navigationController)
+        if #available(iOS 16.0, *) {
+            PaiGroupChat.open(context: params.context, navigationController: params.navigationController, agent: slug)
+        }
         return
     }
     if case let .peer(peer) = params.chatLocation {

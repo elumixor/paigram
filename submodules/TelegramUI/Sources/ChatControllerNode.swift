@@ -1,5 +1,4 @@
 import Foundation
-import PaiUI
 import UIKit
 import AsyncDisplayKit
 import Postbox
@@ -1432,7 +1431,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         var footerPanels: [HeaderPanelContainerComponent.Panel] = []
         let hideTopPanels = self.controller?.hideTopPanels ?? false
         
-        if !hideTopPanels, self.chatPresentationInterfaceState.search == nil, !PaiChat.isBot(self.chatPresentationInterfaceState.renderedPeer?.peer), let headerTopicsPanel = headerTopicsPanelForChatPresentationInterfaceState(self.chatPresentationInterfaceState, context: self.context, controllerInteraction: self.controllerInteraction, interfaceInteraction: self.interfaceInteraction, force: false) {
+        if !hideTopPanels, self.chatPresentationInterfaceState.search == nil, let headerTopicsPanel = headerTopicsPanelForChatPresentationInterfaceState(self.chatPresentationInterfaceState, context: self.context, controllerInteraction: self.controllerInteraction, interfaceInteraction: self.interfaceInteraction, force: false) {
             let panel = HeaderPanelContainerComponent.Panel(
                 key: "topics",
                 orderIndex: 0,
@@ -1442,46 +1441,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 headerPanels.append(panel)
             } else {
                 footerPanels.append(panel)
-            }
-        }
-        if #available(iOS 16.0, *), PaiChat.isBot(self.chatPresentationInterfaceState.renderedPeer?.peer) {
-            // The open topic's agent: what it waits on colours the strip, read now and kept current.
-            let slug = PaiChat.agent(thread: self.chatPresentationInterfaceState.chatLocation.threadId)?.slug ?? PaiChat.rootSlug
-            MainActor.assumeIsolated {
-                PaiHost.store.watch(agent: slug)
-            }
-        }
-        if self.chatPresentationInterfaceState.search == nil, PaiChat.isBot(self.chatPresentationInterfaceState.renderedPeer?.peer), let rail = PaiRail.state(thread: self.chatPresentationInterfaceState.chatLocation.threadId) {
-            footerPanels.append(HeaderPanelContainerComponent.Panel(
-                key: "pai-rail",
-                orderIndex: 1,
-                component: AnyComponent(PaiRailPanelComponent(rail: rail, theme: self.chatPresentationInterfaceState.theme, open: { [weak self] slug in
-                    self?.controller?.openPaiAgent(slug: slug, thread: nil)
-                }))
-            ))
-        }
-        if #available(iOS 16.0, *), self.chatPresentationInterfaceState.search == nil, PaiChat.isBot(self.chatPresentationInterfaceState.renderedPeer?.peer) {
-            // The open topic's pending drafts: the oldest as a card with its email thread, Send and Discard.
-            let threadId = self.chatPresentationInterfaceState.chatLocation.threadId
-            let drafts = MainActor.assumeIsolated { PaiDraftCard.drafts(thread: threadId) }
-            if !drafts.isEmpty {
-                footerPanels.append(HeaderPanelContainerComponent.Panel(
-                    key: "pai-drafts",
-                    orderIndex: 2,
-                    component: AnyComponent(PaiDraftsPanelComponent(drafts: drafts, theme: self.chatPresentationInterfaceState.theme, resolve: { [weak self] id, send in
-                        Task { @MainActor in
-                            do {
-                                try await PaiHost.store.resolve(draft: id, send: send)
-                            } catch {
-                                guard let self, let controller = self.controller else { return }
-                                let strings = self.chatPresentationInterfaceState.strings
-                                controller.present(textAlertController(context: self.context, title: nil, text: error.localizedDescription, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]), in: .window(.root))
-                            }
-                        }
-                    }, relayout: { [weak self] in
-                        self?.requestLayout(.animated(duration: 0.2, curve: .easeInOut))
-                    }))
-                ))
             }
         }
         if !hideTopPanels, self.chatPresentationInterfaceState.search == nil, let mediaPlayback = self.controller?.globalControlPanelsContextState?.mediaPlayback {

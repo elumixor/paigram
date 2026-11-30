@@ -26,41 +26,10 @@ public struct PaiSession: Codable, Identifiable, Equatable {
     public let waiting: Bool?
     public let lastResult: String?
     public let parent: String?
-    /// The Telegram topic this thread lives in, when the bot has made one.
-    public let threadId: Int64?
-    /// Where the conversation is held; needed to adopt one that is not live yet.
-    public let cwd: String?
 
     public var id: String { sessionId }
     public var isWaiting: Bool { waiting ?? false }
     public var isRunning: Bool { state == .busy || state == .starting }
-    public var lastActivityDate: Date { Date(timeIntervalSince1970: lastActivity / 1000) }
-    public var displayTitle: String { title.isEmpty ? "Untitled" : title }
-    public var isHeld: Bool { kind == "held" }
-}
-
-/// A conversation held on disk (this box's, or synced from another machine), from `GET /threads/all`.
-public struct PaiThread: Decodable {
-    public let sessionId: String
-    public let shortId: String
-    public let cwd: String
-    public let title: String
-    public let lastActivity: String
-    public let project: String?
-
-    private static let iso: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
-    /// The same shape as a live session, held on disk until it is opened.
-    public var asSession: PaiSession {
-        let date = Self.iso.date(from: lastActivity) ?? ISO8601DateFormatter().date(from: lastActivity) ?? Date()
-        return PaiSession(sessionId: sessionId, shortId: shortId, kind: "held", title: title, project: project, state: .detached,
-                          lastActivity: date.timeIntervalSince1970 * 1000, costUsd: nil, turns: nil, model: nil, lastTool: nil,
-                          recentTools: nil, waiting: nil, lastResult: nil, parent: nil, threadId: nil, cwd: cwd)
-    }
 }
 
 public struct PaiTasks: Decodable {
@@ -169,48 +138,11 @@ public struct PaiAgentThread: Codable, Identifiable, Equatable {
     public let title: String
     public let project: String?
     public let state: String
-    public let threadId: Int64?
     public let lastActivity: Double
     public let costUsd: Double?
 
     public var id: String { sessionId }
     public var isRunning: Bool { state == "busy" || state == "starting" }
-}
-
-public struct PaiProject: Codable, Identifiable, Equatable {
-    public let slug: String
-    public let path: String
-    public let summary: String?
-    public let kind: String
-    public var id: String { slug }
-}
-
-public struct PaiQuestionOption: Decodable, Equatable {
-    public let label: String
-    public let description: String?
-}
-
-public struct PaiQuestion: Decodable, Equatable {
-    public let question: String
-    public let header: String?
-    public let options: [PaiQuestionOption]
-    public let multiSelect: Bool?
-}
-
-/// One item of `GET /transcript`.
-public struct PaiTranscriptMessage: Decodable {
-    public struct Tool: Decodable {
-        public let id: String
-        public let name: String
-        public let input: String?
-        public let result: String?
-    }
-    public let role: String
-    public let ts: String?
-    public let text: String?
-    public let thinking: String?
-    public let meta: Bool?
-    public let tools: [Tool]?
 }
 
 /// One event of the SSE stream; `payload` is decoded per `kind` by the consumer.
@@ -360,8 +292,6 @@ public struct PaiAgent: Codable, Identifiable, Equatable {
     public let brief: String?
     /// idle, queued, working, waiting, closed.
     public let status: String?
-    /// The forum topic its chat is in; a sub-agent has none and posts into its parent's.
-    public let threadId: Int64?
     public let turnsToday: Int?
     public let costUsd: Double?
     public let lastActive: Double?
@@ -388,6 +318,8 @@ public struct PaiAgent: Codable, Identifiable, Equatable {
     public var dev: DevCounts? = nil
     /// Its current session, the one its chat talks to; its session events end an optimistic busy.
     public var sessionId: String? = nil
+    /// When each of its words to him past his read mark in its chat was written (ms), for the unread count.
+    public var unreadAt: [Double]? = nil
 
     public struct SessionState: Codable, Equatable {
         public let state: String
@@ -414,85 +346,111 @@ public struct PaiAgent: Codable, Identifiable, Equatable {
     }
 }
 
-/// What an idle agent waits on (`GET /agents/:slug/waiting`): its declared line, cards for the user's press, the dev
-/// sessions and routines its wait targets. Every field is optional: an older daemon sends fewer.
-public struct PaiWaitingOn: Codable, Equatable {
-    public struct Line: Codable, Equatable {
-        public let text: String
-        public let at: Double?
-    }
-
-    public struct Card: Codable, Equatable {
-        public let id: Int
-        public let title: String
-    }
-
-    public struct Dev: Codable, Equatable {
-        public let id: String
-        public let title: String
-        public let project: String?
-        /// running, idle, stalled, finished; an older daemon sends only `busy` and `stalled`.
-        public let state: String?
-        public let busy: Bool?
-        public let stalled: Bool?
-
-        public var liveState: String { state ?? (stalled == true ? "stalled" : busy == true ? "running" : "idle") }
-    }
-
-    public struct Routine: Codable, Equatable {
-        public let id: Int
-        public let name: String
-    }
-
-    public var line: Line? = nil
-    public var cards: [Card]? = nil
-    public var dev: [Dev]? = nil
-    public var routines: [Routine]? = nil
-
-    /// Its dev sessions still at work; a finished one has handed its end over.
-    public var liveDev: [Dev] { (dev ?? []).filter { $0.liveState != "finished" } }
-}
-
 /// One row of the message log (`GET /messages`): every word between the user, pai, its agents, routines and watchers.
 public struct PaiLogMessage: Codable, Identifiable, Equatable {
     public struct Meta: Codable, Equatable {
+        /// His message: the agents besides the one he wrote to that act on it and that only know of it (the 👀 chip).
+        public struct Reached: Codable, Equatable {
+            public var act: [String]
+            public var know: [String]
+
+            /// Who acts, then who only knows.
+            public var all: [String] { act + know.filter { !act.contains($0) } }
+
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                act = (try? c.decodeIfPresent([String].self, forKey: .act)) ?? []
+                know = (try? c.decodeIfPresent([String].self, forKey: .know)) ?? []
+            }
+        }
+
+        /// Where his message went (`protocol/route.ts`): a dev session it reached, or the agent that forwarded it there.
+        public struct Route: Codable, Equatable {
+            public var agent: String?
+            public var session: String?
+            public var title: String?
+            public var by: String?
+        }
+
+        /// A connector's card on a notice (`meta.card`).
+        public struct Card: Codable, Equatable {
+            public var view: PaiCardView?
+        }
+
+        /// A draft card's row as the draft stood when it was last written; while pending, the live one is in `/drafts`.
+        public struct DraftRow: Codable, Equatable {
+            public var channel: String?
+            public var fields: PaiDraft.Fields?
+            public var status: String?
+        }
+
+        /// A file he attached, as the box keeps it.
+        public struct File: Codable, Equatable {
+            public var file: String
+            public var name: String
+        }
+
         public var event: String?
         public var icon: String?
         public var askId: Int?
         public var options: [String]?
-        public var breadcrumb: String?
         public var priority: String?
         public var agent: String?
         public var answer: String?
         public var optionDetails: [PaiOptionDetail?]?
         public var multiSelect: Bool?
+        public var freeText: Bool?
         public var questions: [PaiCardQuestion]?
         /// A `call.ended` card: which call, how long, on which engine, what came of it.
         public var callId: String?
         public var durationS: Double?
         public var engine: String?
         public var headline: String?
+        public var reached: Reached?
+        public var route: Route?
+        public var card: Card?
+        public var draftId: Int?
+        public var draft: DraftRow?
+        public var artifacts: [PaiArtifact]?
+        /// Visual blocks (charts, tables, timelines); the app draws the box's pictures of them.
+        public var blocks: [JSONValue]?
+        /// The blocks as the box drew them, by hash (`GET /blocks/<hash>.png`), in the order of `blocks`, when it says.
+        public var blockPngs: [String]?
+        /// Attachment names of the pictures the message came with.
+        public var images: [String]?
+        public var files: [File]?
 
         public init() {}
 
         /// Every field is optional and pai adds to them over time; one that does not parse is left out, not the row.
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            event = try? c.decodeIfPresent(String.self, forKey: .event)
-            icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-            askId = try? c.decodeIfPresent(Int.self, forKey: .askId)
-            options = try? c.decodeIfPresent([String].self, forKey: .options)
-            breadcrumb = try? c.decodeIfPresent(String.self, forKey: .breadcrumb)
-            priority = try? c.decodeIfPresent(String.self, forKey: .priority)
-            agent = try? c.decodeIfPresent(String.self, forKey: .agent)
-            answer = try? c.decodeIfPresent(String.self, forKey: .answer)
-            optionDetails = try? c.decodeIfPresent([PaiOptionDetail?].self, forKey: .optionDetails)
-            multiSelect = try? c.decodeIfPresent(Bool.self, forKey: .multiSelect)
-            questions = try? c.decodeIfPresent([PaiCardQuestion].self, forKey: .questions)
-            callId = try? c.decodeIfPresent(String.self, forKey: .callId)
-            durationS = try? c.decodeIfPresent(Double.self, forKey: .durationS)
-            engine = try? c.decodeIfPresent(String.self, forKey: .engine)
-            headline = try? c.decodeIfPresent(String.self, forKey: .headline)
+            func field<T: Decodable>(_ key: CodingKeys) -> T? { (try? c.decodeIfPresent(T.self, forKey: key)) ?? nil }
+            event = field(.event)
+            icon = field(.icon)
+            askId = field(.askId)
+            options = field(.options)
+            priority = field(.priority)
+            agent = field(.agent)
+            answer = field(.answer)
+            optionDetails = field(.optionDetails)
+            multiSelect = field(.multiSelect)
+            freeText = field(.freeText)
+            questions = field(.questions)
+            callId = field(.callId)
+            durationS = field(.durationS)
+            engine = field(.engine)
+            headline = field(.headline)
+            reached = field(.reached)
+            route = field(.route)
+            card = field(.card)
+            draftId = field(.draftId)
+            draft = field(.draft)
+            artifacts = field(.artifacts)
+            blocks = field(.blocks)
+            blockPngs = field(.blockPngs)
+            images = field(.images)
+            files = field(.files)
         }
     }
 
@@ -528,8 +486,18 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
     }
 
     public var date: Date { Date(timeIntervalSince1970: createdAt / 1000) }
-    public var firstLine: String { body.split(separator: "\n").first.map(String.init)?.paiPlain ?? "" }
 
-    /// Whether the row belongs in an agent's chat: what it said, what was said to it, events about it.
-    public func concerns(_ slug: String) -> Bool { from == slug || to == slug || meta.agent == slug }
+    /// Where the box serves each of the row's blocks as a picture: by hash when the row names them, else by index.
+    public var blockPictures: [String] {
+        if let hashes = meta.blockPngs, !hashes.isEmpty { return hashes.map { "/blocks/\($0).png" } }
+        return (meta.blocks ?? []).indices.map { "/messages/\(id)/blocks/\($0).png" }
+    }
+    public var firstLine: String { body.split(separator: "\n").first.map(String.init)?.paiPlain ?? "" }
+}
+
+extension String {
+    public var paiNonEmpty: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
 }
