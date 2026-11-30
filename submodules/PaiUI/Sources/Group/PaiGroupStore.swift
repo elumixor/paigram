@@ -260,6 +260,12 @@ final class PaiGroupStore: ObservableObject {
     }
 
     /// His answer to an ask, from its own row (`kind: answer`, the ask's id).
+    /// What the Pending chip counts: the rows its view lists, what waits on him as an ask, a draft or a card, from the
+    /// agents shown (the root's needs name no agent).
+    static func pendingCount(_ needs: [PaiNeed], filters: [String]) -> Int {
+        needs.filter { $0.hasRow && (filters.isEmpty || filters.contains($0.agent ?? PaiChat.rootSlug)) }.count
+    }
+
     func answer(ask id: Int) -> String? {
         rows.last { $0.kind == "answer" && $0.meta.askId == id }?.body
     }

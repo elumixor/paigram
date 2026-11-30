@@ -64,6 +64,9 @@ public struct PaiNeed: Codable, Identifiable, Equatable {
     public let kind: String
     public let id: String
     public let askId: Int?
+    /// The draft or the card's row it is, when it is one.
+    public let draftId: Int?
+    public let messageId: Int?
     public let session: String?
     /// The agent asking, when it is one: its row in the tree shows that it waits on the user.
     public let agent: String?
@@ -77,6 +80,9 @@ public struct PaiNeed: Codable, Identifiable, Equatable {
     public let createdAt: Double
 
     public var url: URL? { link.flatMap(URL.init(string:)) }
+    /// Whether it is a row in the group chat's Pending view (an ask, a draft, a card); a paused agent or a session's
+    /// question is none.
+    public var hasRow: Bool { askId != nil || draftId != nil || messageId != nil }
 }
 
 /// A message an agent wrote for the user to send (`GET /drafts`): a WhatsApp or an email, held until he sends or drops it.

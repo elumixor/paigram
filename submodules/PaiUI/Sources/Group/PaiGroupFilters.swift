@@ -18,12 +18,8 @@ struct PaiGroupFilters: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                PaiFilterChip(title: "All", agent: nil, symbol: nil, unread: 0, waiting: false, on: chat.filters.isEmpty && !chat.pendingOnly) {
-                    chat.showAll()
-                }
-                PaiFilterChip(title: "Pending", agent: nil, symbol: "hand.raised.fill", unread: needs.count, waiting: false, on: chat.pendingOnly) {
-                    chat.togglePending()
-                }
+                PaiFilterChip(title: "All", agent: nil, symbol: nil, unread: 0, waiting: false, on: chat.filters.isEmpty && !chat.pendingOnly, tap: chat.showAll)
+                PaiFilterChip(title: "Pending", agent: nil, symbol: "hand.raised.fill", unread: PaiGroupStore.pendingCount(needs, filters: chat.filters), waiting: false, on: chat.pendingOnly, tap: chat.togglePending)
                 ForEach(agents) { agent in
                     PaiFilterChip(title: agent.name, agent: agent, symbol: nil, unread: chat.unread(agent), waiting: needs.contains { $0.agent == agent.slug }, on: chat.filters.contains(agent.slug)) {
                         chat.toggle(agent: agent.slug)
