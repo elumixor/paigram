@@ -2,8 +2,8 @@ import PhotosUI
 import SwiftUI
 
 /// The group chat's composer, Telegram's floating glass panel in his theme's input colours: the message he answers, the
-/// pictures and files he attaches (`PaiGroupUploads`, behind the paperclip), his words, and a mic that turns into Send
-/// once there is something to send. A voice message's transcript goes out as
+/// pictures and files he attaches (`PaiGroupUploads`, behind the paperclip), his words (an `@` offers the agents to
+/// name, `PaiMentions`), and a mic that turns into Send once there is something to send. A voice message's transcript goes out as
 /// his words on its own, leaving what he typed or attached meanwhile in the composer; leaving the screen mid-recording
 /// discards it.
 @available(iOS 16.0, *)
@@ -31,6 +31,10 @@ struct PaiGroupComposer: View {
         VStack(spacing: 6) {
             if let replyTo { replyStrip(replyTo) }
             if !uploads.isEmpty { attachments }
+            if focused, let query = PaiMentions.query(in: text) {
+                let found = PaiMentions.suggestions(for: query, among: PaiChat.agents)
+                if !found.isEmpty { mentions(found) }
+            }
             if let error {
                 Text(error).font(.caption).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
             }
@@ -125,6 +129,31 @@ struct PaiGroupComposer: View {
         .buttonStyle(PaiPressStyle())
         .disabled(transcribing)
         .accessibilityLabel(sends ? "Send" : "Record a voice message")
+    }
+
+    /// The agents the `@` word matches; a tap names one.
+    private func mentions(_ agents: [PaiAgent]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(agents) { agent in
+                Button { text = PaiMentions.complete(text, with: agent) } label: {
+                    HStack(spacing: 10) {
+                        AgentFace(who: .of(agent), size: 28)
+                        Text(agent.name).font(.body.weight(.semibold)).foregroundStyle(look.fieldText)
+                        if let role = agent.role {
+                            Text(role).font(.subheadline).foregroundStyle(look.placeholder).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 4)
+        .paiGlass(in: Self.fieldShape)
+        .padding(.horizontal, 10)
+        .transition(.opacity)
     }
 
     private func replyStrip(_ row: PaiLogMessage) -> some View {

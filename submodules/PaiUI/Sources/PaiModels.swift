@@ -305,6 +305,8 @@ public struct PaiAgent: Codable, Identifiable, Equatable {
     public var sessionId: String? = nil
     /// When each of its words to him past his read mark in its chat was written (ms), for the unread count.
     public var unreadAt: [Double]? = nil
+    /// Its person in People: an `@` mention links there.
+    public var personId: String? = nil
 
     public struct SessionState: Codable, Equatable {
         public let state: String

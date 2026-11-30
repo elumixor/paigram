@@ -260,18 +260,18 @@ final class PaiGroupStore: ObservableObject {
         return row.meta.change?.isPending == true
     }
 
-    /// Whether an agent's rows are in view: its pushes show no banner then.
-    func shows(agent: String) -> Bool {
-        filters.isEmpty || filters.contains(agent)
-    }
-
-    /// His answer to an ask, from its own row (`kind: answer`, the ask's id).
     /// What the Pending chip counts: the rows its view lists, what waits on him as an ask, a draft or a card, from the
     /// agents shown (the root's needs name no agent).
     static func pendingCount(_ needs: [PaiNeed], filters: [String]) -> Int {
         needs.filter { $0.hasRow && (filters.isEmpty || filters.contains($0.agent ?? PaiChat.rootSlug)) }.count
     }
 
+    /// Whether an agent's rows are in view: its pushes show no banner then.
+    func shows(agent: String) -> Bool {
+        filters.isEmpty || filters.contains(agent)
+    }
+
+    /// His answer to an ask, from its own row (`kind: answer`, the ask's id).
     func answer(ask id: Int) -> String? {
         rows.last { $0.kind == "answer" && $0.meta.askId == id }?.body
     }
@@ -363,9 +363,11 @@ final class PaiGroupStore: ObservableObject {
 
     // MARK: Sending
 
-    /// His message to the group, sent with the chips he has on (`PaiOutbox`, so it outlives this screen).
+    /// His message to the group (`PaiOutbox`, so it outlives this screen), shown to the agents on the chips and the ones
+    /// he named with `@` (`PaiMentions`): each of them acts on it, the box may add others.
     func send(text: String, uploads: [PaiUpload], replyTo: Int?) {
-        store.outbox.send(text: text, uploads: uploads, replyTo: replyTo, showing: filters)
+        let mention = PaiMentions.resolve(text, among: store.agents)
+        store.outbox.send(text: mention.text, uploads: uploads, replyTo: replyTo, showing: filters + mention.agents.filter { !filters.contains($0) })
     }
 
     // MARK: Reading

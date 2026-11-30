@@ -100,8 +100,8 @@ public final class PaiClient {
         return try await call([PaiLogMessage].self, "/messages", query: query)
     }
 
-    /// His message in the group chat (`POST /group/message`): the box picks who acts; what it replies to and the
-    /// agents he is looking at are context only. Pictures and files go as base64 (`Upload`). Answers his row.
+    /// His message in the group chat (`POST /group/message`): every agent in `showing` acts on it and the box may add
+    /// others; what it replies to is context. Pictures and files go as base64 (`Upload`). Answers his row.
     public func sendGroup(text: String, uploads: [PaiUpload], replyTo: Int?, showing: [String]) async throws -> PaiLogMessage {
         var body: [String: Any] = ["text": text, "showing": showing]
         let images = uploads.filter(\.isImage).map(\.json)

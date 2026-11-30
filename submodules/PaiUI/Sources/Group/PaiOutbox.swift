@@ -14,7 +14,7 @@ final class PaiOutbox {
         let text: String
         let uploads: [PaiUpload]
         let replyTo: Int?
-        /// The chips he had on (`meta.showing`).
+        /// The agents it goes to (`meta.showing`): the chips he had on and the ones he named.
         let showing: [String]
         var failed: String?
     }
@@ -30,7 +30,7 @@ final class PaiOutbox {
         self.client = client
     }
 
-    /// His message to the group, posted with the chips he has on. Each agent it reaches to act reads as busy until its
+    /// His message to the group, posted to the agents in `showing`. Each agent it reaches to act reads as busy until its
     /// session answers (`PaiExpected`).
     func send(text: String, uploads: [PaiUpload], replyTo: Int?, showing: [String]) {
         let message = Message(text: text, uploads: uploads, replyTo: replyTo, showing: showing)
