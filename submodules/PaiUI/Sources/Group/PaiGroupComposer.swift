@@ -1,9 +1,10 @@
 import PhotosUI
 import SwiftUI
-import UniformTypeIdentifiers
 
-/// The group chat's composer: the message he answers, the pictures and files he attaches, his words, and a mic that
-/// turns into Send once there is something to send. A voice message's transcript goes out as his words.
+/// The group chat's composer: the message he answers, the pictures and files he attaches (`PaiGroupUploads`), his
+/// words, and a mic that turns into Send once there is something to send. A voice message's transcript goes out as
+/// his words on its own, leaving what he typed or attached meanwhile in the composer; leaving the screen mid-recording
+/// discards it.
 @available(iOS 16.0, *)
 struct PaiGroupComposer: View {
     @ObservedObject var chat: PaiGroupStore
@@ -17,6 +18,7 @@ struct PaiGroupComposer: View {
     @State private var transcribing = false
     @State private var error: String?
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !uploads.isEmpty }
 
@@ -50,6 +52,7 @@ struct PaiGroupComposer: View {
             photos = []
             for item in items { attach(photo: item) }
         }
+        .onDisappear { voice.cancel() }
     }
 
     private var attachMenu: some View {
@@ -81,8 +84,10 @@ struct PaiGroupComposer: View {
                     .background(Color(.tertiarySystemFill), in: Circle())
             }
             .accessibilityLabel("Discard voice message")
+            // The voice's level: the dot swells with it, or with less motion only brightens.
             Circle().fill(Color.paiRecording).frame(width: 10, height: 10)
-                .scaleEffect(1 + CGFloat(voice.level) * 0.6)
+                .scaleEffect(reduceMotion ? 1 : 1 + CGFloat(voice.level) * 0.6)
+                .opacity(reduceMotion ? 0.4 + Double(voice.level) * 0.6 : 1)
                 .animation(.easeOut(duration: 0.08), value: voice.level)
             if let started = voice.startedAt {
                 TimelineView(.periodic(from: started, by: 1)) { context in
@@ -165,29 +170,33 @@ struct PaiGroupComposer: View {
         if voice.isRecording {
             sendVoice()
         } else if canSend {
-            send(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            send()
         } else {
             Task { if await !voice.start() { error = "The microphone is off for Paigram in Settings." } }
         }
     }
 
-    private func send(_ words: String) {
+    /// What he typed and attached, as one message.
+    private func send() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        chat.send(text: words, uploads: uploads, replyTo: replyTo?.id)
+        chat.send(text: text.trimmingCharacters(in: .whitespacesAndNewlines), uploads: uploads, replyTo: replyTo?.id)
         text = ""
         uploads = []
         replyTo = nil
     }
 
+    /// The voice message's transcript as a message of its own; the field and attachments stay as they are.
     private func sendVoice() {
         guard let audio = voice.finish() else { return }
         transcribing = true
         Task { @MainActor in
             defer { transcribing = false }
             do {
-                let words = try await PaiClient().transcribe(audio: audio, mediaType: PaiVoiceRecorder.mediaType)
-                guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                send(words)
+                let words = try await PaiHost.store.client.transcribe(audio: audio, mediaType: PaiVoiceRecorder.mediaType)
+                guard !words.isEmpty else { return }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                chat.send(text: words, uploads: [], replyTo: replyTo?.id)
+                replyTo = nil
             } catch {
                 self.error = error.localizedDescription
             }
@@ -196,17 +205,28 @@ struct PaiGroupComposer: View {
 
     private func attach(photo item: PhotosPickerItem) {
         Task { @MainActor in
-            guard let data = try? await item.loadTransferable(type: Data.self) else { return }
-            let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) ?? data
-            uploads.append(PaiUpload(name: "photo-\(uploads.count + 1).jpg", mediaType: "image/jpeg", data: jpeg))
+            do {
+                guard uploads.count < PaiGroupUploads.maxCount else { throw PaiGroupUploads.Refusal.tooMany }
+                guard let data = try await item.loadTransferable(type: Data.self) else { return }
+                let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) ?? data
+                guard jpeg.count <= PaiGroupUploads.maxBytes else { throw PaiGroupUploads.Refusal.tooLarge(name: "A photo") }
+                uploads.append(PaiUpload(name: "photo-\(uploads.count + 1).jpg", mediaType: "image/jpeg", data: jpeg))
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
     }
 
     private func attach(file url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else { return }
-        let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        uploads.append(PaiUpload(name: url.lastPathComponent, mediaType: type, data: data))
+        Task { @MainActor in
+            do {
+                guard uploads.count < PaiGroupUploads.maxCount else { throw PaiGroupUploads.Refusal.tooMany }
+                let upload = try await PaiGroupUploads.read(file: url)
+                guard uploads.count < PaiGroupUploads.maxCount else { throw PaiGroupUploads.Refusal.tooMany }
+                uploads.append(upload)
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 }
