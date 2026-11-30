@@ -89,13 +89,12 @@ public final class PaiClient {
     public func tasks() async throws -> PaiTasks { try await call(PaiTasks.self, "/tasks") }
     public func agents() async throws -> [PaiAgent] { try await call([PaiAgent].self, "/agents") }
 
-    /// The group chat, oldest first: every row between him and the agents, narrowed to `agents` when any are given;
-    /// the newest `limit`, the ones before the row `before`, or the first `limit` after the row `after`.
-    public func groupMessages(agents: [String], before: Int? = nil, after: Int? = nil, limit: Int = 60) async throws -> [PaiLogMessage] {
+    /// The group chat, oldest id first: every row between him and the agents, narrowed to `agents` when any are given;
+    /// the newest `limit`, or the ones before the row `before`.
+    public func groupMessages(agents: [String], before: Int? = nil, limit: Int = 60) async throws -> [PaiLogMessage] {
         var query = ["group": "1", "limit": String(limit)]
         if !agents.isEmpty { query["agents"] = agents.joined(separator: ",") }
         if let before { query["before"] = String(before) }
-        if let after { query["after"] = String(after) }
         return try await call([PaiLogMessage].self, "/messages", query: query)
     }
 

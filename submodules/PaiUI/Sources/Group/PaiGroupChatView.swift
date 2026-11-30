@@ -75,7 +75,7 @@ struct PaiGroupChatView: View {
                         .onDisappear { onScreen.remove(item.id) }
                 }
                 if chat.hasOlder, !chat.rows.isEmpty {
-                    ProgressView().padding(16).flipped().task { await chat.loadOlder() }
+                    olderPage.padding(16).flipped()
                 }
                 if chat.rows.isEmpty, chat.pending.isEmpty {
                     PaiGroupEmpty(agents: store.agents, error: chat.error).flipped()
@@ -86,6 +86,17 @@ struct PaiGroupChatView: View {
         }
         .flipped()
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    /// The top of what is loaded: a spinner that pages back whenever the oldest row changes (a short page leaves it on
+    /// screen), or Retry once a page failed.
+    @ViewBuilder private var olderPage: some View {
+        if chat.olderFailed {
+            Button("Couldn't load older messages · Retry") { Task { await chat.loadOlder() } }
+                .font(.footnote)
+        } else {
+            ProgressView().task(id: chat.rows.first?.id) { await chat.loadOlder() }
+        }
     }
 
     @ViewBuilder private func row(_ item: PaiGroupItems.Item) -> some View {

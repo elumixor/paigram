@@ -18,15 +18,11 @@ struct PaiGroupFilters: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 PaiFilterChip(title: "All", agent: nil, unread: 0, waiting: false, on: chat.filters.isEmpty) {
-                    chat.filters = []
+                    chat.choose([])
                 }
                 ForEach(agents) { agent in
                     PaiFilterChip(title: agent.name, agent: agent, unread: chat.unread(agent), waiting: needs.contains { $0.agent == agent.slug }, on: chat.filters.contains(agent.slug)) {
-                        if chat.filters.contains(agent.slug) {
-                            chat.filters.removeAll { $0 == agent.slug }
-                        } else {
-                            chat.filters.append(agent.slug)
-                        }
+                        chat.toggle(agent: agent.slug)
                     }
                 }
             }

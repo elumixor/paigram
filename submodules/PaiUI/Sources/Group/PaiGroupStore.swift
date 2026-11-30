@@ -1,10 +1,11 @@
 import Combine
 import Foundation
 
-/// The group chat's state: the rows between him and his agents (`GET /messages?group=1`), paged back and kept live from
-/// `PaiStore.events` (caught up with `after=` on every reconnect's `hello`), narrowed by the filter chips (`filters`,
-/// none = every agent); his sends; how far he has read; which row to open onto (`focus`); and what each busy agent is
-/// doing right now (`busy`), its tools carried onto the bubble that ends its turn (`leads`). One store per screen.
+/// The group chat's state: the rows between him and his agents (`GET /messages?group=1`), in the order they were said,
+/// paged back and kept live from `PaiStore.events` (the newest page fetched afresh on every reconnect's `hello`, so rows
+/// written, redrawn or deleted meanwhile are right), narrowed by the filter chips (`filters`, none = every agent); his
+/// sends; how far he has read; which row to open onto (`focus`); and what each busy agent is doing right now (`busy`),
+/// its tools carried onto the bubble that ends its turn (`leads`). One store per screen.
 @available(iOS 16.0, *)
 @MainActor
 final class PaiGroupStore: ObservableObject {
@@ -26,6 +27,8 @@ final class PaiGroupStore: ObservableObject {
     @Published private(set) var rows: [PaiLogMessage] = []
     @Published private(set) var pending: [Pending] = []
     @Published private(set) var hasOlder = true
+    /// The last page back failed: the list offers Retry in place of its spinner.
+    @Published private(set) var olderFailed = false
     @Published private(set) var marks: [String: Double] = [:]
     @Published private(set) var working: [String: Turn] = [:]
     /// Agents his message reached to act, until their sessions answer (`PaiExpected`).
@@ -35,11 +38,10 @@ final class PaiGroupStore: ObservableObject {
     /// The row to scroll to and flash (a push's message), until the view has.
     @Published private(set) var focus: Int?
     @Published private(set) var error: String?
-    @Published var filters: [String] {
+    /// The agents shown, none = every agent: his own pick (`choose`, kept for the next open) or a link's (never kept).
+    @Published private(set) var filters: [String] {
         didSet {
-            guard filters != oldValue else { return }
-            UserDefaults.standard.set(filters, forKey: Self.filtersKey)
-            reload()
+            if filters != oldValue { reload() }
         }
     }
 
@@ -49,6 +51,8 @@ final class PaiGroupStore: ObservableObject {
     private var olderTask: Task<Bool, Never>?
     /// Bumped by each reload: a page fetched for the rows before it is dropped.
     private var generation = 0
+    /// The stream came back (`hello`): the next agent list says who is mid-turn, the gap's turn ends being lost.
+    private var reconciling = false
     private static let filtersKey = "pai.groupFilters"
     private static let page = 60
     private static let revealPages = 6
@@ -56,15 +60,16 @@ final class PaiGroupStore: ObservableObject {
 
     init(store: PaiStore, agent: String?, message: Int?) {
         self.store = store
-        self.filters = agent.map { [$0] } ?? (UserDefaults.standard.stringArray(forKey: Self.filtersKey) ?? [])
+        self.filters = Self.opening(UserDefaults.standard.stringArray(forKey: Self.filtersKey) ?? [], agent: agent, message: message)
         self.focus = message
         if filters.isEmpty {
             Task { [weak self] in
                 guard let cached = await PaiCache.load([PaiLogMessage].self, Self.cacheName), let self, self.rows.isEmpty else { return }
-                self.rows = cached.filter(self.shows)
+                self.rows = cached.filter(self.shows).sorted(by: Self.precedes)
             }
         }
         store.events.sink { [weak self] event in self?.handle(event) }.store(in: &subscriptions)
+        store.$agents.sink { [weak self] agents in self?.reconcile(agents) }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: PaiChat.agentsChanged).sink { [weak self] _ in self?.refreshExpected() }.store(in: &subscriptions)
         refreshExpected()
         reload()
@@ -78,10 +83,28 @@ final class PaiGroupStore: ObservableObject {
         }
     }
 
-    /// Opened again while on screen (a push, a widget link): filtered to `agent` when given, onto `message`.
+    /// Opened again while on screen (a push, a widget link), by the same rule as a fresh open (`opening`).
     func open(agent: String?, message: Int?) {
-        if let agent { filters = [agent] }
+        filters = Self.opening(filters, agent: agent, message: message)
         focus = message
+    }
+
+    /// The chips a link opens with, never kept: an agent's own link (its profile, a widget) shows it alone; a push's
+    /// message keeps his chips, widened to every agent only when they hide the agent that wrote it.
+    private static func opening(_ chips: [String], agent: String?, message: Int?) -> [String] {
+        guard let agent else { return chips }
+        guard message != nil else { return [agent] }
+        return chips.isEmpty || chips.contains(agent) ? chips : []
+    }
+
+    /// His pick on the chips, kept for the next open.
+    func choose(_ chips: [String]) {
+        UserDefaults.standard.set(chips, forKey: Self.filtersKey)
+        filters = chips
+    }
+
+    func toggle(agent slug: String) {
+        choose(filters.contains(slug) ? filters.filter { $0 != slug } : filters + [slug])
     }
 
     func focused() {
@@ -94,15 +117,13 @@ final class PaiGroupStore: ObservableObject {
     func reload() {
         loadTask?.cancel()
         generation += 1
-        let filters = self.filters, generation = self.generation
+        let filters = self.filters, generation = self.generation, held = newestId ?? 0
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let fetched = try await self.store.client.groupMessages(agents: filters, limit: Self.page)
                 guard !Task.isCancelled, generation == self.generation else { return }
-                let newest = fetched.last?.id ?? 0
-                self.rows = fetched + self.rows.filter { $0.id > newest && self.shows($0) }
-                self.hasOlder = fetched.count >= Self.page
+                self.merge(newest: fetched, heldAtSend: held, keepOlder: false)
                 self.error = nil
                 if filters.isEmpty { PaiCache.save(fetched, Self.cacheName) }
             } catch is CancellationError {
@@ -112,22 +133,36 @@ final class PaiGroupStore: ObservableObject {
         }
     }
 
-    /// The rows logged while the stream was down (it reconnected: `hello`); more than a page of them starts afresh.
+    /// Back on the stream (`hello`): the newest page afresh, so the rows logged, redrawn or deleted while it was down
+    /// are right; the older rows held stay when the page reaches them, else paging starts again from it.
     private func catchUp() {
+        reconciling = true
         Task { [weak self] in
             guard let self else { return }
             await self.loadTask?.value
-            guard let newest = self.rows.last?.id else { return self.reload() }
-            let generation = self.generation
+            let generation = self.generation, held = self.newestId ?? 0
             do {
-                let missed = try await self.store.client.groupMessages(agents: self.filters, after: newest, limit: Self.page)
+                let fetched = try await self.store.client.groupMessages(agents: self.filters, limit: Self.page)
                 guard generation == self.generation else { return }
-                if missed.count >= Self.page { return self.reload() }
-                missed.forEach(self.insert)
+                self.merge(newest: fetched, heldAtSend: held, keepOlder: true)
+                self.error = nil
             } catch {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    /// The newest page (oldest id first) in place of what it covers: rows the stream brought after it was sent stay,
+    /// and the older rows held stay only when `keepOlder` and nothing lies between them and the page.
+    private func merge(newest fetched: [PaiLogMessage], heldAtSend: Int, keepOlder: Bool) {
+        let known = Set(rows.map(\.id))
+        fetched.filter { !known.contains($0.id) }.forEach(arrived)
+        let full = fetched.count >= Self.page
+        let first = fetched.first?.id ?? .max
+        let older = full && keepOlder && (newestId ?? 0) >= first ? rows.filter { $0.id < first } : []
+        let newer = rows.filter { $0.id > (fetched.last?.id ?? heldAtSend) && shows($0) }
+        rows = (older + fetched + newer).sorted(by: Self.precedes)
+        if older.isEmpty { hasOlder = full }
     }
 
     /// The page before the oldest row shown, once the newest page is in; a call while one is on its way waits for it.
@@ -143,17 +178,18 @@ final class PaiGroupStore: ObservableObject {
 
     private func fetchOlder() async -> Bool {
         await loadTask?.value
-        guard hasOlder, let oldest = rows.first?.id else { return false }
+        guard hasOlder, let oldest = oldestId else { return false }
+        olderFailed = false
         let generation = self.generation
         do {
             let older = try await store.client.groupMessages(agents: filters, before: oldest, limit: Self.page)
             guard generation == self.generation else { return false }
             let known = Set(rows.map(\.id))
-            rows = older.filter { !known.contains($0.id) } + rows
+            rows = (older.filter { !known.contains($0.id) } + rows).sorted(by: Self.precedes)
             hasOlder = older.count >= Self.page
             return !older.isEmpty
         } catch {
-            self.error = error.localizedDescription
+            olderFailed = true
             return false
         }
     }
@@ -169,13 +205,13 @@ final class PaiGroupStore: ObservableObject {
     }
 
     /// The box's own group filter (`messages.list`): every row from or to him; with filters on, an agent's rows by its
-    /// sender or `meta.agent`, his by recipient or whom it reached.
+    /// sender or `meta.agent`, his by recipient, whom it reached or the chips he had on (`meta.showing`).
     func shows(_ row: PaiLogMessage) -> Bool {
         guard row.from == "user" || row.to == "user" else { return false }
         guard !filters.isEmpty else { return true }
         if filters.contains(row.from) || row.meta.agent.map(filters.contains) == true { return true }
         guard row.from == "user" else { return false }
-        return filters.contains(row.to) || (row.meta.reached?.all ?? []).contains(where: filters.contains)
+        return filters.contains(row.to) || ((row.meta.reached?.all ?? []) + (row.meta.showing ?? [])).contains(where: filters.contains)
     }
 
     /// Whether an agent's rows are in view: its pushes show no banner then.
@@ -188,14 +224,27 @@ final class PaiGroupStore: ObservableObject {
         rows.last { $0.kind == "answer" && $0.meta.askId == id }?.body
     }
 
-    /// A new row, where it sorts, when the filters show it; his own takes the place of its pending bubble, refused or not.
+    /// A new row, where it sorts, when the filters show it.
     private func insert(_ row: PaiLogMessage) {
         guard shows(row), !rows.contains(where: { $0.id == row.id }) else { return }
-        if row.from == "user", let index = pending.firstIndex(where: { $0.text == row.body }) {
-            pending.remove(at: index)
-        }
-        rows.insert(row, at: rows.firstIndex { $0.id > row.id } ?? rows.endIndex)
+        arrived(row)
+        rows.insert(row, at: rows.firstIndex { Self.precedes(row, $0) } ?? rows.endIndex)
     }
+
+    /// His own row takes the place of its pending bubble, refused or not.
+    private func arrived(_ row: PaiLogMessage) {
+        guard row.from == "user", let index = pending.firstIndex(where: { $0.text == row.body }) else { return }
+        pending.remove(at: index)
+    }
+
+    /// Rows sit by when they were said, the id breaking ties: a reply is dated by when its words began, so his message
+    /// sent while it was written comes after it, as on the web. Paging goes by id.
+    private static func precedes(_ a: PaiLogMessage, _ b: PaiLogMessage) -> Bool {
+        (a.createdAt, a.id) < (b.createdAt, b.id)
+    }
+
+    private var oldestId: Int? { rows.map(\.id).min() }
+    private var newestId: Int? { rows.map(\.id).max() }
 
     /// A row redrawn (a card's state, an ask snoozed or withdrawn): replaced where it is shown, never added.
     private func replace(_ row: PaiLogMessage) {
@@ -211,7 +260,7 @@ final class PaiGroupStore: ObservableObject {
             catchUp()
         case "message.new":
             guard let row = try? event.payload.decode(PaiLogMessage.self) else { return }
-            if row.from != "user", let turn = working.removeValue(forKey: row.from), !turn.tools.isEmpty {
+            if endsTurn(row), let turn = working.removeValue(forKey: row.from), !turn.tools.isEmpty {
                 leads[row.id] = turn.tools
             }
             insert(row)
@@ -233,6 +282,21 @@ final class PaiGroupStore: ObservableObject {
         default:
             break
         }
+    }
+
+    /// An agent's words to him drawn here end its working line: its events, hand-offs and notes to sessions do not
+    /// (`session.turn_end` ends the rest).
+    private func endsTurn(_ row: PaiLogMessage) -> Bool {
+        row.from != "user" && row.to == "user" && PaiGroupItems.isWords(row) && shows(row)
+    }
+
+    /// After a reconnect, who is mid-turn by the box's own word (its session busy): a turn that ended while the stream
+    /// was down leaves no working line behind.
+    private func reconcile(_ agents: [PaiAgent]) {
+        guard reconciling else { return }
+        reconciling = false
+        let busy = agents.filter { $0.session?.state == "busy" }.map(\.slug)
+        working = Dictionary(uniqueKeysWithValues: busy.map { ($0, working[$0] ?? Turn()) })
     }
 
     private func agent(session id: String?) -> String? {

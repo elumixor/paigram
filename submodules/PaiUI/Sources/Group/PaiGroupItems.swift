@@ -65,7 +65,8 @@ enum PaiGroupItems {
                 continue
             }
             closeEvents()
-            if !placedNew, let newSince, row.to == "user", row.kind == "chat" || row.kind == "report", let mark = newSince["chat:\(row.from)"], row.createdAt > mark {
+            // An agent with no read mark yet counts from the start, as its unread count does (`PaiGroupStore.unread`).
+            if !placedNew, let newSince, row.to == "user", row.kind == "chat" || row.kind == "report", row.createdAt > (newSince["chat:\(row.from)"] ?? 0) {
                 items.append(.newLine)
                 placedNew = true
             }
@@ -95,7 +96,8 @@ enum PaiGroupItems {
         row.kind == "event" && row.meta.event != "call.ended"
     }
 
-    private static func isWords(_ row: PaiLogMessage) -> Bool {
+    /// Plain words, as opposed to an event, an ask or a card.
+    static func isWords(_ row: PaiLogMessage) -> Bool {
         row.kind != "event" && row.kind != "ask" && row.meta.card?.view == nil && row.meta.draftId == nil
     }
 }

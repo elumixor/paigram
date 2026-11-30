@@ -11,9 +11,9 @@ public enum PaiHost {
 }
 
 /// pai's live state, kept current from the one global event stream: the threads (counted in settings), the agents,
-/// what waits on him, the drafts, the usage and the group chat's last row (`PaiGroupEntry.line`). Every event is handed
-/// on through `events` (each connection's `hello` first), so a screen that follows more (the group chat) needs no
-/// second stream.
+/// what waits on him, the drafts, the usage and the group chat's last row (`PaiGroupEntry.line`). Each connection's
+/// `hello` fetches all of it afresh, so nothing missed while the stream was down stays stale. Every event is handed
+/// on through `events`, so a screen that follows more (the group chat) needs no second stream.
 @available(iOS 16.0, *)
 @MainActor
 public final class PaiStore: ObservableObject {
@@ -32,7 +32,7 @@ public final class PaiStore: ObservableObject {
     private var agentsTask: Task<Void, Never>?
     private var needsTask: Task<Void, Never>?
     private var draftsTask: Task<Void, Never>?
-    private var activeObserver: NSObjectProtocol?
+    private var foregroundObserver: NSObjectProtocol?
     /// Fetches that have succeeded once: until then a refresh goes at once, after that it waits out a burst of events.
     private var settled: Set<String> = []
 
@@ -56,8 +56,8 @@ public final class PaiStore: ObservableObject {
         PaiPerf.first("store.start")
         connectionError = nil
         refresh()
-        if activeObserver == nil {
-            activeObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        if foregroundObserver == nil {
+            foregroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.returned() }
             }
         }
@@ -81,10 +81,9 @@ public final class PaiStore: ObservableObject {
         }
     }
 
-    /// Back in the app: the stream may have died in the background unnoticed, so it connects afresh (its `hello` has
-    /// the group chat catch up); asks answered elsewhere meanwhile leave the list and the notifications.
+    /// Back from the background (not from Control Center or a system sheet, which leave a live stream alone): the stream
+    /// may have died there unnoticed, so it connects afresh, and its `hello` refreshes everything.
     private func returned() {
-        refreshNeeds()
         guard let followTask else { return }
         followTask.cancel()
         follow()
@@ -140,7 +139,7 @@ public final class PaiStore: ObservableObject {
     }
 
     private static let refreshingKinds: Set<String> = [
-        "task.created", "task.added", "task.updated", "session.started", "session.resumed", "session.turn_end", "session.exit",
+        PaiEvent.hello, "task.created", "task.added", "task.updated", "session.started", "session.resumed", "session.turn_end", "session.exit",
         "session.question", "session.answer", "session.input", "session.error",
     ]
 
