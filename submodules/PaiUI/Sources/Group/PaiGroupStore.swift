@@ -120,6 +120,12 @@ final class PaiGroupStore: ObservableObject {
         pendingOnly.toggle()
     }
 
+    /// A tap on an agent's chip: that agent alone.
+    func select(agent slug: String) {
+        choose([slug])
+    }
+
+    /// A long press on an agent's chip: added to the agents shown, or taken out of them.
     func toggle(agent slug: String) {
         choose(filters.contains(slug) ? filters.filter { $0 != slug } : filters + [slug])
     }

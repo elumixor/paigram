@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The chips under the header, Telegram glass over the wallpaper: All, Pending (only what waits on his action, with how
 /// much), then one per open agent in tree order with its face, name, unread count and an orange dot while it waits on
-/// him. Any number of agents can be on, none means every agent; Pending narrows whatever they show. They narrow the
-/// view only, what he writes still goes to the box for all of them.
+/// him. A tap shows that agent alone, a long press adds it or takes it out, none on means every agent; Pending narrows
+/// whatever they show. What he writes goes to every agent on (`PaiGroupStore.send`).
 @available(iOS 16.0, *)
 struct PaiGroupFilters: View {
     @ObservedObject var store: PaiStore
@@ -22,6 +22,8 @@ struct PaiGroupFilters: View {
                 PaiFilterChip(title: "Pending", agent: nil, symbol: "hand.raised.fill", unread: PaiGroupStore.pendingCount(needs, filters: chat.filters), waiting: false, on: chat.pendingOnly, tap: chat.togglePending)
                 ForEach(agents) { agent in
                     PaiFilterChip(title: agent.name, agent: agent, symbol: nil, unread: chat.unread(agent), waiting: needs.contains { $0.agent == agent.slug }, on: chat.filters.contains(agent.slug)) {
+                        chat.select(agent: agent.slug)
+                    } longPress: {
                         chat.toggle(agent: agent.slug)
                     }
                 }
@@ -33,7 +35,8 @@ struct PaiGroupFilters: View {
     }
 }
 
-/// One chip: it squashes when pressed, its unread count pops in and out and bumps each time it grows.
+/// One chip: a tap, and a long press where it has one; it squashes when pressed, its unread count pops in and out and
+/// bumps each time it grows.
 @available(iOS 16.0, *)
 private struct PaiFilterChip: View {
     let title: String
@@ -42,7 +45,8 @@ private struct PaiFilterChip: View {
     let unread: Int
     let waiting: Bool
     let on: Bool
-    let toggle: () -> Void
+    let tap: () -> Void
+    var longPress: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var presses = 0
     /// How many times the count grew while shown, and the count last seen.
@@ -50,53 +54,67 @@ private struct PaiFilterChip: View {
     @State private var seen = 0
 
     var body: some View {
-        Button {
-            UISelectionFeedbackGenerator().selectionChanged()
-            toggle()
-            presses += 1
-        } label: {
-            HStack(spacing: 6) {
-                if let agent {
-                    AgentFace(who: .of(agent), size: 22)
-                        .overlay(alignment: .topTrailing) {
-                            if waiting {
-                                Circle().fill(Color.paiWaiting).frame(width: 8, height: 8)
-                                    .overlay(Circle().stroke(.white, lineWidth: 1.5))
-                                    .offset(x: 2, y: -2)
-                            }
-                        }
-                }
-                if let symbol {
-                    Image(systemName: symbol).font(.caption.weight(.semibold)).foregroundStyle(Color.paiWaiting)
-                }
-                Text(title).font(.subheadline.weight(on ? .semibold : .medium)).lineLimit(1)
-                if unread > 0 {
-                    Text(unread > 99 ? "99+" : "\(unread)")
-                        .font(.caption2.weight(.bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color.accentColor, in: Capsule())
-                        .modifier(PaiBump(trigger: growths, scale: 1.25))
-                        .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
+        label
+            .contentShape(Capsule())
+            .onTapGesture { press(tap) }
+            .onLongPressGesture(minimumDuration: Self.holdFor) { if let longPress { press(longPress) } }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            .accessibilityActions {
+                if let longPress {
+                    Button(on ? "Remove from selection" : "Add to selection") { press(longPress) }
                 }
             }
-            .padding(.leading, agent == nil ? 12 : 5)
-            .padding(.trailing, 12)
-            .frame(height: 34)
-            .background(on ? Color.accentColor.opacity(0.22) : .clear, in: Capsule())
-            .paiGlass(in: Capsule())
-            .overlay(Capsule().stroke(on ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1))
-            .foregroundStyle(on ? Color.primary : Color.secondary)
-            .modifier(PaiBump(trigger: presses, scale: 0.88))
-            .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.6), value: unread)
+            .onAppear { seen = unread }
+            .onChange(of: unread) { now in
+                if now > seen { growths += 1 }
+                seen = now
+            }
+    }
+
+    private static let holdFor: Double = 0.35
+
+    private func press(_ action: () -> Void) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        action()
+        presses += 1
+    }
+
+    private var label: some View {
+        HStack(spacing: 6) {
+            if let agent {
+                AgentFace(who: .of(agent), size: 22)
+                    .overlay(alignment: .topTrailing) {
+                        if waiting {
+                            Circle().fill(Color.paiWaiting).frame(width: 8, height: 8)
+                                .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                                .offset(x: 2, y: -2)
+                        }
+                    }
+            }
+            if let symbol {
+                Image(systemName: symbol).font(.caption.weight(.semibold)).foregroundStyle(Color.paiWaiting)
+            }
+            Text(title).font(.subheadline.weight(on ? .semibold : .medium)).lineLimit(1)
+            if unread > 0 {
+                Text(unread > 99 ? "99+" : "\(unread)")
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Color.accentColor, in: Capsule())
+                    .modifier(PaiBump(trigger: growths, scale: 1.25))
+                    .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .onAppear { seen = unread }
-        .onChange(of: unread) { now in
-            if now > seen { growths += 1 }
-            seen = now
-        }
+        .padding(.leading, agent == nil ? 12 : 5)
+        .padding(.trailing, 12)
+        .frame(height: 34)
+        .background(on ? Color.accentColor.opacity(0.22) : .clear, in: Capsule())
+        .paiGlass(in: Capsule())
+        .overlay(Capsule().stroke(on ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1))
+        .foregroundStyle(on ? Color.primary : Color.secondary)
+        .modifier(PaiBump(trigger: presses, scale: 0.88))
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.6), value: unread)
     }
 }
 
