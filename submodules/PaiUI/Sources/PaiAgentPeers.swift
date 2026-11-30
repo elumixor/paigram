@@ -4,11 +4,13 @@ import SwiftSignalKit
 import TelegramCore
 
 /// The app's half of the agents' identities (TelegramCore holds the rest): the agents pai lists become peers with
-/// their portraits, for their profiles. Attaching also starts pai's event stream (`PaiHost.store`), which keeps the
-/// agent list fresh, at launch and on every sign-in.
+/// their portraits, for their profiles, and the group chat becomes the Pai row of the chat list (`PaiGroupEntry`).
+/// Attaching also starts pai's event stream (`PaiHost.store`), which keeps the agent list fresh, at launch and on every
+/// sign-in.
 public enum PaiAgentPeers {
     private static var engine: TelegramEngine?
     private static let updateDisposable = MetaDisposable()
+    private static let rowDisposable = MetaDisposable()
     private static var observers: [NSObjectProtocol] = []
     private static var loadingAvatars = Set<String>()
 
@@ -22,6 +24,10 @@ public enum PaiAgentPeers {
                 }),
                 NotificationCenter.default.addObserver(forName: PaiAuth.didChange, object: nil, queue: .main, using: { _ in
                     self.follow()
+                    self.pushRow()
+                }),
+                NotificationCenter.default.addObserver(forName: PaiGroupEntry.changed, object: nil, queue: .main, using: { _ in
+                    self.pushRow()
                 }),
             ]
         }
@@ -47,20 +53,33 @@ public enum PaiAgentPeers {
             return
         }
         let agents = PaiChat.agents.map { agent -> PaiAgentInfo in
-            // The peer gets its photo once the portrait is stored; until then it shows its initials.
-            let avatar = PaiAvatars.address(agent.avatar).flatMap { url -> String? in
-                if engine.resources.completedResourcePath(id: EngineMediaResource(paiAgentAvatarResource(url: url)).id) != nil {
-                    return url
-                }
-                self.loadAvatar(engine: engine, url: url)
-                return nil
-            }
-            return PaiAgentInfo(slug: agent.slug, name: agent.name, role: agent.role, avatar: avatar, parent: agent.parent, closed: agent.isClosed || agent.status == "done")
+            PaiAgentInfo(slug: agent.slug, name: agent.name, role: agent.role, avatar: self.stored(agent.avatar, engine: engine), parent: agent.parent, closed: agent.isClosed || agent.status == "done")
         }
+        self.pushRow()
         guard !agents.isEmpty else {
             return
         }
         self.updateDisposable.set(engine.paiAgents.update(agents: agents).start())
+    }
+
+    /// The Pai row of the chat list, with pai's own portrait.
+    private static func pushRow() {
+        guard let engine = self.engine else {
+            return
+        }
+        let row = PaiGroupEntry.row(avatar: self.stored(PaiChat.agent(PaiChat.rootSlug)?.avatar, engine: engine))
+        self.rowDisposable.set(engine.paiAgents.updateGroupRow(row).start())
+    }
+
+    /// A portrait's address once it is stored for a peer; until then the peer shows its initials while it downloads.
+    private static func stored(_ avatar: String?, engine: TelegramEngine) -> String? {
+        PaiAvatars.address(avatar).flatMap { url -> String? in
+            if engine.resources.completedResourcePath(id: EngineMediaResource(paiAgentAvatarResource(url: url)).id) != nil {
+                return url
+            }
+            self.loadAvatar(engine: engine, url: url)
+            return nil
+        }
     }
 
     /// An agent's portrait as stored for its peer (256 pixels square), for lists that draw it: nil until downloaded.

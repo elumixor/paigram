@@ -82,8 +82,6 @@ public final class GlobalControlPanelsContext {
         case setupPhoto(EnginePeer)
         case accountFreeze
         case link(id: String, url: String, title: ServerSuggestionInfo.Item.Text, subtitle: ServerSuggestionInfo.Item.Text)
-        /// Paigram: the group chat with pai's agents, `unread` of their words new, `faces` their portraits.
-        case pai(title: String, text: String, unread: Int, faces: UIImage?)
     }
     
     public final class GroupCall: Equatable {

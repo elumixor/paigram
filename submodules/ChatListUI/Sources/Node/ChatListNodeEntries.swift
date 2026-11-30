@@ -604,6 +604,9 @@ struct ChatListContactPeer {
     }
 }
 
+/// pai's Telegram bot, deleted in pai: its chat stays on Telegram's servers but leaves the list.
+private let retiredPaiBotUsername = "pai_elumixor_bot"
+
 func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, savedMessagesPeer: EnginePeer?, foundPeers: [(EnginePeer, EnginePeer?)], hideArchivedFolderByDefault: Bool, displayArchiveIntro: Bool, mode: ChatListNodeMode, chatListLocation: ChatListControllerLocation, contacts: [ChatListContactPeer], accountPeerId: EnginePeer.Id, isMainTab: Bool) -> (entries: [ChatListNodeEntry], loading: Bool) {
     var groupItems = view.groupItems
     if isMainTab && state.archiveStoryState != nil && !groupItems.contains(where: { $0.id == .archive }) {
@@ -684,6 +687,10 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
             continue loop
         }
         if let peerId = peerId, state.pendingRemovalItemIds.contains(ChatListNodeState.ItemId(peerId: peerId, threadId: threadId)) {
+            continue loop
+        }
+        // Paigram: the retired pai bot's chat gave its place to the Pai row (`paiGroupPeerId`).
+        if case let .user(user)? = entry.renderedPeer.peer, user.addressName == retiredPaiBotUsername {
             continue loop
         }
         var updatedMessages = entry.messages

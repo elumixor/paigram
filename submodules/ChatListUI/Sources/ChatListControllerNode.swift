@@ -1,5 +1,4 @@
 import Foundation
-import PaiUI
 import UIKit
 import AsyncDisplayKit
 import Display
@@ -1417,29 +1416,6 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         let headerContent = self.controller?.updateHeaderContent()
         
         var panels: [HeaderPanelContainerComponent.Panel] = []
-        // Paigram: the group chat with pai's agents, the first row of the root list while signed in to pai.
-        if case .chatList(groupId: .root) = self.location, let entry = PaiGroupEntry.notice() {
-            panels.append(HeaderPanelContainerComponent.Panel(
-                key: "pai",
-                orderIndex: -1,
-                component: AnyComponent(ChatListHeaderNoticeComponent(
-                    context: self.context,
-                    theme: self.presentationData.theme,
-                    strings: self.presentationData.strings,
-                    data: .pai(title: entry.title, text: entry.text, unread: entry.unread, faces: entry.faces),
-                    activateAction: { [weak self] _ in
-                        guard let self, let navigationController = self.controller?.navigationController as? NavigationController else {
-                            return
-                        }
-                        if #available(iOS 16.0, *) {
-                            PaiGroupChat.open(context: self.context, navigationController: navigationController)
-                        }
-                    },
-                    dismissAction: { _ in },
-                    selectAction: { _, _ in }
-                )))
-            )
-        }
         if let chatListNotice = self.controller?.globalControlPanelsContextState?.chatListNotice {
             panels.append(HeaderPanelContainerComponent.Panel(
                 key: "chatListNotice",
@@ -1480,8 +1456,6 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                             self.effectiveContainerNode.currentItemNode.interaction?.openAccountFreezeInfo()
                         case let .link(_, url, _, _):
                             self.effectiveContainerNode.currentItemNode.interaction?.openUrl(url)
-                        case .pai:
-                            break
                         }
                     },
                     dismissAction: { [weak self] notice in

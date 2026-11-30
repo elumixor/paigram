@@ -382,6 +382,10 @@ func synchronizePeerReadState(network: Network, postbox: Postbox, stateManager: 
     if peerId.isEmail {
         return synchronizeEmailReadState(postbox: postbox, peerId: peerId, push: push) |> castError(PeerReadStateValidationError.self)
     }
+    // The Pai row's count is pai's own (`updatePaiGroupRow`): a read here is only confirmed, never sent to Telegram.
+    if peerId.isPaiAgent {
+        return synchronizeBoxReadState(postbox: postbox, peerId: peerId, push: false, post: { _ in .single(nil) }) |> castError(PeerReadStateValidationError.self)
+    }
     var signal: Signal<Never, PeerReadStateValidationError> = .complete()
     if push {
         signal = signal

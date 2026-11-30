@@ -33,8 +33,10 @@ public struct PaiAgentsState: Codable, Equatable {
     public var cleared: Bool?
     /// pai's log rows the 0.4.3-0.4.5 builds stored in the pai bot's forum topics are cleared (`clearPaiBotLog`).
     public var botLogCleared: Bool?
+    /// The Pai row of the chat list as last written (`updatePaiGroupRow`).
+    public var groupRow: PaiGroupRowInfo?
 
-    public static let empty = PaiAgentsState(agents: [], cleared: nil, botLogCleared: nil)
+    public static let empty = PaiAgentsState(agents: [], cleared: nil, botLogCleared: nil, groupRow: nil)
 
     public func agent(slug: String) -> PaiAgentInfo? {
         return self.agents.first(where: { $0.slug == slug })

@@ -1,5 +1,4 @@
 import Foundation
-import PaiUI
 import UIKit
 import Postbox
 import SwiftSignalKit
@@ -239,7 +238,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     let globalControlPanelsContext: GlobalControlPanelsContext
     private(set) var globalControlPanelsContextState: GlobalControlPanelsContext.State?
     private var globalControlPanelsContextStateDisposable: Disposable?
-    private var paiObservers: [NSObjectProtocol] = []
     
     public override func updateNavigationCustomData(_ data: Any?, progress: CGFloat, transition: ContainedViewLayoutTransition) {
         if self.isNodeLoaded {
@@ -786,12 +784,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             self.globalControlPanelsContextState = state
             self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
         })
-        // Paigram: the Pai row follows the agents, what waits on him and the group chat's last line.
-        self.paiObservers = [PaiChat.agentsChanged, PaiChat.needsChanged, PaiGroupEntry.changed, PaiAuth.didChange].map { name in
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
-            }
-        }
     }
 
     required public init(coder aDecoder: NSCoder) {
@@ -799,9 +791,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     }
     
     deinit {
-        for observer in self.paiObservers {
-            NotificationCenter.default.removeObserver(observer)
-        }
         self.openMessageFromSearchDisposable.dispose()
         self.badgeDisposable?.dispose()
         self.badgeIconDisposable?.dispose()
@@ -2065,7 +2054,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 strongSelf.presentInGlobalOverlay(contextController)
             } else {
                 let contextContentSource: ContextContentSource
-                if peer.id.namespace == Namespaces.Peer.SecretChat, let node = node.subnodes?.first as? ContextExtractedContentContainingNode {
+                // Paigram: the Pai row's chat is no Telegram chat to preview: its menu shows over the row itself.
+                if peer.id.namespace == Namespaces.Peer.SecretChat || peer.id.isPaiGroup, let node = node.subnodes?.first as? ContextExtractedContentContainingNode {
                     contextContentSource = .extracted(ChatListHeaderBarContextExtractedContentSource(controller: strongSelf, sourceNode: node, sourceView: nil, keepInPlace: false))
                 } else {
                     var subject: ChatControllerSubject?
