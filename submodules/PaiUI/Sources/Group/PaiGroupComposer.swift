@@ -141,8 +141,8 @@ struct PaiGroupComposer: View {
                 ForEach(Array(uploads.enumerated()), id: \.offset) { index, upload in
                     ZStack(alignment: .topTrailing) {
                         Group {
-                            if upload.isImage, let image = UIImage(data: upload.data) {
-                                Image(uiImage: image).resizable().scaledToFill()
+                            if let thumbnail = upload.thumbnail {
+                                Image(uiImage: thumbnail).resizable().scaledToFill()
                             } else {
                                 VStack(spacing: 4) {
                                     Image(systemName: "doc.fill").font(.title3)
@@ -206,9 +206,7 @@ struct PaiGroupComposer: View {
     private func attach(photo item: PhotosPickerItem) {
         attach {
             guard let data = try await item.loadTransferable(type: Data.self) else { return nil }
-            let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) ?? data
-            guard jpeg.count <= PaiGroupUploads.maxBytes else { throw PaiGroupUploads.Refusal.tooLarge(name: "A photo") }
-            return PaiUpload(name: "photo-\(UUID().uuidString.prefix(8)).jpg", mediaType: "image/jpeg", data: jpeg)
+            return try await PaiGroupUploads.photo(data)
         }
     }
 
@@ -216,14 +214,14 @@ struct PaiGroupComposer: View {
         attach { try await PaiGroupUploads.read(file: url) }
     }
 
-    /// One attachment read off the composer's turn: the count is checked before the read and again after it, since
+    /// One attachment read off the composer's turn: the limits are checked before the read and again after it, since
     /// several picks load at once and only the append counts.
     private func attach(_ load: @escaping @MainActor () async throws -> PaiUpload?) {
         Task { @MainActor in
             do {
-                guard uploads.count < PaiGroupUploads.maxCount else { throw PaiGroupUploads.Refusal.tooMany }
+                try PaiGroupUploads.admit(nil, to: uploads)
                 guard let upload = try await load() else { return }
-                guard uploads.count < PaiGroupUploads.maxCount else { throw PaiGroupUploads.Refusal.tooMany }
+                try PaiGroupUploads.admit(upload, to: uploads)
                 uploads.append(upload)
             } catch {
                 self.error = error.localizedDescription

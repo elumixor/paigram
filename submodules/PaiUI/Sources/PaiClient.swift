@@ -1,5 +1,6 @@
 import Foundation
 import PaiPlaces
+import UIKit
 
 public struct PaiClientError: LocalizedError {
     public let message: String
@@ -211,16 +212,19 @@ public final class PaiClient {
     }
 }
 
-/// A picture or file he attaches to a message, as the box takes it (`Upload`: base64 with his name for it).
+/// A picture or file he attaches to a message, as the box takes it (`Upload`: base64 with his name for it); a picture
+/// carries a small decoded copy for the composer and his bubble (`PaiGroupUploads.thumbnail`), made off the main thread.
 public struct PaiUpload: Equatable {
     public let name: String
     public let mediaType: String
     public let data: Data
+    public let thumbnail: UIImage?
 
-    public init(name: String, mediaType: String, data: Data) {
+    public init(name: String, mediaType: String, data: Data, thumbnail: UIImage?) {
         self.name = name
         self.mediaType = mediaType
         self.data = data
+        self.thumbnail = thumbnail
     }
 
     public var isImage: Bool { mediaType.hasPrefix("image/") }
