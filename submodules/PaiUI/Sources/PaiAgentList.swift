@@ -130,11 +130,10 @@ public enum PaiAvatars {
         }
     }
 
+    /// An agent's own hue (0-1), from its slug: the web's `agentHue` (apps/web/src/lib/ui/agent-hue.ts) step for step,
+    /// so an agent wears one colour in both group chats.
     public static func hue(_ slug: String) -> CGFloat {
-        var hash: UInt32 = 0
-        for scalar in slug.unicodeScalars {
-            hash = hash &* 31 &+ scalar.value
-        }
-        return CGFloat(hash % 360) / 360.0
+        let degrees = slug.unicodeScalars.reduce(7) { hue, scalar in (hue * 31 + Int(scalar.utf16[scalar.utf16.startIndex])) % 360 }
+        return CGFloat(degrees) / 360.0
     }
 }
