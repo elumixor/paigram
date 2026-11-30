@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// A service pill over the wallpaper, as Telegram draws its date and service lines: the theme's service fill and text.
+@available(iOS 16.0, *)
+struct PaiServicePill<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.paiLook) private var look
+
+    var body: some View {
+        content
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(look.serviceText)
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(look.serviceFill, in: Capsule())
+    }
+}
+
 /// A day's start in the chat: "Today", "Yesterday", else the date.
 @available(iOS 16.0, *)
 struct PaiGroupDayLine: View {
@@ -9,40 +24,30 @@ struct PaiGroupDayLine: View {
         let calendar = Calendar.current
         if calendar.isDateInToday(date) { return "Today" }
         if calendar.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        return date.formatted(.dateTime.month(.wide).day())
     }
 
     var body: some View {
-        Text(label)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(.thinMaterial, in: Capsule())
+        PaiServicePill { Text(label) }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
     }
 }
 
-/// Where what he has not read begins.
+/// Where what he has not read begins: Telegram's unread bar across the chat.
 @available(iOS 16.0, *)
 struct PaiGroupNewLine: View {
-    var body: some View {
-        HStack(spacing: 8) {
-            Rectangle().fill(Color.accentColor.opacity(0.4)).frame(height: 1)
-            Text("New").font(.caption2.weight(.bold)).foregroundStyle(Color.accentColor)
-            Rectangle().fill(Color.accentColor.opacity(0.4)).frame(height: 1)
-        }
-        .padding(.vertical, 6)
-    }
-}
+    @Environment(\.paiLook) private var look
 
-/// The chat's backdrop: the plain background with a faint wash of the accent from the top.
-@available(iOS 16.0, *)
-struct PaiGroupBackground: View {
     var body: some View {
-        LinearGradient(colors: [Color.accentColor.opacity(0.07), Color(.systemBackground)], startPoint: .top, endPoint: .center)
-            .background(Color(.systemBackground))
-            .ignoresSafeArea()
+        Text("Unread Messages")
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(look.serviceText)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .background(look.serviceFill)
+            .padding(.horizontal, -10)
+            .padding(.vertical, 6)
     }
 }
 
@@ -51,13 +56,19 @@ struct PaiGroupBackground: View {
 struct PaiGroupEmpty: View {
     let agents: [PaiAgent]
     let error: String?
+    let pending: Bool
 
     var body: some View {
         VStack(spacing: 12) {
             PaiFaceStack(agents: Array(agents.filter { !$0.isClosed }.prefix(3)), size: 64)
-            Text(error == nil ? "Say hi to your agents" : "Could not load the chat").font(.headline)
-            Text(error ?? "Whatever you write here goes to the agents it concerns.")
-                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            PaiServicePill {
+                VStack(spacing: 4) {
+                    Text(error != nil ? "Could not load the chat" : pending ? "Nothing waits on you" : "Say hi to your agents").font(.headline)
+                    Text(error ?? (pending ? "What an agent needs from you shows here." : "Whatever you write here goes to the agents it concerns."))
+                        .font(.footnote).multilineTextAlignment(.center)
+                }
+                .padding(.vertical, 6)
+            }
         }
         .padding(.vertical, 60)
         .frame(maxWidth: .infinity)

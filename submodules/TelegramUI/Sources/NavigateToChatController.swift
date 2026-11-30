@@ -23,10 +23,10 @@ import ChatMessageNotificationItem
 import FaceScanScreen
 
 public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {
-    // An agent's peer is only its profile: its chat is the group chat filtered to it.
-    if case let .peer(peer) = params.chatLocation, let slug = PaiAgentList.slug(peerId: peer.id) {
+    // The Pai row opens the group chat; an agent's peer is only its profile: its chat is the group chat filtered to it.
+    if case let .peer(peer) = params.chatLocation, peer.id.isPaiGroup || PaiAgentList.slug(peerId: peer.id) != nil {
         if #available(iOS 16.0, *) {
-            PaiGroupChat.open(context: params.context, navigationController: params.navigationController, agent: slug)
+            PaiGroupChat.open(context: params.context, navigationController: params.navigationController, agents: PaiAgentList.slug(peerId: peer.id).map { [$0] } ?? [])
         }
         return
     }

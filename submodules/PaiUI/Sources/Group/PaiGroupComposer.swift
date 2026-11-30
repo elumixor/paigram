@@ -1,8 +1,9 @@
 import PhotosUI
 import SwiftUI
 
-/// The group chat's composer: the message he answers, the pictures and files he attaches (`PaiGroupUploads`), his
-/// words, and a mic that turns into Send once there is something to send. A voice message's transcript goes out as
+/// The group chat's composer, Telegram's floating glass panel in his theme's input colours: the message he answers, the
+/// pictures and files he attaches (`PaiGroupUploads`, behind the paperclip), his words, and a mic that turns into Send
+/// once there is something to send. A voice message's transcript goes out as
 /// his words on its own, leaving what he typed or attached meanwhile in the composer; leaving the screen mid-recording
 /// discards it.
 @available(iOS 16.0, *)
@@ -19,6 +20,10 @@ struct PaiGroupComposer: View {
     @State private var error: String?
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.paiLook) private var look
+
+    private static let control: CGFloat = 40
+    private static let fieldShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
 
     private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !uploads.isEmpty }
 
@@ -40,9 +45,8 @@ struct PaiGroupComposer: View {
             }
             .padding(.horizontal, 10)
         }
-        .padding(.top, 8)
+        .padding(.top, 6)
         .padding(.bottom, 8)
-        .background(.bar)
         .photosPicker(isPresented: $picksPhotos, selection: $photos, maxSelectionCount: max(1, PaiGroupUploads.maxCount - uploads.count), matching: .images)
         .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case let .success(urls) = result else { return }
@@ -60,28 +64,29 @@ struct PaiGroupComposer: View {
             Button { picksPhotos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
             Button { picksFiles = true } label: { Label("Files", systemImage: "folder") }
         } label: {
-            Image(systemName: "plus").font(.system(size: 18, weight: .semibold))
-                .frame(width: 38, height: 38)
-                .background(Color(.tertiarySystemFill), in: Circle())
+            Image(systemName: "paperclip").font(.system(size: 19, weight: .medium))
+                .foregroundStyle(look.panelControl)
+                .frame(width: Self.control, height: Self.control)
+                .paiGlass(in: Circle())
         }
         .accessibilityLabel("Attach")
     }
 
     private var field: some View {
-        TextField("Message", text: $text, axis: .vertical)
+        TextField("", text: $text, prompt: Text("Message").foregroundColor(look.placeholder), axis: .vertical)
             .lineLimit(1 ... 6)
             .focused($focused)
             .font(.body)
-            .padding(.horizontal, 14).padding(.vertical, 9)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color(.separator).opacity(0.5), lineWidth: 0.5))
+            .foregroundStyle(look.fieldText)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .paiGlass(in: Self.fieldShape)
     }
 
     private var recording: some View {
         HStack(spacing: 10) {
             Button { voice.cancel() } label: {
-                Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).frame(width: 38, height: 38)
-                    .background(Color(.tertiarySystemFill), in: Circle())
+                Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(look.panelControl)
+                    .frame(width: Self.control, height: Self.control)
             }
             .accessibilityLabel("Discard voice message")
             // The voice's level: the dot swells with it, or with less motion only brightens.
@@ -96,42 +101,41 @@ struct PaiGroupComposer: View {
             }
             Spacer()
         }
-        .frame(height: 40)
+        .frame(height: Self.control)
         .padding(.horizontal, 4)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .paiGlass(in: Self.fieldShape)
     }
 
     private var actionButton: some View {
-        Button(action: act) {
+        let sends = canSend || voice.isRecording
+        return Button(action: act) {
             Group {
                 if transcribing {
-                    ProgressView().tint(.white)
+                    ProgressView().tint(look.sendForeground)
                 } else {
-                    Image(systemName: canSend || voice.isRecording ? "arrow.up" : "mic.fill").font(.system(size: 17, weight: .bold))
+                    Image(systemName: sends ? "arrow.up" : "mic").font(.system(size: sends ? 18 : 20, weight: sends ? .bold : .medium))
                 }
             }
-            .foregroundStyle(.white)
-            .frame(width: 38, height: 38)
-            .background(voice.isRecording ? Color.paiRecording : Color.accentColor, in: Circle())
+            .foregroundStyle(sends ? look.sendForeground : look.panelControl)
+            .frame(width: Self.control, height: Self.control)
+            .background(voice.isRecording ? Color.paiRecording : sends ? look.sendFill : .clear, in: Circle())
+            .paiGlass(in: Circle())
             .contentTransition(.opacity)
         }
         .buttonStyle(PaiPressStyle())
         .disabled(transcribing)
-        .accessibilityLabel(canSend || voice.isRecording ? "Send" : "Record a voice message")
+        .accessibilityLabel(sends ? "Send" : "Record a voice message")
     }
 
     private func replyStrip(_ row: PaiLogMessage) -> some View {
         HStack(spacing: 8) {
-            Rectangle().fill(Color.accentColor).frame(width: 3).clipShape(Capsule())
-            VStack(alignment: .leading, spacing: 1) {
-                Text(row.from == "user" ? "You" : PaiChat.agent(row.from)?.name ?? row.from).font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
-                Text(row.firstLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer()
-            Button { replyTo = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+            Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 15)).foregroundStyle(look.accent)
+            PaiQuote(name: row.from == "user" ? "You" : PaiChat.agent(row.from)?.name ?? row.from, excerpt: row.firstLine, color: row.from == "user" ? look.accent : PaiAgentColor.name(row.from))
+            Button { replyTo = nil } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(look.panelControl) }
         }
-        .frame(height: 34)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .paiGlass(in: Self.fieldShape)
+        .padding(.horizontal, 10)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 

@@ -1,25 +1,24 @@
 import SwiftUI
 
-/// An event (an agent made or closed, a routine fired, an item came in) as one quiet centred line with its icon (the
-/// box's, a bell when it names none): the headline when the box wrote one, else the row's first line.
+/// An event (an agent made or closed, a routine fired, an item came in) as a service pill with its icon (the box's, a
+/// bell when it names none): the headline when the box wrote one, else the row's first line.
 @available(iOS 16.0, *)
 struct PaiGroupEventLine: View {
     let row: PaiLogMessage
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: row.icon ?? "bell").font(.caption2.weight(.semibold))
-            Text(row.meta.headline?.paiNonEmpty ?? row.firstLine).font(.caption).lineLimit(2).multilineTextAlignment(.center)
+        PaiServicePill {
+            HStack(spacing: 6) {
+                Image(systemName: row.icon ?? "bell").font(.caption2.weight(.semibold))
+                Text(row.meta.headline?.paiNonEmpty ?? row.firstLine).lineLimit(2).multilineTextAlignment(.center)
+            }
         }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12).padding(.vertical, 5)
-        .background(Color(.tertiarySystemFill).opacity(0.7), in: Capsule())
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
     }
 }
 
-/// Back-to-back events as one line: the shared words with how many times ("Fresh session ×6"), else how many there
+/// Back-to-back events as one pill: the shared words with how many times ("Fresh session ×6"), else how many there
 /// are, with the faces of the agents they are about; a tap lays them out.
 @available(iOS 16.0, *)
 struct PaiGroupEventRun: View {
@@ -47,14 +46,13 @@ struct PaiGroupEventRun: View {
             Button {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { open.toggle() }
             } label: {
-                HStack(spacing: 6) {
-                    PaiFaceStack(agents: agents, size: 18)
-                    Text(label).font(.caption).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open ? 180 : 0))
+                PaiServicePill {
+                    HStack(spacing: 6) {
+                        PaiFaceStack(agents: agents, size: 18)
+                        Text(label).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open ? 180 : 0))
+                    }
                 }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(Color(.tertiarySystemFill).opacity(0.7), in: Capsule())
             }
             .buttonStyle(PaiPressStyle())
             if open {
@@ -63,6 +61,6 @@ struct PaiGroupEventRun: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
     }
 }

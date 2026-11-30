@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// An agent at work, where its answer will land: its face in a turning ring and one line on its bubble tint, its name
+/// An agent at work, where its answer will land: its face in a turning ring and one line on an incoming bubble, its name
 /// in its hue, the tool it runs now and the time since the turn began ("Reading STATE.md · 12s"). A tap opens what the turn did so far, a line per tool;
 /// once it answers, the same tools ride in the answer's bubble (`PaiTurnLead`).
 @available(iOS 16.0, *)
@@ -11,11 +11,12 @@ struct PaiGroupWorkingLine: View {
     let openProfile: (String) -> Void
     @State private var open = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.paiLook) private var look
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Button { openProfile(slug) } label: {
-                AgentFace(who: agent.map(AgentFace.Who.of) ?? .init(slug: slug, name: slug, avatar: nil), size: 32)
+                AgentFace(who: agent.map(AgentFace.Who.of) ?? .init(slug: slug, name: slug, avatar: nil), size: PaiGroupRow.face)
                     .overlay(PaiWorkingRing())
             }
             .buttonStyle(PaiPressStyle())
@@ -28,22 +29,22 @@ struct PaiGroupWorkingLine: View {
                         TimelineView(.periodic(from: turn.since, by: 1)) { context in
                             Text("\(current) · \(Self.elapsed(context.date.timeIntervalSince(turn.since)))")
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(look.incoming.secondary)
                                 .lineLimit(1)
                         }
                         if !turn.tools.isEmpty {
-                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(look.incoming.secondary)
                                 .rotationEffect(.degrees(open ? 180 : 0))
                         }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(PaiAgentColor.bubble(slug), in: Capsule())
+                    .background(Color(look.incoming.fill.first ?? .secondarySystemBackground), in: Capsule())
                 }
                 .buttonStyle(.plain)
                 if open, !turn.tools.isEmpty {
                     PaiToolList(tools: turn.tools)
                         .padding(10)
-                        .background(Color(.secondarySystemBackground).opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .paiCardSurface(look)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }

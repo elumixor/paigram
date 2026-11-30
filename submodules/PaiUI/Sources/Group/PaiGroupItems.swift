@@ -1,8 +1,8 @@
 import Foundation
 
 /// What the group chat draws, in order: day lines, the "New" line, the rows (each knowing whether it starts or ends
-/// its author's run, for the name and the face; back-to-back events folded into one line), his messages on their
-/// way (his face beside the last), and a working line per busy agent shown.
+/// its author's run, for the name, the face and the bubble's tail; back-to-back events folded into one line), his
+/// messages on their way, and a working line per busy agent shown.
 @available(iOS 16.0, *)
 enum PaiGroupItems {
     /// Where a row sits in its author's run of rows: the name shows on the first, the face on the last.
@@ -16,7 +16,7 @@ enum PaiGroupItems {
         case newLine
         case row(PaiLogMessage, Place)
         case events([PaiLogMessage])
-        case pending(PaiOutbox.Message, last: Bool)
+        case pending(PaiOutbox.Message, Place)
         case working(String, PaiGroupStore.Turn)
 
         static func rowId(_ id: Int) -> String { "r:\(id)" }
@@ -93,11 +93,13 @@ enum PaiGroupItems {
             items.append(.row(row, place))
         }
         closeEvents()
-        // His messages on their way carry on his run: the face moves to the last of them.
+        // His messages on their way carry on his run: the tail moves to the last of them.
+        var carriesRun = false
         if !pending.isEmpty, case let .row(row, place)? = items.last, row.from == "user" {
             items[items.count - 1] = .row(row, Place(first: place.first, last: false))
+            carriesRun = true
         }
-        items += pending.enumerated().map { .pending($1, last: $0 == pending.count - 1) }
+        items += pending.enumerated().map { .pending($1, Place(first: $0 == 0 && !carriesRun, last: $0 == pending.count - 1)) }
         items += busy.map { .working($0.slug, $0.turn) }
         return items
     }

@@ -4,7 +4,7 @@ import Foundation
 /// The group chat's state: the rows between him and his agents (`GET /messages?group=1`), in the order they were said,
 /// paged back and kept live from `PaiStore.events` (the newest page fetched afresh on every reconnect's `hello`, so rows
 /// written, redrawn or deleted meanwhile are right), the ones that came live (`arrived`, the only ones that pop in),
-/// narrowed by the filter chips (`filters`, none = every agent); his sends on their way (`PaiStore.outbox`); how far he
+/// narrowed by the filter chips (`filters`, none = every agent; `pendingOnly`, what waits on him); his sends on their way (`PaiStore.outbox`); how far he
 /// has read (`marks`, and `marksAtOpen` for the "New" line); which row to open onto (`focus`); and what each busy agent
 /// is doing right now (`busy`), its tools carried onto the bubble that ends its turn (`leads`). One store per screen.
 @available(iOS 16.0, *)
@@ -42,6 +42,12 @@ final class PaiGroupStore: ObservableObject {
             if filters != oldValue { reload() }
         }
     }
+    /// The Pending chip: only the rows that wait on his action (`GET /messages?group=1&pending=1`), never kept.
+    @Published private(set) var pendingOnly = false {
+        didSet {
+            if pendingOnly != oldValue { reload() }
+        }
+    }
 
     private let store: PaiStore
     private var subscriptions: Set<AnyCancellable> = []
@@ -58,9 +64,9 @@ final class PaiGroupStore: ObservableObject {
     private static let revealPages = 6
     private static let cacheName = "group"
 
-    init(store: PaiStore, agent: String?, message: Int?) {
+    init(store: PaiStore, agents: [String], message: Int?) {
         self.store = store
-        self.filters = Self.opening(UserDefaults.standard.stringArray(forKey: Self.filtersKey) ?? [], agent: agent, message: message)
+        self.filters = Self.opening(UserDefaults.standard.stringArray(forKey: Self.filtersKey) ?? [], agents: agents, message: message)
         self.focus = message
         if filters.isEmpty {
             Task { [weak self] in
@@ -73,29 +79,45 @@ final class PaiGroupStore: ObservableObject {
         store.outbox.$messages.assign(to: &$pending)
         store.outbox.delivered.sink { [weak self] row in self?.insert(row) }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: PaiChat.agentsChanged).sink { [weak self] _ in self?.refreshExpected() }.store(in: &subscriptions)
+        // What waits on him changed: the Pending view drops what he settled and takes what came.
+        NotificationCenter.default.publisher(for: PaiChat.needsChanged).sink { [weak self] _ in
+            if self?.pendingOnly == true { self?.reload() }
+        }.store(in: &subscriptions)
         refreshExpected()
         reload()
         loadMarks()
     }
 
-    /// Opened again while on screen (a push, a widget link), by the same rule as a fresh open (`opening`).
-    func open(agent: String?, message: Int?) {
-        filters = Self.opening(filters, agent: agent, message: message)
+    /// Opened again while on screen (a push, a link), by the same rule as a fresh open (`opening`).
+    func open(agents: [String], message: Int?) {
+        if message != nil { pendingOnly = false }
+        filters = Self.opening(filters, agents: agents, message: message)
         focus = message
     }
 
-    /// The chips a link opens with, never kept: an agent's own link (its profile, a widget) shows it alone; a push's
-    /// message keeps his chips, widened to every agent only when they hide the agent that wrote it.
-    private static func opening(_ chips: [String], agent: String?, message: Int?) -> [String] {
-        guard let agent else { return chips }
-        guard message != nil else { return [agent] }
-        return chips.isEmpty || chips.contains(agent) ? chips : []
+    /// The chips a link opens with, never kept: an agent's own link (its profile, a widget, `?selected=`) shows those
+    /// agents; a message's link keeps his chips, widened to every agent when they hide the agents it names or it names
+    /// none (a message link carries no sender).
+    static func opening(_ chips: [String], agents: [String], message: Int?) -> [String] {
+        guard message != nil else { return agents.isEmpty ? chips : agents }
+        guard !agents.isEmpty else { return [] }
+        return chips.isEmpty || agents.contains(where: chips.contains) ? chips : []
     }
 
     /// His pick on the chips, kept for the next open.
     func choose(_ chips: [String]) {
         UserDefaults.standard.set(chips, forKey: Self.filtersKey)
         filters = chips
+    }
+
+    /// The All chip: every agent, everything said.
+    func showAll() {
+        pendingOnly = false
+        choose([])
+    }
+
+    func togglePending() {
+        pendingOnly.toggle()
     }
 
     func toggle(agent slug: String) {
@@ -112,15 +134,15 @@ final class PaiGroupStore: ObservableObject {
     func reload() {
         loadTask?.cancel()
         restartPaging()
-        let filters = self.filters, generation = self.generation, held = newestId ?? 0
+        let filters = self.filters, pending = pendingOnly, generation = self.generation, held = newestId ?? 0
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let fetched = try await self.store.client.groupMessages(agents: filters, limit: Self.page)
+                let fetched = try await self.store.client.groupMessages(agents: filters, pending: pending, limit: Self.page)
                 guard !Task.isCancelled, generation == self.generation else { return }
                 self.merge(newest: fetched, heldAtSend: held, keepOlder: false)
                 self.error = nil
-                if filters.isEmpty { PaiCache.save(fetched, Self.cacheName) }
+                if filters.isEmpty, !pending { PaiCache.save(fetched, Self.cacheName) }
             } catch is CancellationError {
             } catch {
                 self.error = error.localizedDescription
@@ -137,7 +159,7 @@ final class PaiGroupStore: ObservableObject {
             await self.loadTask?.value
             let generation = self.generation, held = self.newestId ?? 0
             do {
-                let fetched = try await self.store.client.groupMessages(agents: self.filters, limit: Self.page)
+                let fetched = try await self.store.client.groupMessages(agents: self.filters, pending: self.pendingOnly, limit: Self.page)
                 guard generation == self.generation else { return }
                 self.merge(newest: fetched, heldAtSend: held, keepOlder: true)
                 self.error = nil
@@ -156,7 +178,8 @@ final class PaiGroupStore: ObservableObject {
         let older = full && keepOlder && (newestId ?? 0) >= first ? rows.filter { $0.id < first } : []
         if keepOlder, older.isEmpty, rows.contains(where: { $0.id < first }) { restartPaging() }
         let newer = rows.filter { $0.id > (fetched.last?.id ?? heldAtSend) && shows($0) }
-        rows = (older + fetched + newer).sorted(by: Self.precedes)
+        // The box's own filter, held again here: a box older than the Pending view answers it with every row.
+        rows = (older + fetched.filter(shows) + newer).sorted(by: Self.precedes)
         if older.isEmpty { hasOlder = full }
     }
 
@@ -186,10 +209,10 @@ final class PaiGroupStore: ObservableObject {
         olderFailed = false
         let generation = self.generation
         do {
-            let older = try await store.client.groupMessages(agents: filters, before: oldest, limit: Self.page)
+            let older = try await store.client.groupMessages(agents: filters, pending: pendingOnly, before: oldest, limit: Self.page)
             guard generation == self.generation else { return false }
             let known = Set(rows.map(\.id))
-            rows = (older.filter { !known.contains($0.id) } + rows).sorted(by: Self.precedes)
+            rows = (older.filter { !known.contains($0.id) && shows($0) } + rows).sorted(by: Self.precedes)
             hasOlder = older.count >= Self.page
             return !older.isEmpty
         } catch {
@@ -212,10 +235,23 @@ final class PaiGroupStore: ObservableObject {
     /// sender or `meta.agent`, his by recipient, whom it reached or the chips he had on (`meta.showing`).
     func shows(_ row: PaiLogMessage) -> Bool {
         guard row.from == "user" || row.to == "user" else { return false }
+        if pendingOnly, !waits(row) { return false }
         guard !filters.isEmpty else { return true }
         if filters.contains(row.from) || row.meta.agent.map(filters.contains) == true { return true }
         guard row.from == "user" else { return false }
         return filters.contains(row.to) || ((row.meta.reached?.all ?? []) + (row.meta.showing ?? [])).contains(where: filters.contains)
+    }
+
+    /// Whether a row waits on his action, as the box's `pending` view counts it: an open ask's card, an open draft's
+    /// card, a connector or change card still to press.
+    private func waits(_ row: PaiLogMessage) -> Bool {
+        let needs = PaiChat.needs
+        if row.kind == "ask", let ask = row.meta.askId { return needs.contains { $0.askId == ask } }
+        if let draft = row.meta.draftId { return store.drafts.contains { $0.id == draft } }
+        if let view = row.meta.card?.view {
+            return view.state == nil && (view.rows.isEmpty || view.rows.contains { ($0.state ?? "idle") == "idle" })
+        }
+        return row.meta.change?.isPending == true
     }
 
     /// Whether an agent's rows are in view: its pushes show no banner then.

@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The group chat's top bar: back, the faces of who is shown with "Pai" (or the filtered agents' names) and who is at
-/// work under it, the usage ring and a call to the one agent shown (pai when several are).
+/// The group chat's top bar, Telegram's floating glass: back, a capsule with the faces of who is shown, "Pai" (or the
+/// chosen agents' names) and who is at work, the usage ring, and a call (the web's audio icon) open only while exactly
+/// one agent is chosen.
 @available(iOS 16.0, *)
 struct PaiGroupHeader: View {
     @ObservedObject var store: PaiStore
@@ -10,13 +11,16 @@ struct PaiGroupHeader: View {
     let openProfile: (String) -> Void
     @State private var showsUsage = false
 
+    private static let control: CGFloat = 44
+
     private var shown: [PaiAgent] {
         let open = store.agents.filter { !$0.isClosed }
         return chat.filters.isEmpty ? open : chat.filters.compactMap(store.agent)
     }
 
     private var title: String {
-        chat.filters.isEmpty ? "Pai" : shown.map(\.name).joined(separator: ", ")
+        if chat.filters.isEmpty { return chat.pendingOnly ? "Pending" : "Pai" }
+        return shown.map(\.name).joined(separator: ", ")
     }
 
     private var subtitle: String {
@@ -29,41 +33,59 @@ struct PaiGroupHeader: View {
         return parts.joined(separator: " · ")
     }
 
+    /// The one agent a call reaches: only while exactly one is chosen, as on the web.
+    private var callee: PaiAgent? {
+        chat.filters.count == 1 ? store.agent(chat.filters[0]) : nil
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button(action: back) {
-                Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold)).frame(width: 34, height: 44)
+                Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
+                    .frame(width: Self.control, height: Self.control)
+                    .paiGlass(in: Circle())
             }
             .buttonStyle(PaiPressStyle())
             .accessibilityLabel("Back")
+            Spacer(minLength: 0)
             Button {
                 if shown.count == 1 { openProfile(shown[0].slug) }
             } label: {
-                HStack(spacing: 10) {
-                    PaiFaceStack(agents: Array(shown.prefix(3)), size: 34)
-                    VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 8) {
+                    PaiFaceStack(agents: Array(shown.prefix(3)), size: 28)
+                    VStack(spacing: 0) {
                         Text(title).font(.headline).lineLimit(1)
                         Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             .contentTransition(.opacity)
                     }
                 }
+                .padding(.leading, 8).padding(.trailing, 16)
+                .frame(height: Self.control)
+                .paiGlass(in: Capsule())
             }
             .buttonStyle(.plain)
-            Spacer(minLength: 4)
-            PaiUsageRing(usage: PaiChat.usage)
-                .onTapGesture { showsUsage = true }
-                .popover(isPresented: $showsUsage) { PaiUsageSheet(usage: PaiChat.usage) }
-            Button {
-                PaiCall.shared.start(agent: shown.count == 1 ? shown[0].slug : PaiChat.rootSlug)
-            } label: {
-                Image(systemName: "phone.fill").font(.system(size: 17, weight: .semibold)).frame(width: 40, height: 44)
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                PaiUsageRing(usage: PaiChat.usage)
+                    .onTapGesture { showsUsage = true }
+                    .popover(isPresented: $showsUsage) { PaiUsageSheet(usage: PaiChat.usage) }
+                    .accessibilityAddTraits(.isButton)
+                Button {
+                    if let callee { PaiCall.shared.start(agent: callee.slug) }
+                } label: {
+                    Image(systemName: "waveform").font(.system(size: 17, weight: .semibold))
+                        .frame(width: Self.control, height: Self.control)
+                }
+                .buttonStyle(PaiPressStyle())
+                .disabled(callee == nil)
+                .opacity(callee == nil ? 0.35 : 1)
+                .accessibilityLabel(callee.map { "Call \($0.name)" } ?? "Call: choose one agent first")
             }
-            .buttonStyle(PaiPressStyle())
-            .accessibilityLabel("Call")
+            .padding(.leading, 2)
+            .paiGlass(in: Capsule())
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .background(.bar)
         .onReceive(NotificationCenter.default.publisher(for: PaiChat.usageChanged)) { _ in store.objectWillChange.send() }
         .onReceive(NotificationCenter.default.publisher(for: PaiChat.needsChanged)) { _ in store.objectWillChange.send() }
     }

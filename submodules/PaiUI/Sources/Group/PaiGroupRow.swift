@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// One row of the group chat, by what it is: an event as a quiet centred line, his message on the right with his face
-/// beside the last of a run, an agent's on the left under its name (in its hue, `PaiAgentColor`) with its face beside
-/// the last of a run, as words, an ask, a connector card, a passkey change card, a draft or a call's card.
+/// One row of the group chat, by what it is: an event as a service pill, his message on the right, an agent's on the
+/// left with its face beside the last of a run, as words (its name in its hue inside the first bubble, `PaiAgentColor`)
+/// or, under its name, an ask, a connector card, a passkey change card, a draft or a call's card.
 @available(iOS 16.0, *)
 struct PaiGroupRow: View {
     let row: PaiLogMessage
@@ -14,14 +14,15 @@ struct PaiGroupRow: View {
     let openProfile: (String) -> Void
     let openChange: (String) -> Void
 
-    static let face: CGFloat = 32
+    static let face: CGFloat = 34
+    @Environment(\.paiLook) private var look
 
     var body: some View {
         Group {
             if PaiGroupItems.isEvent(row) {
                 PaiGroupEventLine(row: row)
             } else if row.from == "user" {
-                PaiGroupMyBubble(row: row, last: place.last, store: store, reply: reply)
+                PaiGroupMyBubble(row: row, place: place, store: store, reply: reply)
             } else {
                 agentRow
             }
@@ -44,7 +45,7 @@ struct PaiGroupRow: View {
     }
 
     private var agentRow: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .bottom, spacing: 2) {
             Group {
                 if place.last {
                     Button { if let agent { openProfile(agent.slug) } } label: {
@@ -57,11 +58,13 @@ struct PaiGroupRow: View {
             }
             .frame(width: Self.face, height: Self.face)
             VStack(alignment: .leading, spacing: 3) {
-                if place.first {
+                if place.first, !PaiGroupItems.isWords(row) {
                     Text(name)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(PaiAgentColor.name(row.from))
-                        .padding(.leading, 12)
+                        .foregroundStyle(look.serviceText)
+                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .background(look.serviceFill, in: Capsule())
+                        .padding(.leading, 6)
                 }
                 content
             }
@@ -81,7 +84,7 @@ struct PaiGroupRow: View {
         } else if row.meta.event == "call.ended" {
             PaiCallEndedCard(row: row, slug: row.meta.agent ?? row.from)
         } else {
-            PaiGroupAgentBubble(row: row, lead: chat.leads[row.id], tail: place.last, reply: reply)
+            PaiGroupAgentBubble(row: row, name: name, lead: chat.leads[row.id], place: place, reply: reply)
         }
     }
 }

@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// The group chat's screen: the header, the filter chips, the rows (bottom-anchored: the list is drawn upside down,
-/// so it opens at the newest and pages back as it scrolls up) and the composer. Only what comes live pops in (a row the
-/// stream or his send brought, his message on its way, a working line); pages, reloads and chip changes just appear.
-/// While the newest item is on screen, every change to the rows marks the shown agents' chats read.
+/// The group chat's screen, drawn over Telegram's wallpaper (`PaiGroupChatController`): the header, the filter chips,
+/// the rows (bottom-anchored: the list is drawn upside down, so it opens at the newest and pages back as it scrolls up)
+/// and the composer. Only what comes live pops in (a row the stream or his send brought, his message on its way, a
+/// working line); pages, reloads and chip changes just appear. While the newest item is on screen, every change to the
+/// rows marks the shown agents' chats read. A pai link tapped in it (a message, `?selected=`) opens here, in place.
 @available(iOS 16.0, *)
 struct PaiGroupChatView: View {
     @ObservedObject var store: PaiStore
@@ -39,7 +40,11 @@ struct PaiGroupChatView: View {
                 .padding(.bottom, insets.bottom)
         }
         .ignoresSafeArea(.keyboard)
-        .background(PaiGroupBackground())
+        .environment(\.openURL, OpenURLAction { url in
+            guard let link = PaiLink(url) else { return .systemAction }
+            chat.open(agents: link.agents, message: link.message)
+            return .handled
+        })
         .animation(motion, value: chat.arrived)
         .animation(motion, value: chat.pending)
         .animation(motion, value: chat.busy.map { $0.slug })
@@ -58,7 +63,7 @@ struct PaiGroupChatView: View {
 
     private func list(_ items: [PaiGroupItems.Item]) -> some View {
         ScrollView {
-            LazyVStack(spacing: 2) {
+            LazyVStack(spacing: 3) {
                 ForEach(items.reversed()) { item in
                     row(item)
                         .flipped()
@@ -71,10 +76,10 @@ struct PaiGroupChatView: View {
                     olderPage.padding(16).flipped()
                 }
                 if chat.rows.isEmpty, chat.pending.isEmpty {
-                    PaiGroupEmpty(agents: store.agents, error: chat.error).flipped()
+                    PaiGroupEmpty(agents: store.agents, error: chat.error, pending: chat.pendingOnly).flipped()
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 6)
             .padding(.vertical, 8)
         }
         .flipped()
@@ -85,8 +90,10 @@ struct PaiGroupChatView: View {
     /// screen), or Retry once a page failed.
     @ViewBuilder private var olderPage: some View {
         if chat.olderFailed {
-            Button("Couldn't load older messages · Retry") { Task { await chat.loadOlder() } }
-                .font(.footnote)
+            Button { Task { await chat.loadOlder() } } label: {
+                PaiServicePill { Text("Couldn't load older messages · Retry") }
+            }
+            .buttonStyle(.plain)
         } else {
             ProgressView().task(id: chat.rows.first?.id) { await chat.loadOlder() }
         }
@@ -102,8 +109,8 @@ struct PaiGroupChatView: View {
             PaiGroupEventRun(rows: rows)
         case let .row(row, place):
             PaiGroupRow(row: row, place: place, store: store, chat: chat, flashed: flashed == row.id, reply: { replyTo = row }, openProfile: openProfile, openChange: openChange)
-        case let .pending(message, last):
-            PaiGroupPendingBubble(message: message, last: last, outbox: store.outbox)
+        case let .pending(message, place):
+            PaiGroupPendingBubble(message: message, place: place, outbox: store.outbox)
         case let .working(slug, turn):
             PaiGroupWorkingLine(agent: store.agent(slug), slug: slug, turn: turn, openProfile: openProfile)
         }
@@ -125,8 +132,7 @@ struct PaiGroupChatView: View {
             Image(systemName: "chevron.down")
                 .font(.system(size: 16, weight: .semibold))
                 .frame(width: 40, height: 40)
-                .background(.regularMaterial, in: Circle())
-                .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+                .paiGlass(in: Circle())
         }
         .buttonStyle(PaiPressStyle())
     }

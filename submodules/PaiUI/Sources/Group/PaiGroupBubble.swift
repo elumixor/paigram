@@ -1,50 +1,84 @@
 import SwiftUI
 
-/// A speech bubble: round, with a tighter corner on the side of its author at the end of a run.
+/// Content on a Telegram bubble (`PaiChatLook.bubble`): the side's picture stretched behind it (a gradient fill
+/// masked by it), the tail on the last of a run, padded so the words clear the tail.
 @available(iOS 16.0, *)
-struct PaiBubbleShape: Shape {
-    let mine: Bool
-    let tail: Bool
+struct PaiBubble<Content: View>: View {
+    let incoming: Bool
+    let place: PaiGroupItems.Place
+    @ViewBuilder let content: Content
+    @Environment(\.paiLook) private var look
 
-    func path(in rect: CGRect) -> Path {
-        let big = min(18, rect.height / 2, rect.width / 2)
-        let small = tail ? min(5, big) : big
-        let bottomLeft = mine ? big : small
-        let bottomRight = mine ? small : big
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX + big, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - big, y: rect.minY))
-        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY + big), radius: big)
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - bottomRight))
-        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.maxX - bottomRight, y: rect.maxY), radius: bottomRight)
-        path.addLine(to: CGPoint(x: rect.minX + bottomLeft, y: rect.maxY))
-        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY - bottomLeft), radius: bottomLeft)
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + big))
-        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.minX + big, y: rect.minY), radius: big)
-        path.closeSubpath()
-        return path
+    var body: some View {
+        content
+            .padding(.leading, incoming ? PaiBubbleInset.tailSide : PaiBubbleInset.bodySide)
+            .padding(.trailing, incoming ? PaiBubbleInset.bodySide : PaiBubbleInset.tailSide)
+            .padding(.vertical, PaiBubbleInset.vertical)
+            .background(background)
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: look.mainRadius, style: .continuous))
+    }
+
+    @ViewBuilder private var background: some View {
+        let fill = look.side(incoming: incoming).fill
+        if fill.count > 1 {
+            LinearGradient(colors: fill.map(Color.init), startPoint: .top, endPoint: .bottom)
+                .mask(stretched(look.bubble(incoming: incoming, place: place, mask: true)))
+        } else {
+            stretched(look.bubble(incoming: incoming, place: place, mask: false))
+        }
+    }
+
+    private func stretched(_ image: UIImage) -> some View {
+        let caps = image.capInsets
+        return Image(uiImage: image).resizable(capInsets: EdgeInsets(top: caps.top, leading: caps.left, bottom: caps.bottom, trailing: caps.right), resizingMode: .stretch)
     }
 }
 
-/// An agent's words on a bubble tinted by its hue (`PaiAgentColor`): the work its turn did before them folded into one
-/// line on top (`PaiTurnLead`), markdown with record pills as links, then the pages and blocks the message delivered.
+/// How far a bubble's words keep from its picture's edges: the body sits 2 points in, its tail side 6 more, and the
+/// words keep 10 from the body (8 above and below).
+private enum PaiBubbleInset {
+    static let bodySide: CGFloat = 12
+    static let tailSide: CGFloat = 18
+    static let vertical: CGFloat = 8
+}
+
+/// When a message was said, in its bubble's corner.
+@available(iOS 16.0, *)
+struct PaiBubbleTime: View {
+    let date: Date
+    let color: Color
+
+    var body: some View {
+        Text(date, format: .dateTime.hour().minute()).font(.caption2.monospacedDigit()).foregroundStyle(color)
+    }
+}
+
+/// An agent's words on its bubble: its name in its hue on the first of a run, the work its turn did before them folded
+/// into one line (`PaiTurnLead`), markdown with record pills, the time; then the pages and blocks the message delivered.
 @available(iOS 16.0, *)
 struct PaiGroupAgentBubble: View {
     let row: PaiLogMessage
+    let name: String
     let lead: [PaiToolSummary.Tool]?
-    let tail: Bool
+    let place: PaiGroupItems.Place
     let reply: () -> Void
+    @Environment(\.paiLook) private var look
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             if !row.body.isEmpty || lead != nil {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let lead { PaiTurnLead(tools: lead) }
-                    if !row.body.isEmpty { MarkdownView(text: row.body) }
+                PaiBubble(incoming: true, place: place) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if place.first {
+                            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(PaiAgentColor.name(row.from))
+                        }
+                        if let lead { PaiTurnLead(tools: lead) }
+                        if !row.body.isEmpty { MarkdownView(text: row.body) }
+                        PaiBubbleTime(date: row.date, color: look.incoming.secondary).frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .foregroundStyle(look.incoming.text)
+                    .tint(look.incoming.link)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(PaiAgentColor.bubble(row.from), in: PaiBubbleShape(mine: false, tail: tail))
-                .contentShape(.contextMenuPreview, PaiBubbleShape(mine: false, tail: tail))
                 .contextMenu { PaiBubbleMenu(text: row.body, reply: reply) }
             }
             ForEach(row.meta.artifacts?.filter(\.isDrawable).prefix(PaiArtifact.maxPerMessage).map { $0 } ?? [], id: \.file) { artifact in
@@ -57,28 +91,25 @@ struct PaiGroupAgentBubble: View {
     }
 }
 
-/// His message on the right, his face beside the last of his run: what it answers, its pictures and files, his words
-/// on the accent, and under it the 👀 chip of the other agents it reached and the pill of the dev session it went to.
+/// His message on the right: its pictures, then his bubble with what it answers, his files and words; under it the 👀
+/// chip of the other agents it reached and the pill of the dev session it went to.
 @available(iOS 16.0, *)
 struct PaiGroupMyBubble: View {
     let row: PaiLogMessage
-    let last: Bool
+    let place: PaiGroupItems.Place
     @ObservedObject var store: PaiStore
     let reply: () -> Void
 
     var body: some View {
-        PaiMyLane(last: last) {
-            if let quote = row.meta.quote {
-                PaiQuoteLine(quote: quote)
-            }
+        PaiMyLane {
             if let images = row.meta.images, !images.isEmpty {
                 PaiImageStrip(paths: images.map { "/attachments/\($0)" })
             }
-            ForEach(row.meta.files ?? [], id: \.file) { PaiFileChip(name: $0.name) }
-            if !row.body.isEmpty {
-                PaiMyWords(text: row.body, tail: last)
-                    .contentShape(.contextMenuPreview, PaiBubbleShape(mine: true, tail: last))
-                    .contextMenu { PaiBubbleMenu(text: row.body, reply: reply) }
+            if !row.body.isEmpty || row.meta.quote != nil || !(row.meta.files ?? []).isEmpty {
+                PaiMyWords(text: row.body, quote: row.meta.quote, files: (row.meta.files ?? []).map(\.name), place: place) {
+                    PaiBubbleTime(date: row.date, color: $0)
+                }
+                .contextMenu { PaiBubbleMenu(text: row.body, reply: reply) }
             }
             HStack(spacing: 6) {
                 if let route = row.meta.route, route.session != nil {
@@ -92,25 +123,25 @@ struct PaiGroupMyBubble: View {
     }
 }
 
-/// His message before the box has it (`PaiOutbox`): faded while it goes, its pictures as their thumbnails; refused,
-/// with the reason, Retry and Delete.
+/// His message before the box has it (`PaiOutbox`): faded while it goes, a clock in place of its time, its pictures as
+/// their thumbnails; refused, with the reason, Retry and Delete.
 @available(iOS 16.0, *)
 struct PaiGroupPendingBubble: View {
     let message: PaiOutbox.Message
-    let last: Bool
+    let place: PaiGroupItems.Place
     let outbox: PaiOutbox
+    @Environment(\.paiLook) private var look
 
     private var images: [UIImage] { message.uploads.compactMap(\.thumbnail) }
 
     var body: some View {
-        PaiMyLane(last: last) {
+        PaiMyLane {
             Group {
                 if !images.isEmpty {
                     PaiImageStrip(images: images)
                 }
-                ForEach(Array(message.uploads.filter { $0.thumbnail == nil }.enumerated()), id: \.offset) { _, upload in PaiFileChip(name: upload.name) }
-                if !message.text.isEmpty {
-                    PaiMyWords(text: message.text, tail: last)
+                PaiMyWords(text: message.text, quote: nil, files: message.uploads.filter { $0.thumbnail == nil }.map(\.name), place: place) {
+                    Image(systemName: message.failed == nil ? "clock" : "exclamationmark.circle.fill").font(.caption2).foregroundStyle($0)
                 }
             }
             .opacity(message.failed == nil ? 0.7 : 1)
@@ -120,81 +151,85 @@ struct PaiGroupPendingBubble: View {
                     Button("Retry") { outbox.retry(message.id) }.font(.caption.weight(.semibold))
                     Button("Delete", role: .destructive) { outbox.discard(message.id) }.font(.caption)
                 }
-            } else {
-                Image(systemName: "clock").font(.caption2).foregroundStyle(.secondary)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(look.serviceFill, in: Capsule())
             }
         }
     }
 }
 
-/// His side of the chat: his things stacked on the right, his face beside the last of a run.
+/// His side of the chat: his things stacked on the right, as Telegram draws one's own messages (no face).
 @available(iOS 16.0, *)
 private struct PaiMyLane<Content: View>: View {
-    let last: Bool
     @ViewBuilder let content: Content
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            Spacer(minLength: 48)
+        HStack(alignment: .bottom, spacing: 0) {
+            Spacer(minLength: 56)
             VStack(alignment: .trailing, spacing: 4) { content }
-            Group {
-                if last { PaiMyFace(size: PaiGroupRow.face) } else { Color.clear }
-            }
-            .frame(width: PaiGroupRow.face, height: PaiGroupRow.face)
         }
     }
 }
 
-/// The message his answers, above his words: who wrote it and its first words.
+/// His bubble: the message it answers, his files and his words with the time (or his message's state) beside a
+/// one-line message and under a longer one.
 @available(iOS 16.0, *)
-private struct PaiQuoteLine: View {
-    let quote: PaiLogMessage.Meta.Quote
+private struct PaiMyWords<Status: View>: View {
+    let text: String
+    let quote: PaiLogMessage.Meta.Quote?
+    let files: [String]
+    let place: PaiGroupItems.Place
+    @ViewBuilder let status: (Color) -> Status
+    @Environment(\.paiLook) private var look
 
     var body: some View {
-        HStack(spacing: 8) {
-            Capsule().fill(Color.accentColor).frame(width: 3)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(quote.from == "user" ? "You" : PaiChat.agent(quote.from)?.name ?? quote.from)
-                    .font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
-                Text(quote.excerpt).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        let side = look.outgoing
+        PaiBubble(incoming: false, place: place) {
+            VStack(alignment: .leading, spacing: 5) {
+                if let quote {
+                    PaiQuote(name: quote.from == "user" ? "You" : PaiChat.agent(quote.from)?.name ?? quote.from, excerpt: quote.excerpt, color: side.accent)
+                }
+                ForEach(files, id: \.self) { name in
+                    Label(name, systemImage: "doc.fill").font(.subheadline.weight(.medium)).foregroundStyle(side.text)
+                }
+                // The time beside a one-line message, under a longer one.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .lastTextBaseline, spacing: 8) { words(side); status(side.secondary) }
+                    VStack(alignment: .trailing, spacing: 2) {
+                        words(side).frame(maxWidth: .infinity, alignment: .leading)
+                        status(side.secondary)
+                    }
+                }
             }
+        }
+    }
+
+    private func words(_ side: PaiChatLook.Side) -> some View {
+        PaiPillText.inline(text).font(.body).foregroundStyle(side.text).tint(side.link)
+    }
+}
+
+/// The message a reply answers, at the top of its bubble as Telegram draws it: a bar and a wash of its author's colour,
+/// the name, the first words.
+@available(iOS 16.0, *)
+struct PaiQuote: View {
+    let name: String
+    let excerpt: String
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Rectangle().fill(color).frame(width: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(color)
+                Text(excerpt).font(.subheadline).lineLimit(1)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            Spacer(minLength: 0)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-
-/// A file he attached, by its name.
-@available(iOS 16.0, *)
-private struct PaiFileChip: View {
-    let name: String
-
-    var body: some View {
-        Label(name, systemImage: "doc.fill").font(.footnote.weight(.medium))
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Color.accentColor.opacity(0.14), in: Capsule())
-    }
-}
-
-/// His words in his bubble: white on the accent, darkening a little toward the corner (both ends opaque, so the
-/// white keeps its contrast).
-@available(iOS 16.0, *)
-private struct PaiMyWords: View {
-    let text: String
-    let tail: Bool
-
-    var body: some View {
-        MarkdownText(text: text)
-            .font(.callout)
-            .foregroundStyle(.white)
-            .tint(.white)
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background {
-                PaiBubbleShape(mine: true, tail: tail)
-                    .fill(Color.accentColor)
-                    .overlay(PaiBubbleShape(mine: true, tail: tail).fill(LinearGradient(colors: [.clear, .black.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-            }
+        .background(color.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 

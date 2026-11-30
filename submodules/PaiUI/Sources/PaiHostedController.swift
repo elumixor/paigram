@@ -46,16 +46,26 @@ open class PaiHostedController: ViewController {
         self.applyTheme()
     }
 
+    /// What shows behind the screen: the plain list background, unless a subclass draws its own backdrop.
+    open var hostedBackground: UIColor {
+        self.presentationData.theme.list.plainBackgroundColor
+    }
+
+    /// Called on the main thread whenever the theme or the wallpaper changed, after the screen was themed.
+    open func presentationDataDidChange() {
+    }
+
     private func applyTheme() {
         guard let hosting = self.hosting else { return }
         self.statusBar.statusBarStyle = self.presentationData.theme.rootController.statusBarStyle.style
         hosting.overrideUserInterfaceStyle = self.presentationData.theme.overallDarkAppearance ? .dark : .light
-        hosting.view.backgroundColor = self.presentationData.theme.list.plainBackgroundColor
+        hosting.view.backgroundColor = self.hostedBackground
+        self.presentationDataDidChange()
     }
 
     override open func loadDisplayNode() {
         self.displayNode = ASDisplayNode()
-        self.displayNode.backgroundColor = self.presentationData.theme.list.plainBackgroundColor
+        self.displayNode.backgroundColor = self.hostedBackground
         if let hosting = self.hosting {
             self.addChild(hosting)
             self.displayNode.view.addSubview(hosting.view)

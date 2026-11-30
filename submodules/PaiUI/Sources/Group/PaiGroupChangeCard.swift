@@ -19,6 +19,8 @@ struct PaiGroupChangeCard: View {
     /// A closed card's state: a pending one past its time has expired, whatever the record still says.
     private static let closed = ["approved": "Approved", "denied": "Denied", "expired": "Expired", "used": "Done", "withdrawn": "Withdrawn"]
 
+    @Environment(\.paiLook) private var look
+
     var body: some View {
         if change.isPending, !denied {
             TimelineView(.periodic(from: .now, by: 1)) { context in card(at: context.date) }
@@ -61,7 +63,7 @@ struct PaiGroupChangeCard: View {
         }
         .padding(12)
         .frame(maxWidth: 340, alignment: .leading)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .paiCardSurface(look)
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.paiWaiting.opacity(open ? 0.5 : 0), lineWidth: 1))
         .opacity(open ? 1 : 0.75)
     }

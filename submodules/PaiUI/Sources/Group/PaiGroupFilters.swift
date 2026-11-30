@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The chips under the header: All, then one per open agent in tree order with its face, name, unread count and an
-/// orange dot while it waits on him. Any number can be on, none means every agent; they narrow the view only, what he
-/// writes still goes to the box for all of them.
+/// The chips under the header, Telegram glass over the wallpaper: All, Pending (only what waits on his action, with how
+/// much), then one per open agent in tree order with its face, name, unread count and an orange dot while it waits on
+/// him. Any number of agents can be on, none means every agent; Pending narrows whatever they show. They narrow the
+/// view only, what he writes still goes to the box for all of them.
 @available(iOS 16.0, *)
 struct PaiGroupFilters: View {
     @ObservedObject var store: PaiStore
@@ -17,19 +18,21 @@ struct PaiGroupFilters: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                PaiFilterChip(title: "All", agent: nil, unread: 0, waiting: false, on: chat.filters.isEmpty) {
-                    chat.choose([])
+                PaiFilterChip(title: "All", agent: nil, symbol: nil, unread: 0, waiting: false, on: chat.filters.isEmpty && !chat.pendingOnly) {
+                    chat.showAll()
+                }
+                PaiFilterChip(title: "Pending", agent: nil, symbol: "hand.raised.fill", unread: needs.count, waiting: false, on: chat.pendingOnly) {
+                    chat.togglePending()
                 }
                 ForEach(agents) { agent in
-                    PaiFilterChip(title: agent.name, agent: agent, unread: chat.unread(agent), waiting: needs.contains { $0.agent == agent.slug }, on: chat.filters.contains(agent.slug)) {
+                    PaiFilterChip(title: agent.name, agent: agent, symbol: nil, unread: chat.unread(agent), waiting: needs.contains { $0.agent == agent.slug }, on: chat.filters.contains(agent.slug)) {
                         chat.toggle(agent: agent.slug)
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
         }
-        .background(.bar)
         .onReceive(NotificationCenter.default.publisher(for: PaiChat.needsChanged)) { _ in needs = PaiChat.needs }
     }
 }
@@ -39,6 +42,7 @@ struct PaiGroupFilters: View {
 private struct PaiFilterChip: View {
     let title: String
     let agent: PaiAgent?
+    let symbol: String?
     let unread: Int
     let waiting: Bool
     let on: Bool
@@ -61,10 +65,13 @@ private struct PaiFilterChip: View {
                         .overlay(alignment: .topTrailing) {
                             if waiting {
                                 Circle().fill(Color.paiWaiting).frame(width: 8, height: 8)
-                                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
+                                    .overlay(Circle().stroke(.white, lineWidth: 1.5))
                                     .offset(x: 2, y: -2)
                             }
                         }
+                }
+                if let symbol {
+                    Image(systemName: symbol).font(.caption.weight(.semibold)).foregroundStyle(Color.paiWaiting)
                 }
                 Text(title).font(.subheadline.weight(on ? .semibold : .medium)).lineLimit(1)
                 if unread > 0 {
@@ -77,11 +84,12 @@ private struct PaiFilterChip: View {
                         .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                 }
             }
-            .padding(.leading, agent == nil ? 14 : 5)
+            .padding(.leading, agent == nil ? 12 : 5)
             .padding(.trailing, 12)
-            .frame(height: 32)
-            .background(on ? Color.accentColor.opacity(0.16) : Color(.tertiarySystemFill), in: Capsule())
-            .overlay(Capsule().stroke(on ? Color.accentColor.opacity(0.45) : .clear, lineWidth: 1))
+            .frame(height: 34)
+            .background(on ? Color.accentColor.opacity(0.22) : .clear, in: Capsule())
+            .paiGlass(in: Capsule())
+            .overlay(Capsule().stroke(on ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1))
             .foregroundStyle(on ? Color.primary : Color.secondary)
             .modifier(PaiBump(trigger: presses, scale: 0.88))
             .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.6), value: unread)

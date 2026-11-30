@@ -1,10 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// An agent's colours from its hue, as the web's group chat draws them (pai.css): `oklch(0.6 0.16 hue)` mixed in OKLCH,
-/// whose lightness is perceptual, so every hue reads alike. Its name is that colour mixed 74% with the ink (dark in
-/// light mode, light in dark mode); its bubble the same colour mixed into the bubble's base, 7% in light mode and 13%
-/// in dark.
+/// An agent's name colour from its hue, as the web's group chat draws it (pai.css): `oklch(0.6 0.16 hue)` mixed in
+/// OKLCH, whose lightness is perceptual, so every hue reads alike, then 74% with the ink (dark in light mode, light in
+/// dark mode). Its bubbles are Telegram's incoming ones (`PaiChatLook`).
 @available(iOS 16.0, *)
 enum PaiAgentColor {
     private struct OKLCH {
@@ -48,11 +47,5 @@ enum PaiAgentColor {
     static func name(_ slug: String) -> Color {
         let tone = tone(slug)
         return dynamic(light: tone.mixed(0.74, withGrey: 0), dark: tone.mixed(0.74, withGrey: 1))
-    }
-
-    /// Its bubbles: the base bubble grey (`secondarySystemBackground`, OKLCH lightness 0.966 and 0.235) tinted by its hue.
-    static func bubble(_ slug: String) -> Color {
-        let tone = tone(slug)
-        return dynamic(light: tone.mixed(0.07, withGrey: 0.966), dark: tone.mixed(0.13, withGrey: 0.235))
     }
 }

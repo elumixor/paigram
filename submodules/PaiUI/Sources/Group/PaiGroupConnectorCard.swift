@@ -11,6 +11,8 @@ struct PaiGroupConnectorCard: View {
     @State private var error: String?
     @Environment(\.openURL) private var openURL
 
+    @Environment(\.paiLook) private var look
+
     var body: some View {
         let _ = pressed
         VStack(alignment: .leading, spacing: 10) {
@@ -41,7 +43,7 @@ struct PaiGroupConnectorCard: View {
         }
         .padding(12)
         .frame(maxWidth: 340, alignment: .leading)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .paiCardSurface(look)
         .onReceive(NotificationCenter.default.publisher(for: PaiPressed.changed)) { _ in pressed += 1 }
     }
 
