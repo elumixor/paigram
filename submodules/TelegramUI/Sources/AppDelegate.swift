@@ -3140,9 +3140,11 @@ private func paiMessageURL(_ value: Any?) -> String? {
             completionHandler([])
             return
         }
-        // An agent's message while the group chat on screen shows that agent is already there.
-        if let message = notification.request.content.userInfo["paiMessage"] as? [String: Any], let agent = message["agent"] as? String, PaiGroupChat.shows(agent: agent) {
-            completionHandler([])
+        // An agent's message: already there while the group chat on screen shows that agent, else a banner (it carries
+        // no Telegram account, so the path below would show nothing).
+        if let message = notification.request.content.userInfo["paiMessage"] as? [String: Any] {
+            let shown = (message["agent"] as? String).map(PaiGroupChat.shows(agent:)) ?? false
+            completionHandler(shown ? [] : [.banner, .list, .sound])
             return
         }
         let _ = (accountIdFromNotification(notification, sharedContext: self.sharedContextPromise.get())
