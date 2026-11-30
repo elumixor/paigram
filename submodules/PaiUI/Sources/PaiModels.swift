@@ -21,10 +21,7 @@ public struct PaiSession: Codable, Identifiable, Equatable {
     public let costUsd: Double?
     public let turns: Int?
     public let model: String?
-    public let lastTool: String?
-    public let recentTools: [String]?
     public let waiting: Bool?
-    public let lastResult: String?
     public let parent: String?
 
     public var id: String { sessionId }
@@ -147,6 +144,9 @@ public struct PaiAgentThread: Codable, Identifiable, Equatable {
 
 /// One event of the SSE stream; `payload` is decoded per `kind` by the consumer.
 public struct PaiEvent: Decodable {
+    /// First on every (re)connect of the stream: a client catches up on what it missed while away.
+    public static let hello = "hello"
+
     public let kind: String
     public let sessionId: String?
     public let payload: JSONValue
@@ -384,6 +384,13 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
             public var status: String?
         }
 
+        /// What his message answers (`meta.quote`): who wrote it, its first words and its row.
+        public struct Quote: Codable, Equatable {
+            public var from: String
+            public var excerpt: String
+            public var messageId: Int?
+        }
+
         /// A file he attached, as the box keeps it.
         public struct File: Codable, Equatable {
             public var file: String
@@ -396,7 +403,11 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
         public var options: [String]?
         public var priority: String?
         public var agent: String?
-        public var answer: String?
+        /// An ask its agent took back: "Withdrawn: why".
+        public var withdrawn: String?
+        /// An ask he put off until this time (ms); it is out of `/needs` until then.
+        public var snoozedUntil: Double?
+        public var quote: Quote?
         public var optionDetails: [PaiOptionDetail?]?
         public var multiSelect: Bool?
         public var freeText: Bool?
@@ -414,8 +425,6 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
         public var artifacts: [PaiArtifact]?
         /// Visual blocks (charts, tables, timelines); the app draws the box's pictures of them.
         public var blocks: [JSONValue]?
-        /// The blocks as the box drew them, by hash (`GET /blocks/<hash>.png`), in the order of `blocks`, when it says.
-        public var blockPngs: [String]?
         /// Attachment names of the pictures the message came with.
         public var images: [String]?
         public var files: [File]?
@@ -432,7 +441,9 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
             options = field(.options)
             priority = field(.priority)
             agent = field(.agent)
-            answer = field(.answer)
+            withdrawn = field(.withdrawn)
+            snoozedUntil = field(.snoozedUntil)
+            quote = field(.quote)
             optionDetails = field(.optionDetails)
             multiSelect = field(.multiSelect)
             freeText = field(.freeText)
@@ -448,7 +459,6 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
             draft = field(.draft)
             artifacts = field(.artifacts)
             blocks = field(.blocks)
-            blockPngs = field(.blockPngs)
             images = field(.images)
             files = field(.files)
         }
@@ -458,7 +468,7 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
     /// "user", "root", an agent's slug, "routine:<id>", "watcher:<source>".
     public let from: String
     public let to: String
-    /// chat, delegate, report, request, response, ask, answer, notice, event.
+    /// chat, report, request, ask, answer, notice, event.
     public let kind: String
     public let body: String
     public var meta: Meta
@@ -487,10 +497,9 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
 
     public var date: Date { Date(timeIntervalSince1970: createdAt / 1000) }
 
-    /// Where the box serves each of the row's blocks as a picture: by hash when the row names them, else by index.
+    /// Where the box draws each of the row's blocks as a picture.
     public var blockPictures: [String] {
-        if let hashes = meta.blockPngs, !hashes.isEmpty { return hashes.map { "/blocks/\($0).png" } }
-        return (meta.blocks ?? []).indices.map { "/messages/\(id)/blocks/\($0).png" }
+        (meta.blocks ?? []).indices.map { "/messages/\(id)/blocks/\($0).png" }
     }
     public var firstLine: String { body.split(separator: "\n").first.map(String.init)?.paiPlain ?? "" }
 }

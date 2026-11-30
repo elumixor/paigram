@@ -1,5 +1,4 @@
 import Foundation
-import SwiftSignalKit
 
 /// What pai's screens share about pai and its agents, readable from any queue: the agents, what waits on him, the usage.
 public enum PaiChat {}
@@ -19,29 +18,20 @@ extension PaiChat {
     public static let usageChanged = Notification.Name("pai.usageChanged")
     /// Posted on the main thread when `needs` changes.
     public static let needsChanged = Notification.Name("pai.needsChanged")
-    private static let needsCache = PaiCachedValue<[PaiNeed]>("needs", empty: [])
+    /// Nil until this phone has seen the list once.
+    private static let needsCache = PaiCachedValue<[PaiNeed]?>("needs", empty: nil)
 
-    /// What waits on the user's decision now: the group chat's row counts them, Decisions lists them, agents wear a badge.
-    /// The last list seen shows until the daemon answers.
+    /// What waits on the user's decision now: the group chat's row and chips count them, ask cards are open while
+    /// listed, agents wear a badge. The last list seen shows until the daemon answers.
     public static var needs: [PaiNeed] {
-        get { PaiSettled.filter(needsCache.current) }
+        get { PaiSettled.filter(needsCache.current ?? []) }
         set {
             if needsCache.set(newValue) { DispatchQueue.main.async { NotificationCenter.default.post(name: needsChanged, object: nil) } }
         }
     }
 
-    /// `needs` now and on every change, for lists that count them.
-    public static var needsSignal: Signal<[PaiNeed], NoError> {
-        return Signal { subscriber in
-            subscriber.putNext(needs)
-            let observer = NotificationCenter.default.addObserver(forName: needsChanged, object: nil, queue: .main) { _ in
-                subscriber.putNext(needs)
-            }
-            return ActionDisposable {
-                NotificationCenter.default.removeObserver(observer)
-            }
-        }
-    }
+    /// Whether `needs` is a list the daemon gave (now or on an earlier run), not merely nothing seen yet.
+    public static var needsKnown: Bool { needsCache.current != nil }
 
     private static let usageCache = PaiCachedValue<PaiUsage?>("usage", legacyKey: "pai.usage", empty: nil)
 

@@ -2,32 +2,62 @@ import SwiftUI
 
 /// An agent's question as a card: the question (or each of several, with its header), its options as chips or, when
 /// they carry details, as rows with a picture, a line and a page; a typed answer where it takes words; one Send. The
-/// card settles at once (`PaiSettled`) and comes back if the box refuses; once answered it shows the answer.
+/// card settles at once (`PaiSettled`) and comes back if the box refuses. Its state comes from the row and the box:
+/// withdrawn (`meta.withdrawn`), answered (his answer's own row, `answer`), snoozed (`meta.snoozedUntil`), open while
+/// `/needs` lists it, closed once a list from the box does not; nothing is claimed before this phone has seen one.
 @available(iOS 16.0, *)
 struct PaiGroupAskCard: View {
     let row: PaiLogMessage
     let card: PaiAsk.Card
+    let answer: String?
     @State private var draft: PaiAsk.Draft
     @State private var needs = PaiChat.needs
+    @State private var needsKnown = PaiChat.needsKnown
     @Environment(\.openURL) private var openURL
 
-    init(row: PaiLogMessage, card: PaiAsk.Card) {
+    init(row: PaiLogMessage, card: PaiAsk.Card, answer: String?) {
         self.row = row
         self.card = card
+        self.answer = answer
         self._draft = State(initialValue: PaiAsk.draft(card.askId))
     }
 
-    /// Open while the box lists it among what waits on him and nobody answered it here.
+    private enum Status {
+        case open, unknown, closed
+        case answered(String)
+        case snoozed(Date)
+        case withdrawn(String)
+    }
+
+    private var status: Status {
+        if let withdrawn = row.meta.withdrawn { return .withdrawn(withdrawn) }
+        if let answer = answer ?? (draft.sent ? draft.text(card) : nil) { return .answered(answer) }
+        if let until = row.meta.snoozedUntil.map({ Date(timeIntervalSince1970: $0 / 1000) }), until > Date() { return .snoozed(until) }
+        guard needsKnown else { return .unknown }
+        return needs.contains { $0.askId == card.askId } ? .open : .closed
+    }
+
     private var isOpen: Bool {
-        row.meta.answer == nil && !draft.sent && needs.contains { $0.askId == card.askId }
+        if case .open = status { return true }
+        return false
+    }
+
+    private var head: (symbol: String, color: Color, text: String) {
+        switch status {
+        case .open: return ("hand.raised.fill", .paiWaiting, "Waiting on you")
+        case .unknown: return ("questionmark.bubble", .secondary, "Question")
+        case .closed: return ("checkmark.circle", .secondary, "Closed")
+        case .answered: return ("checkmark.circle.fill", .green, "Answered")
+        case let .snoozed(until): return ("alarm", .secondary, "Snoozed until \(until.formatted(.dateTime.weekday(.abbreviated).hour().minute()))")
+        case let .withdrawn(why): return ("arrow.uturn.backward.circle", .secondary, why)
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Image(systemName: isOpen ? "hand.raised.fill" : "checkmark.circle.fill")
-                    .foregroundStyle(isOpen ? Color.paiWaiting : Color.green)
-                Text(isOpen ? "Waiting on you" : "Answered").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Image(systemName: head.symbol).foregroundStyle(head.color)
+                Text(head.text).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(2)
                 if row.meta.priority == "urgent" {
                     Text("Urgent").font(.caption2.weight(.bold)).foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2).background(Color.red, in: Capsule())
@@ -39,7 +69,7 @@ struct PaiGroupAskCard: View {
                     questionView(question, index)
                 }
                 footer
-            } else if let answer = row.meta.answer ?? (draft.sent ? draft.text(card) : nil) {
+            } else if case let .answered(answer) = status {
                 Text(answer).font(.callout.weight(.medium))
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Color.green.opacity(0.14), in: Capsule())
@@ -49,7 +79,10 @@ struct PaiGroupAskCard: View {
         .frame(maxWidth: 340, alignment: .leading)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(isOpen ? Color.paiWaiting.opacity(0.5) : .clear, lineWidth: 1))
-        .onReceive(NotificationCenter.default.publisher(for: PaiChat.needsChanged)) { _ in needs = PaiChat.needs }
+        .onReceive(NotificationCenter.default.publisher(for: PaiChat.needsChanged)) { _ in
+            needs = PaiChat.needs
+            needsKnown = PaiChat.needsKnown
+        }
         .onChange(of: draft.picked) { _ in keep() }
         .onChange(of: draft.typed) { _ in keep() }
     }
@@ -163,7 +196,7 @@ struct PaiGroupAskCard: View {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         Task { @MainActor in
             do {
-                try await PaiClient().answer(ask: card.askId, text: text)
+                try await PaiHost.store.client.answer(ask: card.askId, text: text)
             } catch {
                 PaiHost.store.unsettle(key)
                 draft.sent = false
