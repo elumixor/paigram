@@ -40,19 +40,6 @@ extension Date {
     }
 }
 
-/// Markdown when it parses, plain text when it does not.
-@available(iOS 16.0, *)
-struct MarkdownText: View {
-    let text: String
-    /// Bumped when a referenced record's look arrives, so its link shows the title.
-    @State private var titles = 0
-    var body: some View {
-        let _ = titles
-        Text(PaiPill.markdown(text).paiLinked)
-            .onReceive(NotificationCenter.default.publisher(for: PaiPill.resolved)) { _ in titles += 1 }
-    }
-}
-
 extension String {
     /// A one-line preview: markdown marks and line breaks out.
     var paiPlain: String {

@@ -6,6 +6,8 @@ import SwiftUI
 @available(iOS 16.0, *)
 struct MarkdownView: View {
     let text: String
+    /// Bumped when a referenced record's look arrives, so its pill shows the title.
+    @State private var titles = 0
 
     private enum Block: Identifiable {
         case heading(Int, String)
@@ -30,12 +32,14 @@ struct MarkdownView: View {
     }
 
     var body: some View {
+        let _ = titles
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(Self.parse(text).enumerated()), id: \.offset) { _, block in
                 view(block)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onReceive(NotificationCenter.default.publisher(for: PaiPill.resolved)) { _ in titles += 1 }
     }
 
     @ViewBuilder private func view(_ block: Block) -> some View {
@@ -82,9 +86,9 @@ struct MarkdownView: View {
         }
     }
 
-    /// Inline markdown through the system parser; text that does not parse shows as it is.
+    /// Inline markdown through the system parser, records as pills; text that does not parse shows as it is.
     private func inline(_ text: String) -> Text {
-        return Text(PaiPill.markdown(text).paiLinked)
+        PaiPillText.inline(text)
     }
 
     private static func parse(_ source: String) -> [Block] {

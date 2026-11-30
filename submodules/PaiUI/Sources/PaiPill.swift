@@ -157,11 +157,44 @@ public enum PaiPill {
         return (1 ... max(1, regex.numberOfCaptureGroups)).map { ns.substring(with: match.range(at: $0)) }
     }
 
-    /// Every bare reference in a text, outside code spans.
+    /// A suite address, bare or a markdown link's target (`pai/src/protocol/links.ts`): read back into its URN below.
+    private static let linkPattern = try! NSRegularExpression(pattern:
+        "\\[([^\\]\\n]+)\\]\\((https://[a-z]+\\.desk\\.atmagaming\\.com[^)\\s]*)\\)|(?<![\\w(\\[/])(https://[a-z]+\\.desk\\.atmagaming\\.com[^\\s<>\"()\\[\\]]*)")
+
+    /// The URN a suite address names (`urnOfUrl` in pai's `protocol/links.ts`): a Keep page, a person, a pai thread,
+    /// message, agent or card, a dev session, a Balance block; nil for any other address.
+    static func urn(url text: String) -> String? {
+        guard let url = URLComponents(string: text), let host = url.host?.lowercased() else { return nil }
+        let app = host.components(separatedBy: ".").first ?? ""
+        let parts = url.path.split(separator: "/").map(String.init)
+        let query = { (name: String) in url.queryItems?.first(where: { $0.name == name })?.value?.paiNonEmpty }
+        switch (app, parts.first, parts.count) {
+        case ("keep", "p", 2): return "keep:page/\(parts[1])"
+        case ("people", "p", 2): return "people:person/\(parts[1])"
+        case ("pai", "t", 2):
+            if let n = query("msg") { return "pai:thread/\(parts[1])#msg/\(n)" }
+            if let at = query("at") { return "pai:thread/\(parts[1])#at/\(at)" }
+            return "pai:thread/\(parts[1])"
+        case ("pai", "draft", 2), ("pai", "ask", 2): return "pai:\(parts[0])/\(parts[1])"
+        case ("dev", nil, 0): return query("session").map { "dev:session/\($0)" }
+        case ("balance", "calendar", 1): return query("event").map { "balance:block/\($0)" }
+        default: return nil
+        }
+    }
+
+    /// Every reference in a text: suite addresses (bare or as a link's target, the link's words its label), then bare
+    /// URNs and commit hashes outside them.
     public static func matches(text: String) -> [Match] {
         let ns = text as NSString
-        var found: [Match] = []
         let all = NSRange(location: 0, length: ns.length)
+        var found: [Match] = []
+        for match in linkPattern.matches(in: text, range: all) {
+            let linked = match.range(at: 2).location != NSNotFound
+            let url = ns.substring(with: match.range(at: linked ? 2 : 3)).trimmingTrailingPunctuation
+            guard let urn = urn(url: url), let bare = ref(urn) else { continue }
+            let range = linked ? match.range : NSRange(location: match.range(at: 3).location, length: (url as NSString).length)
+            found.append(Match(ref: bare, range: range, label: linked ? ns.substring(with: match.range(at: 1)) : nil, url: url))
+        }
         for (pattern, isHash) in [(barePattern, false), (hashPattern, true)] {
             for match in pattern.matches(in: text, range: all) {
                 var range = match.range(at: 1)
@@ -481,21 +514,4 @@ public enum PaiPill {
         return UIColor(rgb: rgb)
     }
 
-    // MARK: Plain-text form
-
-    /// Markdown with every reference as a `[title · meta](href)` link, for the SwiftUI screens.
-    public static func markdown(_ text: String) -> String {
-        let found = matches(text: text)
-        guard !found.isEmpty else { return text }
-        // Code blocks show their text as written.
-        let fences = (try? NSRegularExpression(pattern: "```[\\s\\S]*?(```|$)"))?.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)).map(\.range) ?? []
-        let result = NSMutableString(string: text)
-        for match in found.reversed() where !fences.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
-            guard let (look, _) = display(match) else { continue }
-            let label = ([look.title] + (look.meta.map { [$0] } ?? [])).joined(separator: " · ")
-                .replacingOccurrences(of: "]", with: ")").replacingOccurrences(of: "[", with: "(")
-            result.replaceCharacters(in: match.range, with: look.href.map { "[\(label)](\($0))" } ?? label)
-        }
-        return result as String
-    }
 }
