@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// An agent at work, where its answer will land: its face in a turning ring and one grey line, the tool it runs now
-/// and the time since the turn began ("Reading STATE.md · 12s"). A tap opens what the turn did so far, a line per tool.
+/// and the time since the turn began ("Reading STATE.md · 12s"). A tap opens what the turn did so far, a line per tool;
+/// once it answers, the same tools ride in the answer's bubble (`PaiTurnLead`).
 @available(iOS 16.0, *)
 struct PaiGroupWorkingLine: View {
     let agent: PaiAgent?
@@ -40,16 +41,10 @@ struct PaiGroupWorkingLine: View {
                 }
                 .buttonStyle(.plain)
                 if open, !turn.tools.isEmpty {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(PaiToolSummary.line(turn.tools)).font(.caption.weight(.semibold))
-                        ForEach(Array(turn.tools.enumerated()), id: \.offset) { _, tool in
-                            Label(PaiToolSummary.title(tool), systemImage: PaiToolSummary.symbol(tool))
-                                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                    }
-                    .padding(10)
-                    .background(Color(.secondarySystemBackground).opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    PaiToolList(tools: turn.tools)
+                        .padding(10)
+                        .background(Color(.secondarySystemBackground).opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
             Spacer(minLength: 36)

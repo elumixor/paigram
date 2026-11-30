@@ -76,7 +76,7 @@ private struct PaiFilterChip: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Color.accentColor, in: Capsule())
-                        .transition(.scale.combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                 }
             }
             .padding(.leading, agent == nil ? 14 : 5)

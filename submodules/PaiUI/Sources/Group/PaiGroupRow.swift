@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// One row of the group chat, by what it is: an event as a quiet centred line, his message on the right, an agent's
-/// on the left under its name with its face beside the last of a run, as words, an ask, a connector card, a draft or
-/// a call's card.
+/// One row of the group chat, by what it is: an event as a quiet centred line, his message on the right with his face
+/// beside the last of a run, an agent's on the left under its name (in its hue) with its face beside the last of a
+/// run, as words, an ask, a connector card, a draft or a call's card.
 @available(iOS 16.0, *)
 struct PaiGroupRow: View {
     let row: PaiLogMessage
@@ -13,14 +13,14 @@ struct PaiGroupRow: View {
     let reply: () -> Void
     let openProfile: (String) -> Void
 
-    private static let face: CGFloat = 32
+    static let face: CGFloat = 32
 
     var body: some View {
         Group {
             if PaiGroupItems.isEvent(row) {
                 PaiGroupEventLine(row: row)
             } else if row.from == "user" {
-                PaiGroupMyBubble(row: row, store: store, reply: reply)
+                PaiGroupMyBubble(row: row, last: place.last, store: store, reply: reply)
             } else {
                 agentRow
             }
@@ -70,7 +70,7 @@ struct PaiGroupRow: View {
 
     @ViewBuilder private var content: some View {
         if let card = PaiAsk.Card(row) {
-            PaiGroupAskCard(row: row, card: card)
+            PaiGroupAskCard(row: row, card: card, answer: chat.answer(ask: card.askId))
         } else if let view = row.meta.card?.view {
             PaiGroupConnectorCard(row: row, view: view)
         } else if let draft = row.meta.draftId {
@@ -78,7 +78,7 @@ struct PaiGroupRow: View {
         } else if row.meta.event == "call.ended" {
             PaiCallEndedCard(row: row, slug: row.meta.agent ?? row.from)
         } else {
-            PaiGroupAgentBubble(row: row, tail: place.last, reply: reply)
+            PaiGroupAgentBubble(row: row, lead: chat.leads[row.id], tail: place.last, reply: reply)
         }
     }
 }

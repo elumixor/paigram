@@ -26,21 +26,26 @@ struct PaiBubbleShape: Shape {
     }
 }
 
-/// An agent's words: markdown with record pills as links, then the pages and blocks the message delivered.
+/// An agent's words: the work its turn did before them folded into one line on top (`PaiTurnLead`), markdown with
+/// record pills as links, then the pages and blocks the message delivered.
 @available(iOS 16.0, *)
 struct PaiGroupAgentBubble: View {
     let row: PaiLogMessage
+    let lead: [PaiToolSummary.Tool]?
     let tail: Bool
     let reply: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !row.body.isEmpty {
-                MarkdownView(text: row.body)
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(Color(.secondarySystemBackground), in: PaiBubbleShape(mine: false, tail: tail))
-                    .contentShape(.contextMenuPreview, PaiBubbleShape(mine: false, tail: tail))
-                    .contextMenu { PaiBubbleMenu(text: row.body, reply: reply) }
+            if !row.body.isEmpty || lead != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let lead { PaiTurnLead(tools: lead) }
+                    if !row.body.isEmpty { MarkdownView(text: row.body) }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(Color(.secondarySystemBackground), in: PaiBubbleShape(mine: false, tail: tail))
+                .contentShape(.contextMenuPreview, PaiBubbleShape(mine: false, tail: tail))
+                .contextMenu { PaiBubbleMenu(text: row.body, reply: reply) }
             }
             ForEach(row.meta.artifacts?.filter(\.isDrawable).prefix(PaiArtifact.maxPerMessage).map { $0 } ?? [], id: \.file) { artifact in
                 PaiGroupArtifact(artifact: artifact)
@@ -52,38 +57,35 @@ struct PaiGroupAgentBubble: View {
     }
 }
 
-/// His message on the right: its pictures and files, his words on the accent, and under it the 👀 chip of the other
-/// agents it reached and the pill of the dev session it went to.
+/// His message on the right, his face beside the last of his run: what it answers, its pictures and files, his words
+/// on the accent, and under it the 👀 chip of the other agents it reached and the pill of the dev session it went to.
 @available(iOS 16.0, *)
 struct PaiGroupMyBubble: View {
     let row: PaiLogMessage
+    let last: Bool
     @ObservedObject var store: PaiStore
     let reply: () -> Void
 
     var body: some View {
-        HStack {
-            Spacer(minLength: 56)
-            VStack(alignment: .trailing, spacing: 4) {
-                if let images = row.meta.images, !images.isEmpty {
-                    PaiImageStrip(paths: images.map { "/attachments/\($0)" })
+        PaiMyLane(last: last) {
+            if let quote = row.meta.quote {
+                PaiQuoteLine(quote: quote)
+            }
+            if let images = row.meta.images, !images.isEmpty {
+                PaiImageStrip(paths: images.map { "/attachments/\($0)" })
+            }
+            ForEach(row.meta.files ?? [], id: \.file) { PaiFileChip(name: $0.name) }
+            if !row.body.isEmpty {
+                PaiMyWords(text: row.body, tail: last)
+                    .contentShape(.contextMenuPreview, PaiBubbleShape(mine: true, tail: last))
+                    .contextMenu { PaiBubbleMenu(text: row.body, reply: reply) }
+            }
+            HStack(spacing: 6) {
+                if let route = row.meta.route, route.session != nil {
+                    PaiRoutePill(route: route, store: store)
                 }
-                ForEach(row.meta.files ?? [], id: \.file) { file in
-                    Label(file.name, systemImage: "doc.fill").font(.footnote.weight(.medium))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Color.accentColor.opacity(0.14), in: Capsule())
-                }
-                if !row.body.isEmpty {
-                    PaiMyWords(text: row.body)
-                        .contentShape(.contextMenuPreview, PaiBubbleShape(mine: true, tail: true))
-                        .contextMenu { PaiBubbleMenu(text: row.body, reply: reply) }
-                }
-                HStack(spacing: 6) {
-                    if let route = row.meta.route, route.session != nil {
-                        PaiRoutePill(route: route, store: store)
-                    }
-                    if let reached = row.meta.reached, !reached.all.isEmpty {
-                        PaiReachedChip(reached: reached, store: store)
-                    }
+                if let reached = row.meta.reached, !reached.all.isEmpty {
+                    PaiReachedChip(reached: reached, store: store)
                 }
             }
         }
@@ -94,36 +96,92 @@ struct PaiGroupMyBubble: View {
 @available(iOS 16.0, *)
 struct PaiGroupPendingBubble: View {
     let message: PaiGroupStore.Pending
+    let last: Bool
     @ObservedObject var chat: PaiGroupStore
 
+    private var images: [UIImage] { message.uploads.filter(\.isImage).compactMap { UIImage(data: $0.data) } }
+
     var body: some View {
-        HStack {
-            Spacer(minLength: 56)
-            VStack(alignment: .trailing, spacing: 4) {
-                if !message.images.isEmpty {
-                    PaiImageStrip(images: message.images.compactMap(UIImage.init(data:)))
+        PaiMyLane(last: last) {
+            Group {
+                if !images.isEmpty {
+                    PaiImageStrip(images: images)
                 }
+                ForEach(Array(message.uploads.filter { !$0.isImage }.enumerated()), id: \.offset) { _, upload in PaiFileChip(name: upload.name) }
                 if !message.text.isEmpty {
-                    PaiMyWords(text: message.text).opacity(message.failed == nil ? 0.7 : 1)
+                    PaiMyWords(text: message.text, tail: last)
                 }
-                if let failed = message.failed {
-                    HStack(spacing: 10) {
-                        Label(failed, systemImage: "exclamationmark.circle.fill").font(.caption).foregroundStyle(.red).lineLimit(2)
-                        Button("Retry") { chat.retry(message.id) }.font(.caption.weight(.semibold))
-                        Button("Delete", role: .destructive) { chat.discard(message.id) }.font(.caption)
-                    }
-                } else {
-                    Image(systemName: "clock").font(.caption2).foregroundStyle(.secondary)
+            }
+            .opacity(message.failed == nil ? 0.7 : 1)
+            if let failed = message.failed {
+                HStack(spacing: 10) {
+                    Label(failed, systemImage: "exclamationmark.circle.fill").font(.caption).foregroundStyle(.red).lineLimit(2)
+                    Button("Retry") { chat.retry(message.id) }.font(.caption.weight(.semibold))
+                    Button("Delete", role: .destructive) { chat.discard(message.id) }.font(.caption)
                 }
+            } else {
+                Image(systemName: "clock").font(.caption2).foregroundStyle(.secondary)
             }
         }
     }
 }
 
-/// His words in his bubble: white on the accent.
+/// His side of the chat: his things stacked on the right, his face beside the last of a run.
+@available(iOS 16.0, *)
+private struct PaiMyLane<Content: View>: View {
+    let last: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            Spacer(minLength: 48)
+            VStack(alignment: .trailing, spacing: 4) { content }
+            Group {
+                if last { PaiMyFace(size: PaiGroupRow.face) } else { Color.clear }
+            }
+            .frame(width: PaiGroupRow.face, height: PaiGroupRow.face)
+        }
+    }
+}
+
+/// The message his answers, above his words: who wrote it and its first words.
+@available(iOS 16.0, *)
+private struct PaiQuoteLine: View {
+    let quote: PaiLogMessage.Meta.Quote
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Capsule().fill(Color.accentColor).frame(width: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(quote.from == "user" ? "You" : PaiChat.agent(quote.from)?.name ?? quote.from)
+                    .font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                Text(quote.excerpt).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// A file he attached, by its name.
+@available(iOS 16.0, *)
+private struct PaiFileChip: View {
+    let name: String
+
+    var body: some View {
+        Label(name, systemImage: "doc.fill").font(.footnote.weight(.medium))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color.accentColor.opacity(0.14), in: Capsule())
+    }
+}
+
+/// His words in his bubble: white on the accent, darkening a little toward the corner (both ends opaque, so the
+/// white keeps its contrast).
 @available(iOS 16.0, *)
 private struct PaiMyWords: View {
     let text: String
+    let tail: Bool
 
     var body: some View {
         MarkdownText(text: text)
@@ -131,7 +189,11 @@ private struct PaiMyWords: View {
             .foregroundStyle(.white)
             .tint(.white)
             .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(LinearGradient(colors: [Color.accentColor, Color.accentColor.opacity(0.82)], startPoint: .topLeading, endPoint: .bottomTrailing), in: PaiBubbleShape(mine: true, tail: true))
+            .background {
+                PaiBubbleShape(mine: true, tail: tail)
+                    .fill(Color.accentColor)
+                    .overlay(PaiBubbleShape(mine: true, tail: tail).fill(LinearGradient(colors: [.clear, .black.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            }
     }
 }
 
