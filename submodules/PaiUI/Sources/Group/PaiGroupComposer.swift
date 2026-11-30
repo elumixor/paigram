@@ -43,7 +43,7 @@ struct PaiGroupComposer: View {
         .padding(.top, 8)
         .padding(.bottom, 8)
         .background(.bar)
-        .photosPicker(isPresented: $picksPhotos, selection: $photos, maxSelectionCount: 6, matching: .images)
+        .photosPicker(isPresented: $picksPhotos, selection: $photos, maxSelectionCount: max(1, PaiGroupUploads.maxCount - uploads.count), matching: .images)
         .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case let .success(urls) = result else { return }
             for url in urls { attach(file: url) }
@@ -204,24 +204,25 @@ struct PaiGroupComposer: View {
     }
 
     private func attach(photo item: PhotosPickerItem) {
-        Task { @MainActor in
-            do {
-                guard uploads.count < PaiGroupUploads.maxCount else { throw PaiGroupUploads.Refusal.tooMany }
-                guard let data = try await item.loadTransferable(type: Data.self) else { return }
-                let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) ?? data
-                guard jpeg.count <= PaiGroupUploads.maxBytes else { throw PaiGroupUploads.Refusal.tooLarge(name: "A photo") }
-                uploads.append(PaiUpload(name: "photo-\(uploads.count + 1).jpg", mediaType: "image/jpeg", data: jpeg))
-            } catch {
-                self.error = error.localizedDescription
-            }
+        attach {
+            guard let data = try await item.loadTransferable(type: Data.self) else { return nil }
+            let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) ?? data
+            guard jpeg.count <= PaiGroupUploads.maxBytes else { throw PaiGroupUploads.Refusal.tooLarge(name: "A photo") }
+            return PaiUpload(name: "photo-\(UUID().uuidString.prefix(8)).jpg", mediaType: "image/jpeg", data: jpeg)
         }
     }
 
     private func attach(file url: URL) {
+        attach { try await PaiGroupUploads.read(file: url) }
+    }
+
+    /// One attachment read off the composer's turn: the count is checked before the read and again after it, since
+    /// several picks load at once and only the append counts.
+    private func attach(_ load: @escaping @MainActor () async throws -> PaiUpload?) {
         Task { @MainActor in
             do {
                 guard uploads.count < PaiGroupUploads.maxCount else { throw PaiGroupUploads.Refusal.tooMany }
-                let upload = try await PaiGroupUploads.read(file: url)
+                guard let upload = try await load() else { return }
                 guard uploads.count < PaiGroupUploads.maxCount else { throw PaiGroupUploads.Refusal.tooMany }
                 uploads.append(upload)
             } catch {
