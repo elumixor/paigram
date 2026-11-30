@@ -15,6 +15,11 @@ public final class PaiClient {
         return URLSession(configuration: config)
     }()
 
+    /// The stream's silence that means it died: the box pings every 15 s.
+    private static let streamIdleTimeout: TimeInterval = 45
+    /// His group message is answered once the box has decided who acts and handed it on (a dev session may start first).
+    private static let groupSendTimeout: TimeInterval = 120
+
     public init() {}
 
     private func url(_ path: String, query: [String: String] = [:]) throws -> URL {
@@ -32,9 +37,10 @@ public final class PaiClient {
         return token
     }
 
-    private func request(_ path: String, method: String = "GET", body: Any? = nil, query: [String: String] = [:]) throws -> URLRequest {
+    private func request(_ path: String, method: String = "GET", body: Any? = nil, query: [String: String] = [:], timeout: TimeInterval? = nil) throws -> URLRequest {
         var request = URLRequest(url: try url(path, query: query))
         request.httpMethod = method
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue("Bearer \(try token())", forHTTPHeaderField: "Authorization")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -45,8 +51,9 @@ public final class PaiClient {
 
     /// `body` is anything `JSONSerialization` takes: an object, or an array for the box's batch routes.
     /// `keepTokenOn401`: the passkey routes answer 401 when the passkey (not the token) is missing, so the token stays.
-    public func call<T: Decodable>(_ type: T.Type, _ path: String, method: String = "GET", body: Any? = nil, query: [String: String] = [:], keepTokenOn401: Bool = false) async throws -> T {
-        let request = try request(path, method: method, body: body, query: query)
+    /// `timeout`: for a call the box answers slower than the session's 30 s.
+    public func call<T: Decodable>(_ type: T.Type, _ path: String, method: String = "GET", body: Any? = nil, query: [String: String] = [:], keepTokenOn401: Bool = false, timeout: TimeInterval? = nil) async throws -> T {
+        let request = try request(path, method: method, body: body, query: query, timeout: timeout)
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401, !keepTokenOn401, let token = PaiAuth.token { PaiAuth.rejected(token) }
@@ -83,11 +90,12 @@ public final class PaiClient {
     public func agents() async throws -> [PaiAgent] { try await call([PaiAgent].self, "/agents") }
 
     /// The group chat, oldest first: every row between him and the agents, narrowed to `agents` when any are given;
-    /// the newest `limit`, or the ones before the row `before`.
-    public func groupMessages(agents: [String], before: Int? = nil, limit: Int = 60) async throws -> [PaiLogMessage] {
+    /// the newest `limit`, the ones before the row `before`, or the first `limit` after the row `after`.
+    public func groupMessages(agents: [String], before: Int? = nil, after: Int? = nil, limit: Int = 60) async throws -> [PaiLogMessage] {
         var query = ["group": "1", "limit": String(limit)]
         if !agents.isEmpty { query["agents"] = agents.joined(separator: ",") }
         if let before { query["before"] = String(before) }
+        if let after { query["after"] = String(after) }
         return try await call([PaiLogMessage].self, "/messages", query: query)
     }
 
@@ -100,7 +108,7 @@ public final class PaiClient {
         if !images.isEmpty { body["images"] = images }
         if !files.isEmpty { body["files"] = files }
         if let replyTo { body["replyTo"] = replyTo }
-        return try await call(PaiLogMessage.self, "/group/message", method: "POST", body: body)
+        return try await call(PaiLogMessage.self, "/group/message", method: "POST", body: body, timeout: Self.groupSendTimeout)
     }
 
     /// How far he has read, by place (`chat:<slug>`), in ms; the box holds it, so every client agrees.
@@ -182,7 +190,7 @@ public final class PaiClient {
             let task = Task {
                 do {
                     var request = try request("/events", query: ["follow": "1", "replay": "0", "deltas": "0"])
-                    request.timeoutInterval = 3600
+                    request.timeoutInterval = Self.streamIdleTimeout
                     let (bytes, response) = try await session.bytes(for: request)
                     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                         throw PaiClientError(message: "Event stream refused: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")

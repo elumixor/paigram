@@ -21,9 +21,9 @@ struct PaiAuthedImage: View {
                     .frame(height: 140)
             }
         }
-        .task(id: path) {
+        .task(id: path) { @MainActor in
             guard Self.cache.object(forKey: path as NSString) == nil else { return }
-            guard let data = try? await PaiClient().data(path), let loaded = UIImage(data: data) else {
+            guard let data = try? await PaiHost.store.client.data(path), let loaded = UIImage(data: data) else {
                 failed = true
                 return
             }

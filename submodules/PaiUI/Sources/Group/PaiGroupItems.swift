@@ -2,7 +2,7 @@ import Foundation
 
 /// What the group chat draws, in order: day lines, the "New" line, the rows (each knowing whether it starts or ends
 /// its author's run, for the name and the face; back-to-back events folded into one line), his messages on their
-/// way, and a working line per busy agent.
+/// way (his face beside the last), and a working line per busy agent shown.
 @available(iOS 16.0, *)
 enum PaiGroupItems {
     /// Where a row sits in its author's run of rows: the name shows on the first, the face on the last.
@@ -16,7 +16,7 @@ enum PaiGroupItems {
         case newLine
         case row(PaiLogMessage, Place)
         case events([PaiLogMessage])
-        case pending(PaiGroupStore.Pending)
+        case pending(PaiGroupStore.Pending, last: Bool)
         case working(String, PaiGroupStore.Turn)
 
         static func rowId(_ id: Int) -> String { "r:\(id)" }
@@ -27,7 +27,7 @@ enum PaiGroupItems {
             case .newLine: return "new"
             case let .row(row, _): return Self.rowId(row.id)
             case let .events(rows): return "e:\(rows.first?.id ?? 0)"
-            case let .pending(message): return "p:\(message.id)"
+            case let .pending(message, _): return "p:\(message.id)"
             case let .working(slug, _): return "w:\(slug)"
             }
         }
@@ -42,7 +42,7 @@ enum PaiGroupItems {
         }
     }
 
-    static func build(rows: [PaiLogMessage], pending: [PaiGroupStore.Pending], working: [String: PaiGroupStore.Turn], agents: [PaiAgent], newSince: [String: Double]?) -> [Item] {
+    static func build(rows: [PaiLogMessage], pending: [PaiGroupStore.Pending], busy: [(slug: String, turn: PaiGroupStore.Turn)], newSince: [String: Double]?) -> [Item] {
         var items: [Item] = []
         let calendar = Calendar.current
         var lastDay: Date?
@@ -75,11 +75,12 @@ enum PaiGroupItems {
             items.append(.row(row, place))
         }
         closeEvents()
-        items += pending.map { .pending($0) }
-        let busy = Set(working.keys).union(agents.filter { PaiExpected.isExpected($0.slug) }.map(\.slug))
-        for slug in busy.sorted() {
-            items.append(.working(slug, working[slug] ?? PaiGroupStore.Turn()))
+        // His messages on their way carry on his run: the face moves to the last of them.
+        if !pending.isEmpty, case let .row(row, place)? = items.last, row.from == "user" {
+            items[items.count - 1] = .row(row, Place(first: place.first, last: false))
         }
+        items += pending.enumerated().map { .pending($1, last: $0 == pending.count - 1) }
+        items += busy.map { .working($0.slug, $0.turn) }
         return items
     }
 

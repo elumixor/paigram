@@ -111,7 +111,7 @@ struct PaiGroupConnectorCard: View {
         let card = row.id
         Task { @MainActor in
             do {
-                try await PaiClient().press(card: card, button: button.id, row: rowId)
+                try await PaiHost.store.client.press(card: card, button: button.id, row: rowId)
             } catch {
                 if let rowId { PaiPressed.release(card: card, row: rowId) }
                 self.error = error.localizedDescription

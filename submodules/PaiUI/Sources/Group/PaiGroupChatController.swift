@@ -1,61 +1,83 @@
 import AccountContext
 import Display
 import Foundation
+import Postbox
 import SwiftSignalKit
 import SwiftUI
 import TelegramCore
 import UIKit
 
 /// The group chat with every agent, where the pai bot's chat used to be: pushed from the chat list's Pai row, an
-/// agent's profile, Decisions, a widget link or a push.
+/// agent's profile, a widget link or a push.
 public enum PaiGroupChat {
-    /// Whether the group chat is on screen: its pushes show no banner then (`AppDelegate`). Main thread only.
-    public fileprivate(set) static var isVisible = false
+    /// The group chat on screen, asked whether it shows an agent's rows. Main thread only.
+    fileprivate static var onScreen: ((String) -> Bool)?
 
-    /// Pushes the group chat, filtered to `agent` when given, scrolled to a message or to an ask's card. Main thread only.
+    /// Whether the group chat is on screen showing this agent's rows: its pushes show no banner then (`AppDelegate`).
+    /// Main thread only.
+    public static func shows(agent: String) -> Bool {
+        onScreen?(agent) ?? false
+    }
+
+    /// Opens the group chat, filtered to `agent` when given, scrolled to `message` when given: the one on top takes
+    /// them, else a new one is pushed. Main thread only.
     @available(iOS 16.0, *)
-    public static func open(context: AccountContext, navigationController: NavigationController, agent: String? = nil, message: Int? = nil, ask: Int? = nil) {
+    public static func open(context: AccountContext, navigationController: NavigationController, agent: String? = nil, message: Int? = nil) {
         MainActor.assumeIsolated {
             PaiHost.store.start()
-            let controller = PaiGroupChatController(context: context, agent: agent, focus: message.map { .message($0) } ?? ask.map { .ask($0) })
-            navigationController.pushViewController(controller)
+            if let top = navigationController.topViewController as? PaiGroupChatController {
+                top.chat.open(agent: agent, message: message)
+            } else {
+                navigationController.pushViewController(PaiGroupChatController(context: context, agent: agent, message: message))
+            }
         }
     }
 }
 
-/// The row the group chat opens onto.
-enum PaiGroupFocus: Equatable {
-    case message(Int)
-    case ask(Int)
-}
-
 @available(iOS 16.0, *)
 final class PaiGroupChatController: PaiHostedController {
+    let chat: PaiGroupStore
+    private let me = PaiMe()
+    private let faceDisposable = MetaDisposable()
+
     @MainActor
-    init(context: AccountContext, agent: String?, focus: PaiGroupFocus?) {
+    init(context: AccountContext, agent: String?, message: Int?) {
+        let chat = PaiGroupStore(store: PaiHost.store, agent: agent, message: message)
+        self.chat = chat
         super.init(context: context)
         self.navigationPresentation = .default
         let back: () -> Void = { [weak self] in
             _ = (self?.navigationController as? NavigationController)?.popViewController(animated: true)
         }
         let profile: (String) -> Void = { [weak self] slug in self?.openProfile(slug) }
+        let me = self.me
         self.host(PaiSignInGate(close: back) {
-            PaiGroupChatView(store: PaiHost.store, agent: agent, focus: focus, back: back, openProfile: profile)
+            PaiGroupChatView(store: PaiHost.store, chat: chat, back: back, openProfile: profile)
+                .environmentObject(me)
         })
+        self.faceDisposable.set((PaiMe.face(context: context) |> deliverOnMainQueue).startStrict(next: { [weak me] name, image in
+            me?.name = name
+            me?.image = image
+        }))
     }
 
     required init(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        faceDisposable.dispose()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        PaiGroupChat.isVisible = true
+        let chat = self.chat
+        PaiGroupChat.onScreen = { agent in MainActor.assumeIsolated { chat.shows(agent: agent) } }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        PaiGroupChat.isVisible = false
+        PaiGroupChat.onScreen = nil
     }
 
     /// An agent's face opens its native profile (its peer, `PaiAgentPeers`).

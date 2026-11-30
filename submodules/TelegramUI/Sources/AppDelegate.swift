@@ -2105,7 +2105,7 @@ private func paiMessageURL(_ value: Any?) -> String? {
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Logger.shared.log("App \(self.episodeId)", "register for notifications: didRegisterForRemoteNotificationsWithDeviceToken (deviceToken: \(hexString(deviceToken)))")
         self.notificationTokenPromise.set(.single(deviceToken))
-        EmailChats.register(pushToken: deviceToken)
+        PaiPush.register(pushToken: deviceToken)
     }
     
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
@@ -3140,8 +3140,8 @@ private func paiMessageURL(_ value: Any?) -> String? {
             completionHandler([])
             return
         }
-        // An agent's message while the group chat is on screen is already there.
-        if notification.request.content.userInfo["paiMessage"] != nil, PaiGroupChat.isVisible {
+        // An agent's message while the group chat on screen shows that agent is already there.
+        if let message = notification.request.content.userInfo["paiMessage"] as? [String: Any], let agent = message["agent"] as? String, PaiGroupChat.shows(agent: agent) {
             completionHandler([])
             return
         }

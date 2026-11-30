@@ -11,8 +11,9 @@ public enum PaiHost {
 }
 
 /// pai's live state, kept current from the one global event stream: the threads (counted in settings), the agents,
-/// what waits on him, the drafts, the usage and the group chat's last row (`PaiGroupEntry.line`). Every event is handed on through `events`, so a screen that follows
-/// more (the group chat) needs no second stream.
+/// what waits on him, the drafts, the usage and the group chat's last row (`PaiGroupEntry.line`). Every event is handed
+/// on through `events` (each connection's `hello` first), so a screen that follows more (the group chat) needs no
+/// second stream.
 @available(iOS 16.0, *)
 @MainActor
 public final class PaiStore: ObservableObject {
@@ -55,26 +56,38 @@ public final class PaiStore: ObservableObject {
         PaiPerf.first("store.start")
         connectionError = nil
         refresh()
-        // Back in the app: asks answered elsewhere meanwhile (the web, another device) leave the list and the notifications.
         if activeObserver == nil {
             activeObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshNeeds() }
+                MainActor.assumeIsolated { self?.returned() }
             }
         }
+        follow()
+    }
+
+    /// The stream, reconnected after a pause whenever it ends; each connection opens with `hello`.
+    private func follow() {
         followTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 do {
                     for try await event in self.client.events() {
                         self.handle(event)
                     }
-                } catch is CancellationError {
-                    return
                 } catch {
+                    guard !Task.isCancelled else { return }
                     self.connectionError = error.localizedDescription
                 }
                 try? await Task.sleep(nanoseconds: Self.reconnectDelay)
             }
         }
+    }
+
+    /// Back in the app: the stream may have died in the background unnoticed, so it connects afresh (its `hello` has
+    /// the group chat catch up); asks answered elsewhere meanwhile leave the list and the notifications.
+    private func returned() {
+        refreshNeeds()
+        guard let followTask else { return }
+        followTask.cancel()
+        follow()
     }
 
     public func stop() {
