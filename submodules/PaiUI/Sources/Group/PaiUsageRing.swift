@@ -60,6 +60,19 @@ struct PaiUsageSheet: View {
         }
         .padding(18)
         .frame(minWidth: 260)
-        .presentationDetents([.medium])
+        .fixedSize(horizontal: false, vertical: true)
+        .modifier(PaiPopoverOnPhone())
+    }
+}
+
+/// A popover stays one on the phone, sized to what it holds, where iOS would make it a sheet.
+@available(iOS 16.0, *)
+private struct PaiPopoverOnPhone: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.4, *) {
+            content.presentationCompactAdaptation(.popover)
+        } else {
+            content
+        }
     }
 }
