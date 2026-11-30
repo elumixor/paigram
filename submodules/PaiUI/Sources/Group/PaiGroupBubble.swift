@@ -26,8 +26,8 @@ struct PaiBubbleShape: Shape {
     }
 }
 
-/// An agent's words: the work its turn did before them folded into one line on top (`PaiTurnLead`), markdown with
-/// record pills as links, then the pages and blocks the message delivered.
+/// An agent's words on a bubble tinted by its hue (`PaiAgentColor`): the work its turn did before them folded into one
+/// line on top (`PaiTurnLead`), markdown with record pills as links, then the pages and blocks the message delivered.
 @available(iOS 16.0, *)
 struct PaiGroupAgentBubble: View {
     let row: PaiLogMessage
@@ -43,7 +43,7 @@ struct PaiGroupAgentBubble: View {
                     if !row.body.isEmpty { MarkdownView(text: row.body) }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(Color(.secondarySystemBackground), in: PaiBubbleShape(mine: false, tail: tail))
+                .background(PaiAgentColor.bubble(row.from), in: PaiBubbleShape(mine: false, tail: tail))
                 .contentShape(.contextMenuPreview, PaiBubbleShape(mine: false, tail: tail))
                 .contextMenu { PaiBubbleMenu(text: row.body, reply: reply) }
             }

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// One row of the group chat, by what it is: an event as a quiet centred line, his message on the right with his face
-/// beside the last of a run, an agent's on the left under its name (in its hue) with its face beside the last of a
-/// run, as words, an ask, a connector card, a draft or a call's card.
+/// beside the last of a run, an agent's on the left under its name (in its hue, `PaiAgentColor`) with its face beside
+/// the last of a run, as words, an ask, a connector card, a draft or a call's card.
 @available(iOS 16.0, *)
 struct PaiGroupRow: View {
     let row: PaiLogMessage
@@ -59,7 +59,7 @@ struct PaiGroupRow: View {
                 if place.first {
                     Text(name)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color(hue: Double(PaiAvatars.hue(row.from)), saturation: 0.55, brightness: 0.75))
+                        .foregroundStyle(PaiAgentColor.name(row.from))
                         .padding(.leading, 12)
                 }
                 content

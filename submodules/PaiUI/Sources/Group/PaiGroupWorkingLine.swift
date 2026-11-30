@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// An agent at work, where its answer will land: its face in a turning ring and one grey line, the tool it runs now
-/// and the time since the turn began ("Reading STATE.md · 12s"). A tap opens what the turn did so far, a line per tool;
+/// An agent at work, where its answer will land: its face in a turning ring and one line on its bubble tint, its name
+/// in its hue, the tool it runs now and the time since the turn began ("Reading STATE.md · 12s"). A tap opens what the turn did so far, a line per tool;
 /// once it answers, the same tools ride in the answer's bubble (`PaiTurnLead`).
 @available(iOS 16.0, *)
 struct PaiGroupWorkingLine: View {
@@ -24,7 +24,7 @@ struct PaiGroupWorkingLine: View {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { open.toggle() }
                 } label: {
                     HStack(spacing: 6) {
-                        Text(agent?.name ?? slug).font(.caption.weight(.semibold))
+                        Text(agent?.name ?? slug).font(.caption.weight(.semibold)).foregroundStyle(PaiAgentColor.name(slug))
                         TimelineView(.periodic(from: turn.since, by: 1)) { context in
                             Text("\(current) · \(Self.elapsed(context.date.timeIntervalSince(turn.since)))")
                                 .font(.caption.monospacedDigit())
@@ -37,7 +37,7 @@ struct PaiGroupWorkingLine: View {
                         }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(Color(.secondarySystemBackground), in: Capsule())
+                    .background(PaiAgentColor.bubble(slug), in: Capsule())
                 }
                 .buttonStyle(.plain)
                 if open, !turn.tools.isEmpty {
