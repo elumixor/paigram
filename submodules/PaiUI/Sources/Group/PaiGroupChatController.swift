@@ -49,9 +49,10 @@ final class PaiGroupChatController: PaiHostedController {
             _ = (self?.navigationController as? NavigationController)?.popViewController(animated: true)
         }
         let profile: (String) -> Void = { [weak self] slug in self?.openProfile(slug) }
+        let change: (String) -> Void = { [weak self] hash in self?.openChange(hash) }
         let me = self.me
         self.host(PaiSignInGate(close: back) {
-            PaiGroupChatView(store: PaiHost.store, chat: chat, back: back, openProfile: profile)
+            PaiGroupChatView(store: PaiHost.store, chat: chat, back: back, openProfile: profile, openChange: change)
                 .environmentObject(me)
         })
         self.faceDisposable.set((PaiMe.face(context: context) |> deliverOnMainQueue).startStrict(next: { [weak me] name, image in
@@ -77,6 +78,11 @@ final class PaiGroupChatController: PaiHostedController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         PaiGroupChat.onScreen = nil
+    }
+
+    /// A change card's Review opens the whole change, approved there with the passkey.
+    private func openChange(_ hash: String) {
+        (navigationController as? NavigationController)?.pushViewController(paiChangeController(context: context, hash: hash))
     }
 
     /// An agent's face opens its native profile (its peer, `PaiAgentPeers`).

@@ -92,14 +92,15 @@ struct PaiGroupMyBubble: View {
     }
 }
 
-/// His message before the box has it: faded while it goes; refused, with the reason, Retry and Delete.
+/// His message before the box has it (`PaiOutbox`): faded while it goes, its pictures as their thumbnails; refused,
+/// with the reason, Retry and Delete.
 @available(iOS 16.0, *)
 struct PaiGroupPendingBubble: View {
-    let message: PaiGroupStore.Pending
+    let message: PaiOutbox.Message
     let last: Bool
-    @ObservedObject var chat: PaiGroupStore
+    let outbox: PaiOutbox
 
-    private var images: [UIImage] { message.uploads.filter(\.isImage).compactMap { UIImage(data: $0.data) } }
+    private var images: [UIImage] { message.uploads.compactMap(\.thumbnail) }
 
     var body: some View {
         PaiMyLane(last: last) {
@@ -107,7 +108,7 @@ struct PaiGroupPendingBubble: View {
                 if !images.isEmpty {
                     PaiImageStrip(images: images)
                 }
-                ForEach(Array(message.uploads.filter { !$0.isImage }.enumerated()), id: \.offset) { _, upload in PaiFileChip(name: upload.name) }
+                ForEach(Array(message.uploads.filter { $0.thumbnail == nil }.enumerated()), id: \.offset) { _, upload in PaiFileChip(name: upload.name) }
                 if !message.text.isEmpty {
                     PaiMyWords(text: message.text, tail: last)
                 }
@@ -116,8 +117,8 @@ struct PaiGroupPendingBubble: View {
             if let failed = message.failed {
                 HStack(spacing: 10) {
                     Label(failed, systemImage: "exclamationmark.circle.fill").font(.caption).foregroundStyle(.red).lineLimit(2)
-                    Button("Retry") { chat.retry(message.id) }.font(.caption.weight(.semibold))
-                    Button("Delete", role: .destructive) { chat.discard(message.id) }.font(.caption)
+                    Button("Retry") { outbox.retry(message.id) }.font(.caption.weight(.semibold))
+                    Button("Delete", role: .destructive) { outbox.discard(message.id) }.font(.caption)
                 }
             } else {
                 Image(systemName: "clock").font(.caption2).foregroundStyle(.secondary)

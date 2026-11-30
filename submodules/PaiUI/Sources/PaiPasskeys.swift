@@ -5,15 +5,16 @@ import PaiPasskeyCore
 import TelegramCore
 import UIKit
 
-/// A change an agent wants to make that waits for a passkey (`GET /changes/<hash>`).
-public struct PaiChange: Decodable, Equatable {
-    public struct Operation: Decodable, Equatable {
+/// A change an agent wants to make that waits for a passkey (`GET /changes/<hash>`, and its card on the group chat's
+/// row, `meta.change`).
+public struct PaiChange: Codable, Equatable {
+    public struct Operation: Codable, Equatable {
         public let connector: String?
         public let op: String?
         public let args: JSONValue?
     }
 
-    public struct Page: Decodable, Equatable {
+    public struct Page: Codable, Equatable {
         public let host: String?
         public let path: String?
         public let changes: JSONValue?

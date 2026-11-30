@@ -16,7 +16,7 @@ enum PaiGroupItems {
         case newLine
         case row(PaiLogMessage, Place)
         case events([PaiLogMessage])
-        case pending(PaiGroupStore.Pending, last: Bool)
+        case pending(PaiOutbox.Message, last: Bool)
         case working(String, PaiGroupStore.Turn)
 
         static func rowId(_ id: Int) -> String { "r:\(id)" }
@@ -40,9 +40,26 @@ enum PaiGroupItems {
             default: return false
             }
         }
+
+        /// His row, as opposed to his message still on its way.
+        var isMineRow: Bool {
+            if case let .row(row, _) = self { return row.from == "user" }
+            return false
+        }
+
+        /// Whether it came live while the chat is open: his message on its way, a working line, or a row (an events
+        /// line by its first) among the ones that arrived.
+        func isLive(arrived: Set<Int>) -> Bool {
+            switch self {
+            case .pending, .working: return true
+            case let .row(row, _): return arrived.contains(row.id)
+            case let .events(rows): return rows.first.map { arrived.contains($0.id) } ?? false
+            case .day, .newLine: return false
+            }
+        }
     }
 
-    static func build(rows: [PaiLogMessage], pending: [PaiGroupStore.Pending], busy: [(slug: String, turn: PaiGroupStore.Turn)], newSince: [String: Double]?) -> [Item] {
+    static func build(rows: [PaiLogMessage], pending: [PaiOutbox.Message], busy: [(slug: String, turn: PaiGroupStore.Turn)], newSince: [String: Double]?) -> [Item] {
         var items: [Item] = []
         let calendar = Calendar.current
         var lastDay: Date?
@@ -98,6 +115,6 @@ enum PaiGroupItems {
 
     /// Plain words, as opposed to an event, an ask or a card.
     static func isWords(_ row: PaiLogMessage) -> Bool {
-        row.kind != "event" && row.kind != "ask" && row.meta.card?.view == nil && row.meta.draftId == nil
+        row.kind != "event" && row.kind != "ask" && row.meta.card?.view == nil && row.meta.change == nil && row.meta.draftId == nil
     }
 }

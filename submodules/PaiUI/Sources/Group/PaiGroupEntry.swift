@@ -2,8 +2,8 @@ import Foundation
 import UIKit
 
 /// The Pai row at the top of the chat list: the faces of the agents with something new (else the latest active), "Pai"
-/// with the count of their words he has not read, and under it what waits on him and the group chat's last line. A
-/// tap opens the group chat.
+/// with the count of their words he has not read, and under it his messages the box refused, what waits on him and the
+/// group chat's last line. A tap opens the group chat.
 public enum PaiGroupEntry {
     public struct Notice: Equatable {
         public let title: String
@@ -13,8 +13,8 @@ public enum PaiGroupEntry {
         public let faces: UIImage?
     }
 
-    /// Posted on the main thread when the group chat's last row changes.
-    public static let lineChanged = Notification.Name("pai.groupLineChanged")
+    /// Posted on the main thread when the row's own contents change: the group chat's last row or the count not sent.
+    public static let changed = Notification.Name("pai.groupEntryChanged")
     private static let lineCache = PaiCachedValue<PaiLogMessage?>("groupLine", empty: nil)
 
     /// The newest row of the group chat, kept by `PaiStore` from its load and the event stream.
@@ -22,8 +22,17 @@ public enum PaiGroupEntry {
         get { lineCache.current }
         set {
             guard let newValue, newValue.id >= (lineCache.current?.id ?? 0) else { return }
-            if lineCache.set(newValue) { DispatchQueue.main.async { NotificationCenter.default.post(name: lineChanged, object: nil) } }
+            if lineCache.set(newValue) { postChanged() }
         }
+    }
+
+    /// His messages the box refused, waiting in the group chat for Retry (`PaiOutbox`). Main thread only.
+    static var unsent = 0 {
+        didSet { if unsent != oldValue { postChanged() } }
+    }
+
+    private static func postChanged() {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: changed, object: nil) }
     }
 
     /// The row's contents now; nil while signed out of pai.
@@ -33,6 +42,7 @@ public enum PaiGroupEntry {
         let unread = agents.reduce(0) { $0 + ($1.unreadAt?.count ?? 0) }
         let waiting = PaiChat.needs.count
         var parts: [String] = []
+        if unsent > 0 { parts.append(unsent == 1 ? "1 not sent" : "\(unsent) not sent") }
         if waiting > 0 { parts.append(waiting == 1 ? "1 waiting on you" : "\(waiting) waiting on you") }
         if let line {
             let who = line.from == "user" ? "You" : PaiChat.agent(line.from)?.name ?? line.from

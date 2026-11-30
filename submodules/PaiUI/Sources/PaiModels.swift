@@ -397,6 +397,8 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
         public var card: Card?
         public var draftId: Int?
         public var draft: DraftRow?
+        /// A change waiting for his passkey, as its card (pai's `changes.ts` `cardOf`), redrawn as it is decided.
+        public var change: PaiChange?
         public var artifacts: [PaiArtifact]?
         /// Visual blocks (charts, tables, timelines); the app draws the box's pictures of them.
         public var blocks: [JSONValue]?
@@ -432,6 +434,7 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
             card = field(.card)
             draftId = field(.draftId)
             draft = field(.draft)
+            change = field(.change)
             artifacts = field(.artifacts)
             blocks = field(.blocks)
             images = field(.images)

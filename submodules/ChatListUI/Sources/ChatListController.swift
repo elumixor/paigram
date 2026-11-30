@@ -787,7 +787,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
         })
         // Paigram: the Pai row follows the agents, what waits on him and the group chat's last line.
-        self.paiObservers = [PaiChat.agentsChanged, PaiChat.needsChanged, PaiGroupEntry.lineChanged, PaiAuth.didChange].map { name in
+        self.paiObservers = [PaiChat.agentsChanged, PaiChat.needsChanged, PaiGroupEntry.changed, PaiAuth.didChange].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
             }

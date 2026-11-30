@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The group chat's screen: the header, the filter chips, the rows (bottom-anchored: the list is drawn upside down,
-/// so it opens at the newest and pages back as it scrolls up) and the composer. While the newest item is on screen,
-/// every row that arrives marks the shown agents' chats read.
+/// so it opens at the newest and pages back as it scrolls up) and the composer. Only what comes live pops in (a row the
+/// stream or his send brought, his message on its way, a working line); pages, reloads and chip changes just appear.
+/// While the newest item is on screen, every change to the rows marks the shown agents' chats read.
 @available(iOS 16.0, *)
 struct PaiGroupChatView: View {
     @ObservedObject var store: PaiStore
@@ -11,16 +12,15 @@ struct PaiGroupChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let back: () -> Void
     let openProfile: (String) -> Void
+    let openChange: (String) -> Void
 
     @State private var replyTo: PaiLogMessage?
     /// The items on screen now: "to the latest" shows while the newest is not.
     @State private var onScreen: Set<String> = []
     @State private var flashed: Int?
-    /// His read marks when the chat opened: the "New" line stays where it was while he reads on.
-    @State private var newSince: [String: Double]?
 
     var body: some View {
-        let items = PaiGroupItems.build(rows: chat.rows, pending: chat.pending, busy: chat.busy, newSince: newSince)
+        let items = PaiGroupItems.build(rows: chat.rows, pending: chat.pending, busy: chat.busy, newSince: chat.marksAtOpen)
         let atNewest = items.last.map { onScreen.contains($0.id) } ?? true
         VStack(spacing: 0) {
             PaiGroupHeader(store: store, chat: chat, back: back, openProfile: openProfile)
@@ -40,27 +40,20 @@ struct PaiGroupChatView: View {
         }
         .ignoresSafeArea(.keyboard)
         .background(PaiGroupBackground())
-        .animation(motion, value: chat.rows.map(\.id))
+        .animation(motion, value: chat.arrived)
         .animation(motion, value: chat.pending)
         .animation(motion, value: chat.busy.map { $0.slug })
         .animation(motion, value: atNewest)
-        .onChange(of: chat.marks) { marks in
-            if newSince == nil, !marks.isEmpty { newSince = marks }
-        }
-        .onChange(of: chat.rows.last?.id) { _ in
-            if atNewest { readNewest() }
+        .onChange(of: chat.rows.map(\.id)) { _ in
+            if atNewest { chat.read() }
         }
         .onChange(of: atNewest) { now in
-            if now { readNewest() }
+            if now { chat.read() }
         }
     }
 
     private var motion: Animation? {
         reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.72)
-    }
-
-    private func readNewest() {
-        if let newest = chat.rows.last { chat.read(upTo: newest) }
     }
 
     private func list(_ items: [PaiGroupItems.Item]) -> some View {
@@ -108,17 +101,19 @@ struct PaiGroupChatView: View {
         case let .events(rows):
             PaiGroupEventRun(rows: rows)
         case let .row(row, place):
-            PaiGroupRow(row: row, place: place, store: store, chat: chat, flashed: flashed == row.id, reply: { replyTo = row }, openProfile: openProfile)
+            PaiGroupRow(row: row, place: place, store: store, chat: chat, flashed: flashed == row.id, reply: { replyTo = row }, openProfile: openProfile, openChange: openChange)
         case let .pending(message, last):
-            PaiGroupPendingBubble(message: message, last: last, chat: chat)
+            PaiGroupPendingBubble(message: message, last: last, outbox: store.outbox)
         case let .working(slug, turn):
             PaiGroupWorkingLine(agent: store.agent(slug), slug: slug, turn: turn, openProfile: openProfile)
         }
     }
 
-    /// New bubbles pop up from their own side; with less motion they only fade in.
+    /// What came live pops up from its own side (his row only fades in, taking the place of his message on its way);
+    /// with less motion it only fades in. Everything else just appears.
     private func transition(for item: PaiGroupItems.Item) -> AnyTransition {
-        guard !reduceMotion else { return .opacity }
+        guard item.isLive(arrived: chat.arrived) else { return .identity }
+        guard !reduceMotion, !item.isMineRow else { return .opacity }
         let anchor: UnitPoint = item.isMine ? .bottomTrailing : .bottomLeading
         return .asymmetric(insertion: .scale(scale: 0.6, anchor: anchor).combined(with: .opacity), removal: .opacity)
     }

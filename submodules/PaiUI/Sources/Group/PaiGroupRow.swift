@@ -2,7 +2,7 @@ import SwiftUI
 
 /// One row of the group chat, by what it is: an event as a quiet centred line, his message on the right with his face
 /// beside the last of a run, an agent's on the left under its name (in its hue, `PaiAgentColor`) with its face beside
-/// the last of a run, as words, an ask, a connector card, a draft or a call's card.
+/// the last of a run, as words, an ask, a connector card, a passkey change card, a draft or a call's card.
 @available(iOS 16.0, *)
 struct PaiGroupRow: View {
     let row: PaiLogMessage
@@ -12,6 +12,7 @@ struct PaiGroupRow: View {
     let flashed: Bool
     let reply: () -> Void
     let openProfile: (String) -> Void
+    let openChange: (String) -> Void
 
     static let face: CGFloat = 32
 
@@ -73,6 +74,8 @@ struct PaiGroupRow: View {
             PaiGroupAskCard(row: row, card: card, answer: chat.answer(ask: card.askId))
         } else if let view = row.meta.card?.view {
             PaiGroupConnectorCard(row: row, view: view)
+        } else if let change = row.meta.change {
+            PaiGroupChangeCard(row: row, change: change, review: openChange)
         } else if let draft = row.meta.draftId {
             PaiGroupDraftCard(row: row, draftId: draft, store: store)
         } else if row.meta.event == "call.ended" {
