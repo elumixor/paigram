@@ -425,15 +425,6 @@ func fetchMessageHistoryHole(accountPeerId: PeerId, source: FetchMessageHistoryH
     if case let .direct(peerId, _) = peerInput, peerId.isWhatsApp {
         return fetchWhatsAppHistoryHole(postbox: postbox, accountPeerId: accountPeerId, peerId: peerId, namespace: namespace, direction: direction, space: space, count: count)
     }
-    // Builds before 0.4.6 gave the pai bot's topics a box hole for pai's log; Telegram has no such history, so one goes, empty.
-    if case let .direct(peerId, threadId?) = peerInput, namespace == Namespaces.Message.Box, peerId.namespace == Namespaces.Peer.CloudUser {
-        return postbox.transaction { transaction -> FetchMessageHistoryHoleResult? in
-            let range: ClosedRange<MessageId.Id> = 1 ... Int32.max - 1
-            transaction.removeHole(peerId: peerId, threadId: threadId, namespace: namespace, space: space, range: range)
-            let indices = IndexSet(integersIn: Int(range.lowerBound) ... Int(range.upperBound))
-            return FetchMessageHistoryHoleResult(removedIndices: indices, strictRemovedIndices: indices, actualPeerId: peerId, actualThreadId: threadId, ids: [])
-        }
-    }
     if case let .direct(peerId, _) = peerInput, peerId.isEmail {
         return fetchEmailHistoryHole(postbox: postbox, accountPeerId: accountPeerId, peerId: peerId, namespace: namespace, direction: direction, space: space, count: count)
     }
