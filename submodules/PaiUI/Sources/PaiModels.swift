@@ -60,11 +60,11 @@ public struct PaiTaskItem: Codable, Identifiable, Equatable {
 
 /// Something waiting on the user (`GET /needs`): an agent's ask or a session's open question, answered alike.
 public struct PaiNeed: Codable, Identifiable, Equatable {
-    /// "ask" or "question".
+    /// "ask", "question" or "card" (a draft, or a run's step waiting on him: id `run:<run>:<step>`).
     public let kind: String
     public let id: String
     public let askId: Int?
-    /// The draft or the card's row it is, when it is one.
+    /// The draft or the run's row it is, when it is one.
     public let draftId: Int?
     public let messageId: Int?
     public let session: String?
@@ -80,7 +80,7 @@ public struct PaiNeed: Codable, Identifiable, Equatable {
     public let createdAt: Double
 
     public var url: URL? { link.flatMap(URL.init(string:)) }
-    /// Whether it is a row in the group chat's Pending view (an ask, a draft, a card); a paused agent or a session's
+    /// Whether it is a row in the group chat's Pending view (an ask, a draft, a run's step); a paused agent or a session's
     /// question is none.
     public var hasRow: Bool { askId != nil || draftId != nil || messageId != nil }
 }
@@ -354,11 +354,6 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
             public var by: String?
         }
 
-        /// A connector's card on a notice (`meta.card`).
-        public struct Card: Codable, Equatable {
-            public var view: PaiCardView?
-        }
-
         /// A draft card's row as the draft stood when it was last written; while pending, the live one is in `/drafts`.
         public struct DraftRow: Codable, Equatable {
             public var channel: String?
@@ -402,11 +397,10 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
         /// His message: the filter chips he had on when he sent it, so it stays in that view whoever took it.
         public var showing: [String]?
         public var route: Route?
-        public var card: Card?
+        /// A run's card (`PaiRun`), redrawn in place as its steps go.
+        public var run: PaiRun?
         public var draftId: Int?
         public var draft: DraftRow?
-        /// A change waiting for his passkey, as its card (pai's `changes.ts` `cardOf`), redrawn as it is decided.
-        public var change: PaiChange?
         public var artifacts: [PaiArtifact]?
         /// Visual blocks (charts, tables, timelines); the app draws the box's pictures of them.
         public var blocks: [JSONValue]?
@@ -439,10 +433,9 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
             reached = field(.reached)
             showing = field(.showing)
             route = field(.route)
-            card = field(.card)
+            run = field(.run)
             draftId = field(.draftId)
             draft = field(.draft)
-            change = field(.change)
             artifacts = field(.artifacts)
             blocks = field(.blocks)
             images = field(.images)

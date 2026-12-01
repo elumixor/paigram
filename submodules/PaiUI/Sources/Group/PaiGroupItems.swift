@@ -115,8 +115,8 @@ enum PaiGroupItems {
         row.kind == "event" && row.meta.event != "call.ended"
     }
 
-    /// Plain words, as opposed to an event, an ask or a card.
+    /// Plain words, as opposed to an event, an ask, a run or a draft.
     static func isWords(_ row: PaiLogMessage) -> Bool {
-        row.kind != "event" && row.kind != "ask" && row.meta.card?.view == nil && row.meta.change == nil && row.meta.draftId == nil
+        row.kind != "event" && row.kind != "ask" && row.meta.run == nil && row.meta.draftId == nil
     }
 }

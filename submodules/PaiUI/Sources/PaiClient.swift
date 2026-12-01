@@ -132,14 +132,14 @@ public final class PaiClient {
         _ = try await call(JSONValue.self, "/asks/\(id)/answer", method: "POST", body: ["text": text])
     }
 
-    /// Presses a connector card's button (`POST /cards/:id/press`); the box answers an error when it refused.
-    public func press(card id: Int, button: String, row: String?) async throws {
-        struct Pressed: Decodable { let error: String? }
-        var body: [String: Any] = ["button": button]
-        if let row { body["row"] = row }
-        if let error = try await call(Pressed.self, "/cards/\(id)/press", method: "POST", body: body).error {
-            throw PaiClientError(message: error)
-        }
+    /// Answers a run's step: a press on one of its buttons, with the code or words he typed (`POST /runs/:id/press`).
+    public func press(run id: Int, step: String, button: String, text: String?) async throws {
+        _ = try await call(JSONValue.self, "/runs/\(id)/press", method: "POST", body: PaiRun.pressBody(step: step, button: button, text: text))
+    }
+
+    /// His Cancel on a run: its open steps skipped, its buttons gone (`POST /runs/:id/cancel`).
+    public func cancel(run id: Int) async throws {
+        _ = try await call(JSONValue.self, "/runs/\(id)/cancel", method: "POST", body: [String: String]())
     }
 
     // MARK: Decisions and drafts

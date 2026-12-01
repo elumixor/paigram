@@ -249,18 +249,15 @@ final class PaiGroupStore: ObservableObject {
     }
 
     /// Whether a row waits on his action, as the box's `pending` view counts it: an open ask's card, an open draft's
-    /// card, a connector or change card still to press.
+    /// card, a run with a step waiting on him.
     private func waits(_ row: PaiLogMessage) -> Bool {
         let needs = PaiChat.needs
         if row.kind == "ask", let ask = row.meta.askId { return needs.contains { $0.askId == ask } }
         if let draft = row.meta.draftId { return store.drafts.contains { $0.id == draft } }
-        if let view = row.meta.card?.view {
-            return view.state == nil && (view.rows.isEmpty || view.rows.contains { ($0.state ?? "idle") == "idle" })
-        }
-        return row.meta.change?.isPending == true
+        return row.meta.run?.waitsOnYou == true
     }
 
-    /// What the Pending chip counts: the rows its view lists, what waits on him as an ask, a draft or a card, from the
+    /// What the Pending chip counts: the rows its view lists, what waits on him as an ask, a draft or a run's step, from the
     /// agents shown (the root's needs name no agent).
     static func pendingCount(_ needs: [PaiNeed], filters: [String]) -> Int {
         needs.filter { $0.hasRow && (filters.isEmpty || filters.contains($0.agent ?? PaiChat.rootSlug)) }.count

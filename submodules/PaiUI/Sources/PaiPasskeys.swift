@@ -5,8 +5,8 @@ import PaiPasskeyCore
 import TelegramCore
 import UIKit
 
-/// A change an agent wants to make that waits for a passkey (`GET /changes/<hash>`, and its card on the group chat's
-/// row, `meta.change`).
+/// A change an agent wants to make that waits for a passkey (`GET /changes/<hash>`, and a run's passkey step,
+/// `PaiRun.Ask.passkey`).
 public struct PaiChange: Codable, Equatable {
     public struct Operation: Codable, Equatable {
         public let connector: String?
@@ -15,11 +15,30 @@ public struct PaiChange: Codable, Equatable {
     }
 
     public struct Page: Codable, Equatable {
+        /// A payment the change makes: how much, to whom, with which card.
+        public struct Payment: Codable, Equatable {
+            public struct Card: Codable, Equatable {
+                public let name: String
+            }
+
+            public let amount: String
+            public let payee: String
+            public let card: Card?
+        }
+
         public let host: String?
         public let path: String?
         public let changes: JSONValue?
         public let clickTarget: JSONValue?
         public let before: JSONValue?
+        public let payment: Payment?
+    }
+
+    /// A datovka (ISDS) send: its subject and the recipient box.
+    public struct Datovka: Codable, Equatable {
+        public let subject: String
+        public let boxId: String
+        public let boxName: String?
     }
 
     public let hash: String
@@ -32,8 +51,28 @@ public struct PaiChange: Codable, Equatable {
     public let reason: String?
     public let op: Operation?
     public let page: Page?
+    public let datovka: Datovka?
 
     public var isPending: Bool { status == "pending" }
+
+    /// The one line it shows: a yes/no question, as the web's `change-question.ts` builds it. A payment's is always its
+    /// amount and payee; else `headline` when it is a question, else one from the record.
+    public func question(headline: String?) -> String {
+        if let pay = page?.payment { return "Pay \(pay.amount) to \(pay.payee)\(pay.card.map { " with \($0.name)" } ?? "")?" }
+        if let headline = headline?.paiNonEmpty, headline.hasSuffix("?") { return headline }
+        if let page {
+            let what = (page.changes?.array ?? []).compactMap { $0["label"]?.string?.paiNonEmpty ?? $0["field"]?.string }.joined(separator: ", ")
+            return "Change \(what.paiNonEmpty ?? "settings") on \(page.host ?? "the site")?"
+        }
+        if let datovka { return "Send “\(datovka.subject)” to \(datovka.boxName ?? datovka.boxId)?" }
+        if let op {
+            let arg = { (key: String) in op.args?[key]?.string?.paiNonEmpty }
+            if op.connector == "secrets", op.op?.range(of: "sign", options: .caseInsensitive) != nil { return "Sign in to \(arg("site") ?? "the site")?" }
+            if op.connector == "pai-root" { return "Run “\(arg("name") ?? op.op ?? "a script")” as root on the box?" }
+            return "Approve \([op.connector, op.op].compactMap { $0 }.joined(separator: " "))?"
+        }
+        return "Approve the change on \(site ?? "the site")?"
+    }
 }
 
 /// pai's passkeys on this phone (docs/paigram-passkeys.md in pai): enrol one bound to this device, then sign unlock
