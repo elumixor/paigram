@@ -1,4 +1,3 @@
-import PhotosUI
 import SwiftUI
 
 /// The group chat's composer, Telegram's floating glass panel in his theme's input colours: the message he answers, the
@@ -13,9 +12,6 @@ struct PaiGroupComposer: View {
     @StateObject private var voice = PaiVoiceRecorder()
     @State private var text = ""
     @State private var uploads: [PaiUpload] = []
-    @State private var photos: [PhotosPickerItem] = []
-    @State private var picksPhotos = false
-    @State private var picksFiles = false
     @State private var transcribing = false
     @State private var error: String?
     @FocusState private var focused: Bool
@@ -51,22 +47,15 @@ struct PaiGroupComposer: View {
         }
         .padding(.top, 6)
         .padding(.bottom, 8)
-        .photosPicker(isPresented: $picksPhotos, selection: $photos, maxSelectionCount: max(1, PaiGroupUploads.maxCount - uploads.count), matching: .images)
-        .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            guard case let .success(urls) = result else { return }
-            for url in urls { attach(file: url) }
-        }
-        .onChange(of: photos) { items in
-            photos = []
-            for item in items { attach(photo: item) }
-        }
         .onDisappear { voice.cancel() }
     }
 
     private var attachMenu: some View {
         Menu {
-            Button { picksPhotos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
-            Button { picksFiles = true } label: { Label("Files", systemImage: "folder") }
+            Button { PaiGroupPicker.photos(limit: PaiGroupUploads.maxCount - uploads.count) { $0.forEach(attach) } } label: {
+                Label("Photos", systemImage: "photo.on.rectangle")
+            }
+            Button { PaiGroupPicker.files { $0.forEach(attach) } } label: { Label("Files", systemImage: "folder") }
         } label: {
             Image(systemName: "paperclip").font(.system(size: 19, weight: .medium))
                 .foregroundStyle(look.panelControl)
@@ -236,20 +225,9 @@ struct PaiGroupComposer: View {
         }
     }
 
-    private func attach(photo item: PhotosPickerItem) {
-        attach {
-            guard let data = try await item.loadTransferable(type: Data.self) else { return nil }
-            return try await PaiGroupUploads.photo(data)
-        }
-    }
-
-    private func attach(file url: URL) {
-        attach { try await PaiGroupUploads.read(file: url) }
-    }
-
     /// One attachment read off the composer's turn: the limits are checked before the read and again after it, since
     /// several picks load at once and only the append counts.
-    private func attach(_ load: @escaping @MainActor () async throws -> PaiUpload?) {
+    private func attach(_ load: @escaping PaiGroupPicker.Loader) {
         Task { @MainActor in
             do {
                 try PaiGroupUploads.admit(nil, to: uploads)

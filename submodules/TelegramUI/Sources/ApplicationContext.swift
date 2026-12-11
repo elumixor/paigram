@@ -961,14 +961,14 @@ final class AuthorizedApplicationContext {
                 if #available(iOS 16.0, *) {
                     let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                     let value = { (name: String) in query.first(where: { $0.name == name })?.value }
-                    PaiGroupChat.open(context: self.context, navigationController: self.rootController, agents: value("agent").map { [$0] } ?? [], message: value("msg").flatMap { Int($0) })
+                    PaiGroupChat.open(context: self.context, navigationController: self.rootController, agents: value("agent").map { [$0] } ?? [], spot: value("msg").flatMap { Int($0) }.map(PaiLink.Spot.message))
                 }
                 return
             }
-            // Paigram: a pai link (a universal link: a message, the group chat's `?selected=`), into the group chat.
+            // Paigram: a pai link (a universal link: a message, a card, an agent, the group chat's `?selected=`), into the group chat.
             if let link = PaiLink(url) {
                 if #available(iOS 16.0, *) {
-                    PaiGroupChat.open(context: self.context, navigationController: self.rootController, agents: link.agents, message: link.message)
+                    PaiGroupChat.open(context: self.context, navigationController: self.rootController, agents: link.agents, spot: link.spot)
                 }
                 return
             }

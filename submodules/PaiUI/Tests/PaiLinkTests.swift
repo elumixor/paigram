@@ -10,12 +10,41 @@ final class PaiLinkTests: XCTestCase {
     }
 
     func testMessageLinkOpensAtTheMessage() {
-        XCTAssertEqual(link("https://pai.desk.atmagaming.com/t/79cca741-aa?msg=6563&s=Qx3"), PaiLink(agents: [], message: 6563))
-        XCTAssertEqual(link("https://pai.desk.atmagaming.com/?selected=lena;tomas&msg=7"), PaiLink(agents: ["lena", "tomas"], message: 7))
+        XCTAssertEqual(link("https://pai.desk.atmagaming.com/t/79cca741-aa?msg=6563&s=Qx3"), PaiLink(agents: [], spot: .message(6563)))
+        XCTAssertEqual(link("https://pai.desk.atmagaming.com/?selected=lena;tomas&msg=7"), PaiLink(agents: ["lena", "tomas"], spot: .message(7)))
     }
 
     func testSelectedAgentsLinkShowsThem() {
-        XCTAssertEqual(link("https://pai.desk.atmagaming.com/?selected=lena;tomas"), PaiLink(agents: ["lena", "tomas"], message: nil))
+        XCTAssertEqual(link("https://pai.desk.atmagaming.com/?selected=lena;tomas"), PaiLink(agents: ["lena", "tomas"], spot: nil))
+    }
+
+    func testCardLinkOpensAtTheCard() {
+        XCTAssertEqual(link("https://pai.desk.atmagaming.com/ask/674"), PaiLink(agents: [], spot: .ask(674)))
+        XCTAssertEqual(link("https://pai.desk.atmagaming.com/draft/18/"), PaiLink(agents: [], spot: .draft(18)))
+        XCTAssertNil(link("https://pai.desk.atmagaming.com/ask/latest"))
+    }
+
+    func testAgentChatLinkShowsThatAgent() {
+        XCTAssertEqual(link("https://pai.desk.atmagaming.com/a/tomas"), PaiLink(agents: ["tomas"], spot: nil))
+        XCTAssertEqual(link("https://pai.desk.atmagaming.com/a/nora-3f9a01c2"), PaiLink(agents: ["nora"], spot: nil))
+        XCTAssertEqual(link("https://pai.desk.atmagaming.com/a/code-review"), PaiLink(agents: ["code-review"], spot: nil))
+    }
+
+    func testCardSpotFindsTheRowThatDrawsTheCard() {
+        let card = PaiLogMessage(id: 1, from: "tomas", to: "user", kind: "ask", body: "", meta: meta(ask: 674), createdAt: 0)
+        let answer = PaiLogMessage(id: 2, from: "user", to: "tomas", kind: "answer", body: "", meta: meta(ask: 674), createdAt: 0)
+        XCTAssertTrue(PaiLink.Spot.ask(674).matches(card))
+        XCTAssertFalse(PaiLink.Spot.ask(674).matches(answer))
+        XCTAssertFalse(PaiLink.Spot.ask(675).matches(card))
+        XCTAssertTrue(PaiLink.Spot.message(2).matches(answer))
+        XCTAssertTrue(PaiLink.Spot.draft(18).matches(PaiLogMessage(id: 3, from: "tomas", to: "user", kind: "chat", body: "", meta: meta(draft: 18), createdAt: 0)))
+    }
+
+    private func meta(ask: Int? = nil, draft: Int? = nil) -> PaiLogMessage.Meta {
+        var meta = PaiLogMessage.Meta()
+        meta.askId = ask
+        meta.draftId = draft
+        return meta
     }
 
     func testOtherAddressesAreNoGroupChatLink() {
@@ -27,15 +56,15 @@ final class PaiLinkTests: XCTestCase {
 
     @MainActor
     func testMessageLinkWidensChipsThatMayHideIt() {
-        XCTAssertEqual(PaiGroupStore.opening(["lena"], agents: [], message: 5), [])
-        XCTAssertEqual(PaiGroupStore.opening(["lena"], agents: ["tomas"], message: 5), [])
-        XCTAssertEqual(PaiGroupStore.opening(["lena", "tomas"], agents: ["tomas"], message: 5), ["lena", "tomas"])
+        XCTAssertEqual(PaiGroupStore.opening(["lena"], agents: [], spot: .message(5)), [])
+        XCTAssertEqual(PaiGroupStore.opening(["lena"], agents: ["tomas"], spot: .message(5)), [])
+        XCTAssertEqual(PaiGroupStore.opening(["lena", "tomas"], agents: ["tomas"], spot: .ask(5)), ["lena", "tomas"])
     }
 
     @MainActor
     func testAgentLinkShowsItAndPlainOpenKeepsChips() {
-        XCTAssertEqual(PaiGroupStore.opening(["lena"], agents: ["tomas"], message: nil), ["tomas"])
-        XCTAssertEqual(PaiGroupStore.opening(["lena"], agents: [], message: nil), ["lena"])
+        XCTAssertEqual(PaiGroupStore.opening(["lena"], agents: ["tomas"], spot: nil), ["tomas"])
+        XCTAssertEqual(PaiGroupStore.opening(["lena"], agents: [], spot: nil), ["lena"])
     }
 
     func testSuiteLinksAreRecords() {

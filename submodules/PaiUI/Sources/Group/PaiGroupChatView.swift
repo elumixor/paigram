@@ -41,7 +41,7 @@ struct PaiGroupChatView: View {
         }
         .environment(\.openURL, OpenURLAction { url in
             guard let link = PaiLink(url) else { return .systemAction }
-            chat.open(agents: link.agents, message: link.message)
+            chat.open(agents: link.agents, spot: link.spot)
             return .handled
         })
         .animation(motion, value: chat.arrived)
@@ -138,9 +138,9 @@ struct PaiGroupChatView: View {
 
     /// A push opened the chat onto a row: page back to it, scroll there and flash it.
     private func openOnFocus(_ proxy: ScrollViewProxy) async {
-        guard let message = chat.focus else { return }
+        guard let spot = chat.focus else { return }
         defer { chat.focused() }
-        guard let id = await chat.reveal(where: { $0.id == message }) else { return }
+        guard let id = await chat.reveal(where: spot.matches) else { return }
         withAnimation(motion) { proxy.scrollTo(PaiGroupItems.Item.rowId(id), anchor: .center) }
         flashed = id
         try? await Task.sleep(nanoseconds: 1_600_000_000)

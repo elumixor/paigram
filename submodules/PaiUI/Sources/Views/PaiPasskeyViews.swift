@@ -123,7 +123,7 @@ struct PaiPasskeySection: View {
     }
 }
 
-/// Shows the scanner as a plain UIKit modal on the topmost controller. SwiftUI's `.sheet` + `dismiss` from inside
+/// Shows the scanner as a plain UIKit modal on the topmost controller (`PaiModal`). SwiftUI's `.sheet` + `dismiss` from inside
 /// Telegram's controller tree never closed it (only a swipe did), so Add passkey and Cancel looked dead; here every
 /// button dismisses the host itself.
 @available(iOS 16.0, *)
@@ -133,7 +133,6 @@ enum PaiInviteScannerPresenter {
     }
 
     @MainActor static func present(model: PaiPasskeyModel) {
-        guard let top = topController() else { return }
         let box = WeakHost()
         let view = PaiInviteScannerView(
             close: { box.controller?.dismiss(animated: true) },
@@ -149,17 +148,7 @@ enum PaiInviteScannerPresenter {
         let host = UIHostingController(rootView: view)
         host.modalPresentationStyle = .pageSheet
         box.controller = host
-        top.present(host, animated: true)
-    }
-
-    private static func topController() -> UIViewController? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.first?.windows.first
-        var top = window?.rootViewController
-        while let presented = top?.presentedViewController, !presented.isBeingDismissed {
-            top = presented
-        }
-        return top
+        PaiModal.present(host)
     }
 }
 

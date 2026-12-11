@@ -20,20 +20,20 @@ public enum PaiGroupChat {
         onScreen?(agent) ?? false
     }
 
-    /// Opens the group chat showing `agents` when given, scrolled to `message` when given. A group chat already in the
+    /// Opens the group chat showing `agents` when given, scrolled to `spot` (a message, a card) when given. A group chat already in the
     /// stack (under a profile or a change it opened) is popped back to and takes them; only without one is a new one
     /// pushed. Main thread only.
     @available(iOS 16.0, *)
-    public static func open(context: AccountContext, navigationController: NavigationController, agents: [String] = [], message: Int? = nil) {
+    public static func open(context: AccountContext, navigationController: NavigationController, agents: [String] = [], spot: PaiLink.Spot? = nil) {
         MainActor.assumeIsolated {
             PaiHost.store.start()
             if let existing = navigationController.viewControllers.lazy.compactMap({ $0 as? PaiGroupChatController }).last {
                 if navigationController.topViewController !== existing {
                     navigationController.popToViewController(existing, animated: true)
                 }
-                existing.chat.open(agents: agents, message: message)
+                existing.chat.open(agents: agents, spot: spot)
             } else {
-                navigationController.pushViewController(PaiGroupChatController(context: context, agents: agents, message: message))
+                navigationController.pushViewController(PaiGroupChatController(context: context, agents: agents, spot: spot))
             }
         }
     }
@@ -48,8 +48,8 @@ final class PaiGroupChatController: PaiHostedController {
     private var wallpaperNode: WallpaperBackgroundNode?
 
     @MainActor
-    init(context: AccountContext, agents: [String], message: Int?) {
-        let chat = PaiGroupStore(store: PaiHost.store, agents: agents, message: message)
+    init(context: AccountContext, agents: [String], spot: PaiLink.Spot?) {
+        let chat = PaiGroupStore(store: PaiHost.store, agents: agents, spot: spot)
         self.chat = chat
         self.look = PaiChatLookHolder(PaiChatLook(presentationData: context.sharedContext.currentPresentationData.with { $0 }))
         super.init(context: context)

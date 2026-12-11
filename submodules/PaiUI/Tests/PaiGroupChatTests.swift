@@ -31,7 +31,7 @@ final class PaiGroupChatTests: XCTestCase {
     }
 
     func testTapShowsThatAgentAloneLongPressAddsAndRemoves() {
-        let chat = PaiGroupStore(store: PaiStore(), agents: ["lena"], message: nil)
+        let chat = PaiGroupStore(store: PaiStore(), agents: ["lena"], spot: nil)
         chat.toggle(agent: "viktor")
         XCTAssertEqual(chat.filters, ["lena", "viktor"])
         chat.select(agent: "milan")
@@ -43,7 +43,7 @@ final class PaiGroupChatTests: XCTestCase {
     func testMessageGoesToTheChipsOnAndTheAgentsNamed() {
         PaiChat.agents = [agent("viktor", "Viktor", person: "p-viktor"), agent("lena", "Lena", person: "p-lena")]
         let store = PaiStore()
-        let chat = PaiGroupStore(store: store, agents: ["lena"], message: nil)
+        let chat = PaiGroupStore(store: store, agents: ["lena"], spot: nil)
         chat.send(text: "ask @viktor about it", uploads: [], replyTo: nil)
         let sent = store.outbox.messages.last
         XCTAssertEqual(sent?.showing, ["lena", "viktor"])

@@ -33,8 +33,8 @@ final class PaiGroupStore: ObservableObject {
     @Published private(set) var expected: Set<String> = []
     /// What each agent's turn ran before the row that ended it, by that row: the working line folded into its bubble.
     @Published private(set) var leads: [Int: [PaiToolSummary.Tool]] = [:]
-    /// The row to scroll to and flash (a push's message), until the view has.
-    @Published private(set) var focus: Int?
+    /// The row to scroll to and flash (a push's message, a link's message or card), until the view has.
+    @Published private(set) var focus: PaiLink.Spot?
     @Published private(set) var error: String?
     /// The agents shown, none = every agent: his own pick (`choose`, kept for the next open) or a link's (never kept).
     @Published private(set) var filters: [String] {
@@ -64,10 +64,10 @@ final class PaiGroupStore: ObservableObject {
     private static let revealPages = 6
     private static let cacheName = "group"
 
-    init(store: PaiStore, agents: [String], message: Int?) {
+    init(store: PaiStore, agents: [String], spot: PaiLink.Spot?) {
         self.store = store
-        self.filters = Self.opening(UserDefaults.standard.stringArray(forKey: Self.filtersKey) ?? [], agents: agents, message: message)
-        self.focus = message
+        self.filters = Self.opening(UserDefaults.standard.stringArray(forKey: Self.filtersKey) ?? [], agents: agents, spot: spot)
+        self.focus = spot
         if filters.isEmpty {
             Task { [weak self] in
                 guard let cached = await PaiCache.load([PaiLogMessage].self, Self.cacheName), let self, self.rows.isEmpty else { return }
@@ -89,17 +89,17 @@ final class PaiGroupStore: ObservableObject {
     }
 
     /// Opened again while on screen (a push, a link), by the same rule as a fresh open (`opening`).
-    func open(agents: [String], message: Int?) {
-        if message != nil { pendingOnly = false }
-        filters = Self.opening(filters, agents: agents, message: message)
-        focus = message
+    func open(agents: [String], spot: PaiLink.Spot?) {
+        if spot != nil { pendingOnly = false }
+        filters = Self.opening(filters, agents: agents, spot: spot)
+        focus = spot
     }
 
     /// The chips a link opens with, never kept: an agent's own link (its profile, a widget, `?selected=`) shows those
-    /// agents; a message's link keeps his chips, widened to every agent when they hide the agents it names or it names
-    /// none (a message link carries no sender).
-    static func opening(_ chips: [String], agents: [String], message: Int?) -> [String] {
-        guard message != nil else { return agents.isEmpty ? chips : agents }
+    /// agents; a message's or a card's link keeps his chips, widened to every agent when they hide the agents it names or
+    /// it names none (such a link carries no sender).
+    static func opening(_ chips: [String], agents: [String], spot: PaiLink.Spot?) -> [String] {
+        guard spot != nil else { return agents.isEmpty ? chips : agents }
         guard !agents.isEmpty else { return [] }
         return chips.isEmpty || agents.contains(where: chips.contains) ? chips : []
     }
