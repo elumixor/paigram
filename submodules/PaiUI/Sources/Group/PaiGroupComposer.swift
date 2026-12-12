@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The group chat's composer, Telegram's floating glass panel in his theme's input colours: the message he answers, the
-/// pictures and files he attaches (`PaiGroupUploads`, behind the paperclip), his words (an `@` offers the agents to
-/// name, `PaiMentions`), and a mic that turns into Send once there is something to send. A voice message's transcript goes out as
+/// pictures and files he attaches (`PaiGroupUploads`, behind the paperclip), his words (an `@` offers the agents and
+/// their threads to name, `PaiMentions`), and a mic that turns into Send once there is something to send. A voice message's transcript goes out as
 /// his words on its own, leaving what he typed or attached meanwhile in the composer; leaving the screen mid-recording
 /// discards it.
 @available(iOS 16.0, *)
@@ -28,7 +28,7 @@ struct PaiGroupComposer: View {
             if let replyTo { replyStrip(replyTo) }
             if !uploads.isEmpty { attachments }
             if focused, let query = PaiMentions.query(in: text) {
-                let found = PaiMentions.suggestions(for: query, among: PaiChat.agents)
+                let found = PaiMentions.items(for: query, among: PaiChat.agents)
                 if !found.isEmpty { mentions(found) }
             }
             if let error {
@@ -120,29 +120,43 @@ struct PaiGroupComposer: View {
         .accessibilityLabel(sends ? "Send" : "Record a voice message")
     }
 
-    /// The agents the `@` word matches; a tap names one.
-    private func mentions(_ agents: [PaiAgent]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(agents) { agent in
-                Button { text = PaiMentions.complete(text, with: agent) } label: {
-                    HStack(spacing: 10) {
-                        AgentFace(who: .of(agent), size: 28)
-                        Text(agent.name).font(.body.weight(.semibold)).foregroundStyle(look.fieldText)
-                        if let role = agent.role {
-                            Text(role).font(.subheadline).foregroundStyle(look.placeholder).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .contentShape(Rectangle())
+    /// The agents and threads the `@` word matches; a tap names one.
+    private func mentions(_ items: [PaiMentions.Item]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(items) { item in
+                    Button { text = PaiMentions.complete(text, with: item) } label: { mention(item) }
+                        .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
+            .padding(.vertical, 4)
         }
-        .padding(.vertical, 4)
+        // A row is 40 points: up to six show, the rest scroll.
+        .frame(height: min(CGFloat(items.count), 6) * 40 + 8)
         .paiGlass(in: Self.fieldShape)
         .padding(.horizontal, 10)
         .transition(.opacity)
+    }
+
+    private func mention(_ item: PaiMentions.Item) -> some View {
+        HStack(spacing: 10) {
+            switch item {
+            case .agent(let agent):
+                AgentFace(who: .of(agent), size: 28)
+                Text(agent.name).font(.body.weight(.semibold)).foregroundStyle(look.fieldText)
+                if let role = agent.role {
+                    Text(role).font(.subheadline).foregroundStyle(look.placeholder).lineLimit(1)
+                }
+            case .thread(let thread):
+                Image(systemName: "number").font(.system(size: 15, weight: .semibold)).foregroundStyle(look.placeholder)
+                    .frame(width: 28, height: 28)
+                Text(thread.title).font(.body.weight(.semibold)).foregroundStyle(look.fieldText).lineLimit(1)
+                Text(thread.agent.name).font(.subheadline).foregroundStyle(look.placeholder).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 
     private func replyStrip(_ row: PaiLogMessage) -> some View {

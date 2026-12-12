@@ -94,8 +94,9 @@ struct PaiGroupAgentBubble: View {
     }
 }
 
-/// His message on the right: its pictures, then his bubble with what it answers, his files and words; under it the 👀
-/// chip of the other agents it reached and the pill of the dev session it went to.
+/// His message on the right: its pictures, then his bubble with what it answers, his files and words (a long press also
+/// offers how it was classified, `PaiClassified`); under it where it was sent (`PaiDestinationLine`), the pill of the dev
+/// session it went to and the 👀 chip of the agents that only keep it in mind.
 @available(iOS 16.0, *)
 struct PaiGroupMyBubble: View {
     let row: PaiLogMessage
@@ -109,17 +110,27 @@ struct PaiGroupMyBubble: View {
                 PaiImageStrip(paths: images.map { "/attachments/\($0)" })
             }
             if !row.body.isEmpty || row.meta.quote != nil || !(row.meta.files ?? []).isEmpty {
-                words.modifier(PaiBubbleMenu(text: row.body, reply: reply, preview: words))
+                words.modifier(PaiBubbleMenu(text: row.body, reply: reply, preview: words, classify: classify))
             }
             HStack(spacing: 6) {
+                if let destination = row.destination {
+                    PaiDestinationLine(destination: destination)
+                }
                 if let route = row.meta.route, route.session != nil {
                     PaiRoutePill(route: route, store: store)
                 }
-                if let reached = row.meta.reached, !reached.all.isEmpty {
+                if let reached = row.meta.reached, !reached.know.isEmpty {
                     PaiReachedChip(reached: reached, store: store)
                 }
             }
         }
+    }
+
+    /// "How was it classified": his chat message once the box has it.
+    private var classify: (() -> Void)? {
+        guard row.kind == "chat", row.id > 0 else { return nil }
+        let id = row.id
+        return { PaiClassified.open(messageId: id) }
     }
 
     private var words: some View {
@@ -247,6 +258,7 @@ private struct PaiBubbleMenu<Preview: View>: ViewModifier {
     let text: String
     let reply: () -> Void
     let preview: Preview
+    var classify: (() -> Void)? = nil
     @State private var size: CGSize = .zero
     @Environment(\.paiLook) private var look
 
@@ -260,6 +272,9 @@ private struct PaiBubbleMenu<Preview: View>: ViewModifier {
             .contextMenu {
                 Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
                 Button(action: reply) { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                if let classify {
+                    Button(action: classify) { Label("How was it classified", systemImage: "questionmark.circle") }
+                }
             } preview: {
                 preview.frame(width: size.width, height: size.height).environment(\.paiLook, look)
             }

@@ -307,6 +307,30 @@ public struct PaiAgent: Codable, Identifiable, Equatable {
     public var unreadAt: [Double]? = nil
     /// Its person in People: an `@` mention links there.
     public var personId: String? = nil
+    /// Its threads (projects, a Keep page each); the `active` ones are offered by `@` in the composer.
+    public var projects: [Project]? = nil
+
+    /// One of its threads: a Keep page its rows are tagged with (`meta.projects`).
+    public struct Project: Codable, Equatable {
+        public var id: String
+        public var title: String
+        /// Listed: open (not closed by its agent, merged away, or its page Done).
+        public var active: Bool
+
+        public init(id: String, title: String, active: Bool = true) {
+            self.id = id
+            self.title = title
+            self.active = active
+        }
+
+        /// A field that does not parse leaves the thread unlisted, never the agent unread.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
+            title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+            active = ((try? c.decodeIfPresent(Bool.self, forKey: .active)) ?? false) && !id.isEmpty
+        }
+    }
 
     public struct SessionState: Codable, Equatable {
         public let state: String
@@ -454,8 +478,42 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
     public let createdAt: Double
     /// An event row's SF Symbol, drawn by the box from pai's one table (`EVENT_ICONS`); nil for any other row.
     public let icon: String?
+    /// His row: where it was sent, drawn by the box (`protocol/route.ts` `destinationOf`): the agents that took it and
+    /// the threads it went into; nil when it went to no one in particular.
+    public var destination: Destination?
 
-    public init(id: Int, from: String, to: String, kind: String, body: String, meta: Meta = Meta(), createdAt: Double, icon: String? = nil) {
+    /// Where his message was sent, as the box draws it: each agent's face and name and each thread's title as they are now.
+    public struct Destination: Codable, Equatable {
+        public struct Agent: Codable, Equatable {
+            public var id: String
+            public var name: String
+            public var avatar: String?
+        }
+
+        public struct Thread: Codable, Equatable {
+            public var id: String
+            public var title: String
+        }
+
+        public var agents: [Agent]
+        public var threads: [Thread]
+
+        public init(agents: [Agent], threads: [Thread]) {
+            self.agents = agents
+            self.threads = threads
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            agents = (try? c.decodeIfPresent([Agent].self, forKey: .agents)) ?? []
+            threads = (try? c.decodeIfPresent([Thread].self, forKey: .threads)) ?? []
+        }
+
+        /// Nothing to draw: sent to everyone.
+        public var isEmpty: Bool { agents.isEmpty && threads.isEmpty }
+    }
+
+    public init(id: Int, from: String, to: String, kind: String, body: String, meta: Meta = Meta(), createdAt: Double, icon: String? = nil, destination: Destination? = nil) {
         self.id = id
         self.from = from
         self.to = to
@@ -464,6 +522,7 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
         self.meta = meta
         self.createdAt = createdAt
         self.icon = icon
+        self.destination = destination
     }
 
     public init(from decoder: Decoder) throws {
@@ -476,6 +535,7 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
         meta = (try? c.decodeIfPresent(Meta.self, forKey: .meta)) ?? Meta()
         createdAt = (try? c.decodeIfPresent(Double.self, forKey: .createdAt)) ?? 0
         icon = try? c.decodeIfPresent(String.self, forKey: .icon)
+        destination = (try? c.decodeIfPresent(Destination.self, forKey: .destination))?.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     public var date: Date { Date(timeIntervalSince1970: createdAt / 1000) }

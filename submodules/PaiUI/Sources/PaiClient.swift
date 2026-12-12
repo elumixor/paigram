@@ -112,6 +112,11 @@ public final class PaiClient {
         return try await call(PaiLogMessage.self, "/group/message", method: "POST", body: body, timeout: Self.groupSendTimeout)
     }
 
+    /// How his message was classified (`GET /messages/:id/routing`); the box refuses with the reason when it kept none.
+    public func routing(message id: Int) async throws -> PaiRoutingTrace {
+        try await call(PaiRoutingTrace.self, "/messages/\(id)/routing")
+    }
+
     /// How far he has read, by place (`chat:<slug>`), in ms; the box holds it, so every client agrees.
     public func readMarks() async throws -> [String: Double] {
         struct Marks: Decodable { let marks: [String: Double] }
