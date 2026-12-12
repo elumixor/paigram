@@ -89,6 +89,8 @@ jobs:
         run: bun run ipa "$RUNNER_TEMP/app.ipa"
 
       # DEV_OTA_TOKEN opens only dev's IPA upload. The answer's install link reaches the phone through dev and pai.
+      # dev's PUT is idempotent (a repeat of the same job replaces it), so the upload is retried through a restart of
+      # the box for up to 5 minutes. dev refreshes DEV_OTA_TOKEN when it dispatches; a 401 means its token rotated since.
       - name: Upload
         env:
           DEV_URL: ${{ secrets.DEV_URL }}
@@ -102,7 +104,7 @@ jobs:
           unzip -p "$IPA" "$PLIST" > "$RUNNER_TEMP/Info.plist"
           key() { /usr/libexec/PlistBuddy -c "Print :$1" "$RUNNER_TEMP/Info.plist" 2>/dev/null || true; }
           SLUG_PATH=$(python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["SLUG"], safe=""))')
-          curl -fsS --retry 3 -T "$IPA" -H "authorization: Bearer $DEV_OTA_TOKEN" -H "content-type: application/octet-stream" \
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 300 -T "$IPA" -H "authorization: Bearer $DEV_OTA_TOKEN" -H "content-type: application/octet-stream" \
             --url-query "bundle=$(key CFBundleIdentifier)" --url-query "version=$(key CFBundleShortVersionString)" \
             --url-query "title=$(key CFBundleDisplayName)" --url-query "job=$JOB" "$DEV_URL/ota/$SLUG_PATH"
 

@@ -27,9 +27,9 @@ permissions:
   actions: read
   contents: read
 
+# One group per dev job: two updates of different commits may overlap, and neither cancels the other's run.
 concurrency:
-  group: adhoc
-  cancel-in-progress: true
+  group: adhoc-${{ inputs.job }}
 
 jobs:
   build:
