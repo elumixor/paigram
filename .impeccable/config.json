@@ -1,0 +1,16 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          ".mocks/*.html"
+        ],
+        "createdAt": "2026-12-14T01:21:30.469Z"
+      }
+    ]
+  }
+}
