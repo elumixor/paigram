@@ -119,7 +119,7 @@ struct PaiApprovalsView: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "wifi.exclamationmark").foregroundStyle(.red).font(.subheadline)
             VStack(alignment: .leading, spacing: 2) {
-                Text("The box is out of reach").font(.footnote.weight(.semibold))
+                Text("The box is out of reach").font(.footnote.weight(.semibold)).foregroundStyle(.red)
                 Text("Showing the list from \(since.formatted(date: .omitted, time: .shortened)). Approve needs the box.")
                     .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -320,7 +320,7 @@ struct PaiApprovalCard: View {
                     if let myself = item.doneMyself {
                         pill(myself.label.paiNonEmpty ?? "I did it myself", icon: "hand.raised", tint: .primary, spinning: busy == .press) { model.press(item, myself) }
                     }
-                    pill("Approve", icon: "person.badge.key.fill", tint: .white, fill: .accentColor, spinning: busy == .approve) { model.approve(item) }
+                    pill("Approve", icon: "key.fill", tint: .white, fill: .accentColor, spinning: busy == .approve) { model.approve(item) }
                 }
                 .padding(.top, 10)
                 .disabled(busy != nil)
