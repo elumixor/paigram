@@ -299,6 +299,19 @@ final class PaiWatch: NSObject, WCSessionDelegate {
         }, errorHandler: { _ in finish(false) })
     }
 
+    /// "Approve on iPhone": a card pai takes only a passkey for goes to the phone, which opens it on its Approvals screen
+    /// (or posts a notification that does). `done` gets nil once the phone has it, else why not.
+    func handOff(hash: String, done: @escaping (String?) -> Void) {
+        let session = WCSession.default
+        guard WCSession.isSupported(), session.activationState == .activated, session.isReachable else {
+            done("iPhone out of reach. Open Paigram there.")
+            return
+        }
+        session.sendMessage(["approveOnPhone": hash], replyHandler: { reply in
+            DispatchQueue.main.async { done(reply["ok"] as? Bool == true ? nil : "Open Paigram on your iPhone.") }
+        }, errorHandler: { _ in DispatchQueue.main.async { done("iPhone out of reach. Open Paigram there.") } })
+    }
+
     private func relayDraft(_ id: Int, fields: [String: String], finish: @escaping (String?) -> Void) {
         let session = WCSession.default
         guard WCSession.isSupported(), session.activationState == .activated, session.isReachable else {

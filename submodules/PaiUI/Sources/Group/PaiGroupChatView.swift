@@ -14,6 +14,7 @@ struct PaiGroupChatView: View {
     let back: () -> Void
     let openProfile: (String) -> Void
     let openChange: (String) -> Void
+    let openApprovals: () -> Void
 
     @State private var replyTo: PaiLogMessage?
     /// The items on screen now: "to the latest" shows while the newest is not.
@@ -24,7 +25,7 @@ struct PaiGroupChatView: View {
         let items = PaiGroupItems.build(rows: chat.rows, pending: chat.pending, busy: chat.busy, newSince: chat.marksAtOpen)
         let atNewest = items.last.map { onScreen.contains($0.id) } ?? true
         VStack(spacing: 0) {
-            PaiGroupHeader(store: store, chat: chat, back: back, openProfile: openProfile)
+            PaiGroupHeader(store: store, chat: chat, back: back, openProfile: openProfile, openApprovals: openApprovals)
             PaiGroupFilters(store: store, chat: chat)
             ScrollViewReader { proxy in
                 ZStack(alignment: .bottomTrailing) {

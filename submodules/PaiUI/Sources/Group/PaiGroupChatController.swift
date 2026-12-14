@@ -59,10 +59,14 @@ final class PaiGroupChatController: PaiHostedController {
         }
         let profile: (String) -> Void = { [weak self] slug in self?.openProfile(slug) }
         let change: (String) -> Void = { [weak self] hash in self?.openChange(hash) }
+        let approvals: () -> Void = { [weak self] in
+            guard let self, let navigation = self.navigationController as? NavigationController else { return }
+            PaiApprovals.open(context: self.context, navigationController: navigation)
+        }
         let look = self.look
         self.host(PaiSignInGate(close: back) {
             PaiLookedChat(look: look) {
-                PaiGroupChatView(store: PaiHost.store, chat: chat, back: back, openProfile: profile, openChange: change)
+                PaiGroupChatView(store: PaiHost.store, chat: chat, back: back, openProfile: profile, openChange: change, openApprovals: approvals)
             }
         }, placesOverKeyboard: true)
     }

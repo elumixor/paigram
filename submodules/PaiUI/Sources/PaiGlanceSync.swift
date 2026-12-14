@@ -168,11 +168,33 @@ public final class PaiGlanceSync: NSObject, WCSessionDelegate {
         throw PaiClientError(message: "Open Paigram on your Apple Watch, then try again")
     }
 
+    /// The watch's "Approve on iPhone": a card only this phone's passkey signs (a browser step, a root script, a datovka
+    /// send) opens on the Approvals screen; with Paigram in the background, a notification that opens it there.
+    private static func handOff(_ hash: String) {
+        guard let url = URL(string: PaiApprovals.link(focus: hash)) else { return }
+        if UIApplication.shared.applicationState == .active {
+            UIApplication.shared.open(url)
+            return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "Approve on iPhone"
+        content.body = "Your Watch handed this card here: it needs this iPhone's passkey."
+        content.sound = .default
+        content.threadIdentifier = "pai.approvals"
+        content.userInfo = ["url": url.absoluteString]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "pai.approve.\(hash)", content: content, trigger: nil))
+    }
+
     /// The watch asks for a fresh glance (`refresh`), or relays what it could not send itself: an answer (`answer` + `text`)
-    /// or a draft with its edits (`sendDraft` + `fields`).
+    /// or a draft with its edits (`sendDraft` + `fields`), or hands a passkey-only card to the phone (`approveOnPhone`).
     public func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
         guard let config else {
             replyHandler(["error": "signed out"])
+            return
+        }
+        if let hash = message["approveOnPhone"] as? String {
+            DispatchQueue.main.async { Self.handOff(hash) }
+            replyHandler(["ok": true])
             return
         }
         let source = PaiGlanceLiveSource(config: config)

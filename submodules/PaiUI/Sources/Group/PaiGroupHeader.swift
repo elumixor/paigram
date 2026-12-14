@@ -9,6 +9,7 @@ struct PaiGroupHeader: View {
     @ObservedObject var chat: PaiGroupStore
     let back: () -> Void
     let openProfile: (String) -> Void
+    let openApprovals: () -> Void
     @State private var showsUsage = false
 
     private static let control: CGFloat = 44
@@ -32,6 +33,9 @@ struct PaiGroupHeader: View {
         if parts.isEmpty { parts.append(shown.count == 1 ? (shown[0].role ?? "agent") : "\(shown.count) agents") }
         return parts.joined(separator: " · ")
     }
+
+    /// Cards waiting on his passkey.
+    private var approvals: Int { PaiChat.needs.filter(\.isApproval).count }
 
     /// The one agent a call reaches: only while exactly one is chosen, as on the web.
     private var callee: PaiAgent? {
@@ -66,6 +70,20 @@ struct PaiGroupHeader: View {
             .buttonStyle(.plain)
             Spacer(minLength: 0)
             HStack(spacing: 0) {
+                Button(action: openApprovals) {
+                    Image(systemName: "person.badge.key").font(.system(size: 16, weight: .semibold))
+                        .frame(width: Self.control, height: Self.control)
+                        .overlay(alignment: .topTrailing) {
+                            if approvals > 0 {
+                                Text("\(approvals)").font(.caption2.weight(.bold)).monospacedDigit().foregroundStyle(.white)
+                                    .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
+                                    .background(Color.paiWaiting, in: Capsule())
+                                    .offset(x: -4, y: 5)
+                            }
+                        }
+                }
+                .buttonStyle(PaiPressStyle())
+                .accessibilityLabel(approvals > 0 ? "Approvals, \(approvals) waiting" : "Approvals")
                 PaiUsageRing(usage: PaiChat.usage)
                     .onTapGesture { showsUsage = true }
                     .popover(isPresented: $showsUsage) { PaiUsageSheet(usage: PaiChat.usage) }

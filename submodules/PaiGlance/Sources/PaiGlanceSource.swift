@@ -456,7 +456,7 @@ extension PaiGlance {
         /// An op's call and its arguments, or a page's fields old → new and its final click.
         public let lines: [String]
         public let expires: Date?
-        /// A root script or a datovka send: only a passkey on the iPhone approves it, never the watch.
+        /// A root script, a datovka send or a browser step: only a passkey on the iPhone approves it, never the watch.
         public let needsPasskey: Bool
 
         public var isPending: Bool { status == "pending" }
@@ -500,7 +500,7 @@ extension PaiGlance {
                 }
             }
             self.lines = lines
-            needsPasskey = raw["executor"] as? String == "pai-root" || datovka
+            needsPasskey = raw["executor"] as? String == "pai-root" || datovka || raw["approval"] != nil
         }
     }
 }

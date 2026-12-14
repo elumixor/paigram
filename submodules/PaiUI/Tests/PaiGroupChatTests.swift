@@ -27,7 +27,7 @@ final class PaiGroupChatTests: XCTestCase {
     }
 
     private func need(_ agent: String?, ask: Int? = 1) -> PaiNeed {
-        PaiNeed(kind: "ask", id: UUID().uuidString, askId: ask, draftId: nil, messageId: nil, session: nil, agent: agent, from: "", question: "", options: [], freeText: nil, priority: nil, link: nil, createdAt: 0)
+        PaiNeed(kind: "ask", id: UUID().uuidString, askId: ask, draftId: nil, messageId: nil, session: nil, agent: agent, from: "", question: "", options: [], freeText: nil, priority: nil, link: nil, createdAt: 0, change: nil)
     }
 
     func testTapShowsThatAgentAloneLongPressAddsAndRemoves() {

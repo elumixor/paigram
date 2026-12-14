@@ -254,6 +254,13 @@ final class AuthorizedApplicationContext {
         if self.rootController.rootTabController == nil {
             self.rootController.addRootControllers(showCallsTab: self.showCallsTab)
         }
+        #if targetEnvironment(simulator)
+        // Paigram: `SIMCTL_CHILD_PAI_OPEN_URL=paigram://… xcrun simctl launch` opens a link at launch, without the
+        // "Open in Paigram?" prompt `simctl openurl` raises (screenshots of one screen).
+        if let link = ProcessInfo.processInfo.environment["PAI_OPEN_URL"], let url = URL(string: link) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.openUrl(url) }
+        }
+        #endif
         if let tabsController = self.rootController.viewControllers.first as? TabBarController, !tabsController.controllers.isEmpty, tabsController.selectedIndex >= 0 {
             let controller = tabsController.controllers[tabsController.selectedIndex]
             let combinedReady = combineLatest(tabsController.ready.get(), controller.ready.get())
@@ -953,6 +960,13 @@ final class AuthorizedApplicationContext {
             if url.scheme == "paigram" && url.host == "change" {
                 if let hash = url.pathComponents.last(where: { $0 != "/" }), #available(iOS 16.0, *) {
                     self.rootController.pushViewController(paiChangeController(context: self.context, hash: hash))
+                }
+                return
+            }
+            // Paigram: the Approvals screen, at one card (`paigram://approvals?change=<hash>`, the watch's hand-off).
+            if url.scheme == "paigram" && url.host == "approvals" {
+                if #available(iOS 16.0, *) {
+                    PaiApprovals.open(url: url, context: self.context, navigationController: self.rootController)
                 }
                 return
             }

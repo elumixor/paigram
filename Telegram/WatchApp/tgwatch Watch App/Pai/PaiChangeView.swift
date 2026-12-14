@@ -84,7 +84,7 @@ enum PaiWatchKey {
 }
 
 /// A sensitive change an agent asks to make: where, why and what it does, approved with this watch's key or denied.
-/// A root script or a datovka send says to approve it on the iPhone: pai takes only a passkey for those.
+/// A browser step, a root script or a datovka send hands its Approve to the iPhone: pai takes only a passkey for those.
 struct PaiChangeView: View {
     /// Who asks, from the glance's need; nil when a notification opened it (the change's agent stands in).
     let from: String?
@@ -92,6 +92,7 @@ struct PaiChangeView: View {
     @State private var pai = PaiWatch.shared
     @State private var change: PaiGlance.Change?
     @State private var message: String?
+    @State private var handed: String?
     @Environment(\.dismiss) private var dismiss
 
     private var busy: Bool { pai.answering.contains("change:\(hash)") }
@@ -108,7 +109,13 @@ struct PaiChangeView: View {
                     }
                     if change.isPending {
                         if change.needsPasskey {
-                            Text("Approve this one with your passkey on iPhone.").font(.footnote).foregroundStyle(.orange)
+                            if let handed {
+                                Label(handed, systemImage: "iphone").font(.footnote).foregroundStyle(.blue)
+                            } else {
+                                Button { handOff() } label: { Label("Approve on iPhone", systemImage: "iphone") }
+                                    .tint(.blue)
+                            }
+                            Text("Needs your iPhone's passkey.").font(.footnote).foregroundStyle(.secondary)
                         } else {
                             Button { decide(approve: true) } label: { Label("Approve", systemImage: "checkmark.seal.fill") }
                                 .tint(.green)
@@ -140,6 +147,13 @@ struct PaiChangeView: View {
             case let .success(change): self.change = change
             case .failure: message = "Can't reach pai"
             }
+        }
+    }
+
+    private func handOff() {
+        message = nil
+        pai.handOff(hash: hash) { error in
+            if let error { message = error } else { handed = "Open on iPhone: Paigram shows it now." }
         }
     }
 
@@ -201,7 +215,8 @@ struct PaiChangeNotificationView: View {
                 Label(done, systemImage: "checkmark.circle.fill").font(.footnote).foregroundStyle(.green)
             } else if let hash, change?.isPending ?? true {
                 if change?.needsPasskey == true {
-                    Text("Approve this one with your passkey on iPhone.").font(.footnote).foregroundStyle(.orange)
+                    Button { handOff(hash) } label: { Label("Approve on iPhone", systemImage: "iphone") }
+                        .tint(.blue)
                 } else {
                     Button { decide(hash, approve: true) } label: { Label("Approve", systemImage: "checkmark.seal.fill") }
                         .tint(.green)
@@ -218,6 +233,13 @@ struct PaiChangeNotificationView: View {
         .task {
             guard let hash else { return }
             pai.change(hash) { if case let .success(change) = $0 { self.change = change } }
+        }
+    }
+
+    private func handOff(_ hash: String) {
+        message = nil
+        pai.handOff(hash: hash) { error in
+            if let error { message = error } else { done = "Open on iPhone: Paigram shows it now" }
         }
     }
 

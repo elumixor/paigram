@@ -110,6 +110,8 @@ public struct PaiRun: Codable, Equatable {
         public let ask: Ask?
         public let answer: Answer?
         public let buttons: [Button]
+        /// A screenshot of the page it acts on, a path on pai (`/changes/<hash>.png`, `-after.png`).
+        public let image: String?
         public let startedAt: Double?
         public let endedAt: Double?
 
@@ -125,11 +127,12 @@ public struct PaiRun: Codable, Equatable {
             ask = try? c.decodeIfPresent(Ask.self, forKey: .ask)
             answer = try? c.decodeIfPresent(Answer.self, forKey: .answer)
             buttons = (try? c.decodeIfPresent([Button].self, forKey: .buttons)) ?? []
+            image = try? c.decodeIfPresent(String.self, forKey: .image)
             startedAt = try? c.decodeIfPresent(Double.self, forKey: .startedAt)
             endedAt = try? c.decodeIfPresent(Double.self, forKey: .endedAt)
         }
 
-        private enum CodingKeys: String, CodingKey { case id, title, state, message, detail, url, progress, ask, answer, buttons, startedAt, endedAt }
+        private enum CodingKeys: String, CodingKey { case id, title, state, message, detail, url, progress, ask, answer, buttons, image, startedAt, endedAt }
 
         /// What it asks while it waits on him.
         public var waiting: Ask? { state == .needsYou ? ask : nil }

@@ -41,6 +41,14 @@ public struct PaiChange: Codable, Equatable {
         public let boxName: String?
     }
 
+    /// A browser step's approval (docs/browser.md in pai): where, what it clicks, and the card's two or three lines.
+    public struct Approval: Codable, Equatable {
+        public let origin: String?
+        public let path: String?
+        public let action: String?
+        public let summary: String?
+    }
+
     public let hash: String
     public let status: String
     /// Epoch milliseconds.
@@ -52,6 +60,7 @@ public struct PaiChange: Codable, Equatable {
     public let op: Operation?
     public let page: Page?
     public let datovka: Datovka?
+    public let approval: Approval?
 
     public var isPending: Bool { status == "pending" }
 

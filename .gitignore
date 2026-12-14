@@ -92,3 +92,4 @@ node_modules
 .env
 bazel-paigram*
 submodules/PaiUI/Sources/PaiSecrets.swift
+.mocks/

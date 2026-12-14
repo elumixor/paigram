@@ -78,8 +78,12 @@ public struct PaiNeed: Codable, Identifiable, Equatable {
     /// The first link in its text, when there is one: the card opens it instead of making the user copy it out.
     public let link: String?
     public let createdAt: Double
+    /// A run's passkey step: the change card it waits on (`GET /changes/<hash>`), kept raw.
+    public let change: JSONValue?
 
     public var url: URL? { link.flatMap(URL.init(string:)) }
+    /// A run's step that waits on his passkey: a card of the Approvals screen.
+    public var isApproval: Bool { kind == "card" && change != nil }
     /// Whether it is a row in the group chat's Pending view (an ask, a draft, a run's step); a paused agent or a session's
     /// question is none.
     public var hasRow: Bool { askId != nil || draftId != nil || messageId != nil }
