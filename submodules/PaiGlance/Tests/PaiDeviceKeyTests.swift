@@ -217,6 +217,30 @@ final class PaiDeviceKeyTests: XCTestCase {
         XCTAssertEqual(datovka.lines.filter { $0.label == "File" }.count, 2)
     }
 
+    func testTitleFollowsTheBoxsCard() throws {
+        let confirm = try record(Self.root.replacingOccurrences(of: "Pin the paired iPhone keys", with: #"Confirm new iPhone: add \"Vlad's iPhone\" (1dc8 b376 8a8f 6ddd 5e89)"#))
+        XCTAssertEqual(PaiChangeFormat.title(kind: .root, record: confirm), "Confirm new iPhone")
+        XCTAssertEqual(PaiChangeFormat.binding(kind: .root, record: confirm).headline, "Confirm new iPhone")
+        XCTAssertEqual(PaiChangeFormat.reason(PaiChangeFormat.binding(kind: .root, record: confirm)), "Approve: Confirm new iPhone")
+        let long = try record(Self.root.replacingOccurrences(of: "Pin the paired iPhone keys", with: "Pin the paired iPhone keys in root, the secrets holder and the kill switch"))
+        let removal = try record(Self.root.replacingOccurrences(of: "Pin the paired iPhone keys", with: #"Remove Old iPhone from approvers: remove \"Old iPhone\" (1dc8)"#))
+        XCTAssertEqual(PaiChangeFormat.title(kind: .root, record: removal), "Remove Old iPhone from approvers")
+        XCTAssertEqual(PaiChangeFormat.title(kind: .root, record: long), "Confirm iPhones")
+        XCTAssertEqual(PaiChangeFormat.title(kind: .card, record: try record(Self.unlock)), "Unlock commands for 15 min on Mac and box")
+        let script = try record(Self.root.replacingOccurrences(of: "device-pins", with: "root-batch-28"))
+        XCTAssertNil(PaiChangeFormat.title(kind: .root, record: script))
+        XCTAssertEqual(PaiChangeFormat.binding(kind: .root, record: script).headline, "Run “root-batch-28” as root on the box")
+        XCTAssertNil(PaiChangeFormat.title(kind: .datovka, record: try record(Self.datovka)))
+    }
+
+    func testRefusalsNeverSendHimToARescueRun() {
+        for code in [PaiSignCode.noKey, .notPinned, .holder, .lapsed, .forged, .badAssertion, .alreadyPaired, .staleSignIn, .ticketGone, .nothingPinned] {
+            let words = code.words(box: "")
+            XCTAssertFalse(words.localizedCaseInsensitiveContains("rescue"), words)
+            XCTAssertFalse(words.localizedCaseInsensitiveContains("pin"), words)
+        }
+    }
+
     // MARK: The pin script
 
     private func pinScript(_ lines: [String]) -> Data {

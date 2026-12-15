@@ -24,6 +24,9 @@ public enum PaiApprove {
 
     public static func isOpen(_ hash: String) -> Bool { open.contains(hash) }
 
+    /// Posted on the main thread when a card's screen closes, approved or not: what shows keys or the unlock reloads.
+    public static let cardClosed = Notification.Name("pai.approve.cardClosed")
+
     // MARK: Approving
 
     /// Opens card `hash`'s screen; true once he approved it there, false when he closed it or it could not be shown.
@@ -44,6 +47,7 @@ public enum PaiApprove {
     /// The card's screen closed: its datovka files go.
     static func closed(_ hash: String) {
         open.remove(hash)
+        NotificationCenter.default.post(name: cardClosed, object: nil)
         let directory = filesDirectory(hash)
         guard FileManager.default.fileExists(atPath: directory.path) else { return }
         do {
@@ -90,14 +94,19 @@ public enum PaiApprove {
         return .screenshot(image)
     }
 
-    /// A root card's kept script, hashing to the card's sha256: pai's pin script as its keys, any other as its text.
+    /// A root card's kept script, hashing to the card's sha256: pai's pin script as its keys (each this iPhone, one that
+    /// approves already, or a new one), any other as its text.
     private static func script(_ hash: String, record: PaiCanonical.Value, vet: PaiChange.Vet?) async throws -> PaiReview.Extra {
         let data = try await client.data(PaiChangePath.script(hash))
         guard sha256(data) == record["args"]?["sha256"]?.string else { throw PaiApproveError("The script is not the one the card names.") }
         if record["args"]?["name"]?.string == PaiPins.name {
-            guard let keys = PaiPins.keys(in: data) else { throw PaiApproveError("This is not pai's pin script: do not approve it.") }
+            guard let keys = PaiPins.keys(in: data) else { throw PaiApproveError("This is not pai's iPhone confirmation: do not approve it.") }
             let mine = try PaiDeviceKeyStore.phone.publicKey()
-            return .pins(keys.map { PaiReview.Pin(id: $0.id, fingerprint: PaiDeviceKey.fingerprint(spki: $0.spki), thisIPhone: $0.spki == mine) })
+            // Which approve already is the box's word, shown only as a label: what is signed is the script's keys.
+            let approving = Set(((try? await Self.keys()) ?? []).filter { $0.pinned == true }.map(\.id))
+            return .pins(keys.map {
+                PaiReview.Pin(id: $0.id, fingerprint: PaiDeviceKey.fingerprint(spki: $0.spki), thisIPhone: $0.spki == mine, approves: approving.contains($0.id))
+            })
         }
         guard let text = String(data: data, encoding: .utf8) else { throw PaiApproveError("The script is not text.") }
         return .script(lines: text.components(separatedBy: "\n").map(PaiChangeFormat.escaped), vet: vet)
@@ -155,6 +164,14 @@ public enum PaiApprove {
 
     static func keys() async throws -> [PaiDeviceKeyRow] { try await client.call([PaiDeviceKeyRow].self, "/device-keys") }
 
+    /// Asks the box for the card that confirms the paired iPhones on the approving one (`POST /device-keys/pins`, the
+    /// same card while it waits): true when one waits, false when every paired iPhone approves already; throws the box's
+    /// refusal (`nothing-pinned`: no iPhone approves to confirm it).
+    static func confirmIPhones() async throws -> Bool {
+        let answer = try await client.call(JSONValue.self, "/device-keys/pins", method: "POST", body: [String: String]())
+        return answer["pinned"]?.bool != true
+    }
+
     // MARK: Pairing
 
     /// Pairs this iPhone's key: its key (made now when none is stored; a stored one that no longer loads is replaced,
@@ -211,7 +228,7 @@ public enum PaiApprove {
             throw PaiApproveError("The kill switch sent a malformed challenge.")
         }
         guard issued.allow.contains(PaiDeviceKey.keyId(spki: spki)) else {
-            throw PaiApproveError("This key is not pinned in the kill switch: do the rescue run (pai's docs/device-keys.md).")
+            throw PaiApproveError("The kill switch does not know this iPhone yet: confirm it on your other iPhone, then resume.")
         }
         let assertion = try await store.assert(challenge: challenge, origin: PaiDeviceKey.killswitchOrigin, reason: "Resume all of pai's work")
         _ = try await killSwitch("/killswitch/resume", body: ["challenge_id": issued.challengeId, "assertion": assertion.json])
@@ -241,7 +258,7 @@ struct PaiReview {
         case none
         case screenshot(UIImage)
         case script(lines: [String], vet: PaiChange.Vet?)
-        /// pai's pin script: each key it pins, this iPhone's or another's.
+        /// pai's device-pins script: each iPhone it lets approve, this one or another.
         case pins([Pin])
         case files([File])
     }
@@ -250,6 +267,8 @@ struct PaiReview {
         let id: String
         let fingerprint: String
         let thisIPhone: Bool
+        /// The box says it approves already (not new in this card).
+        let approves: Bool
     }
 
     struct File: Identifiable, Equatable {

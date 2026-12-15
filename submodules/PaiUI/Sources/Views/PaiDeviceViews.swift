@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PaiGlance
 import QuickLook
@@ -6,9 +7,11 @@ import UIKit
 
 // MARK: Settings › pai
 
-/// Settings › pai's device rows (pai's docs/device-keys.md): this iPhone's key (Pair, or paired and whether the secrets
-/// holder pins it, with the fingerprint this iPhone computes), the Apple Watch's (Add, or paired), the unlock window
-/// (15 min, 1 h, 4 h: a card approved here at once) and Lock now, and while the kill switch holds everything, Resume.
+/// Settings › pai's device rows (pai's docs/device-keys.md): this iPhone's key (Pair, or paired and whether it approves,
+/// with the fingerprint this iPhone computes), the Apple Watch's (Add, paired, or install Paigram on it first), the
+/// unlock window (15 min, 1 h, 4 h: a card approved here at once) and Lock now, and while the kill switch holds
+/// everything, Resume. Kept current: on appear, pull to refresh, back from the background, each key, device, unlock and
+/// card event of pai's stream, a card screen closing, and the watch's state changing.
 @available(iOS 16.0, *)
 @MainActor
 final class PaiDeviceModel: ObservableObject {
@@ -18,7 +21,44 @@ final class PaiDeviceModel: ObservableObject {
     @Published private(set) var unlock: PaiUnlockState?
     @Published private(set) var frozen = false
     @Published private(set) var busy = false
+    @Published private(set) var watch: PaiGlanceSync.WatchState = PaiGlanceSync.shared.watchState
+    /// Why no card waits to confirm this iPhone: the box's refusal, in Paigram's words.
+    @Published private(set) var waitingWhy: String?
     @Published var error: String?
+
+    private var subscriptions: Set<AnyCancellable> = []
+    private var reloadTask: Task<Void, Never>?
+    /// The keys (id and whether each approves) the card was last asked for.
+    private var askedFor: [String]?
+
+    /// The events after which keys, devices, the unlock or the kill switch may read otherwise.
+    static let reloadingKinds: Set<String> = [
+        PaiEvent.hello, "device-key.paired", "device-key.removed", "device-key.approvers", "device.linked", "device.revoked",
+        "change.decided", "unlock.changed", "killswitch.changed",
+    ]
+    private static let debounce: Duration = .milliseconds(300)
+
+    init() {
+        PaiHost.store.events
+            .sink { [weak self] event in self?.handle(event) }
+            .store(in: &subscriptions)
+        let center = NotificationCenter.default
+        Publishers.Merge(center.publisher(for: UIApplication.willEnterForegroundNotification), center.publisher(for: PaiApprove.cardClosed))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.reload() }
+            .store(in: &subscriptions)
+        center.publisher(for: PaiGlanceSync.watchChanged)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.watch = PaiGlanceSync.shared.watchState }
+            .store(in: &subscriptions)
+    }
+
+    /// A key, device, unlock, kill switch or card event, or the key notice kept in root's chat (`meta.event`
+    /// `key.changed`).
+    private func handle(_ event: PaiEvent) {
+        let notice = event.kind == "message.new" && event.payload["meta"]?["event"]?.string == "key.changed"
+        if notice || Self.reloadingKinds.contains(event.kind) { reload() }
+    }
 
     var phoneRow: PaiDeviceKeyRow? {
         spki.map(PaiDeviceKey.keyId).flatMap { id in keys.first { $0.id == id } }
@@ -28,13 +68,45 @@ final class PaiDeviceModel: ObservableObject {
         phoneRow.flatMap { phone in keys.first { $0.kind == "watch" && $0.device == phone.device } }
     }
 
+    /// A burst of triggers is one load.
+    func reload() {
+        reloadTask?.cancel()
+        reloadTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.debounce)
+            guard !Task.isCancelled else { return }
+            await self?.load()
+        }
+    }
+
     func load() async {
         var failures: [Error] = []
+        watch = PaiGlanceSync.shared.watchState
         do { spki = try PaiDeviceKeyStore.phone.publicKey() } catch { failures.append(error) }
         do { keys = try await PaiApprove.keys() } catch { failures.append(error) }
         do { unlock = try await PaiApprove.unlockState() } catch { failures.append(error) }
         do { frozen = try await PaiApprove.pauseState().killswitch.paused } catch { failures.append(error) }
+        await loadWaiting()
         error = failures.first.map(PaiApprove.words)
+    }
+
+    /// While this iPhone waits, the card that confirms it on the approving iPhone, asked for once per set of keys (the
+    /// same card while it waits, a lapsed one raised again), or why none can be.
+    private func loadWaiting() async {
+        guard phoneRow?.pinned == false else {
+            waitingWhy = nil
+            askedFor = nil
+            return
+        }
+        let set = keys.map { "\($0.id):\($0.pinned.map(String.init) ?? "-")" }
+        guard set != askedFor else { return }
+        askedFor = set
+        do {
+            waitingWhy = nil
+            let waits = try await PaiApprove.confirmIPhones()
+            if !waits, let fresh = try? await PaiApprove.keys() { keys = fresh }
+        } catch {
+            waitingWhy = PaiApprove.words(error)
+        }
     }
 
     func pair() async { await run { try await PaiApprove.pair() } }
@@ -60,7 +132,7 @@ final class PaiDeviceModel: ObservableObject {
 
 @available(iOS 16.0, *)
 struct PaiDeviceSection: View {
-    @StateObject private var model = PaiDeviceModel()
+    @ObservedObject var model: PaiDeviceModel
 
     private static let windows: [(String, Int)] = [("15 minutes", 15), ("1 hour", 60), ("4 hours", 240)]
 
@@ -76,12 +148,16 @@ struct PaiDeviceSection: View {
         } header: {
             Text("This iPhone")
         } footer: {
-            if let error = model.error {
-                Text(error).foregroundStyle(.red)
-            } else if model.phoneRow == nil {
-                Text("Pairing signs you in again and makes this iPhone's key: it approves pai's cards with Face ID and never leaves the iPhone.")
-            } else if model.phoneRow?.pinned == false {
-                Text("This key signs once it is pinned: approve the pin card on a pinned iPhone, or do the rescue run.")
+            VStack(alignment: .leading, spacing: 6) {
+                if let error = model.error { Text(error).foregroundStyle(.red) }
+                if model.phoneRow == nil {
+                    Text("Pairing signs you in again and makes this iPhone's key: it approves pai's cards with Face ID and never leaves the iPhone.")
+                } else if model.phoneRow?.pinned == false {
+                    Text(model.waitingWhy ?? "Confirm it on your other iPhone: a card waits there.")
+                }
+                if model.phoneRow != nil, model.watchRow == nil, model.watch == .notInstalled {
+                    Text("iPhone Watch app › Available Apps › Paigram")
+                }
             }
         }
         .task { await model.load() }
@@ -89,7 +165,7 @@ struct PaiDeviceSection: View {
 
     @ViewBuilder private var phone: some View {
         if let row = model.phoneRow, let spki = model.spki {
-            SettingsRow(symbol: "iphone", color: .blue, title: "This iPhone", value: row.pinned.map { $0 ? "Paired · pinned" : "Paired · not pinned" } ?? "Paired")
+            SettingsRow(symbol: "iphone", color: .blue, title: "This iPhone", value: row.pinned.map { $0 ? "Approves" : "Waiting for confirmation" } ?? "Paired")
             Text(PaiDeviceKey.fingerprint(spki: spki)).font(.paiMonoSmall).foregroundStyle(.secondary)
         } else {
             Button { Task { await model.pair() } } label: {
@@ -103,11 +179,19 @@ struct PaiDeviceSection: View {
         if let row = model.watchRow {
             SettingsRow(symbol: "applewatch", color: .green, title: "Apple Watch", value: "Paired")
             Text(row.spki.map { PaiDeviceKey.fingerprint(spki: $0) } ?? "not a P-256 key").font(.paiMonoSmall).foregroundStyle(.secondary)
-        } else if model.phoneRow != nil, PaiGlanceSync.shared.watchAvailable {
-            Button { Task { await model.addWatch() } } label: {
-                SettingsRow(symbol: "applewatch", color: .green, title: "Add Apple Watch")
+        } else if model.phoneRow != nil {
+            switch model.watch {
+            case .available:
+                // Its card is approved on this iPhone: only once this iPhone approves.
+                Button { Task { await model.addWatch() } } label: {
+                    SettingsRow(symbol: "applewatch", color: .green, title: "Add Apple Watch")
+                }
+                .disabled(model.busy || model.phoneRow?.pinned == false)
+            case .notInstalled:
+                SettingsRow(symbol: "applewatch", color: .green, title: "Apple Watch", value: "Install Paigram on the Watch")
+            case .none:
+                EmptyView()
             }
-            .disabled(model.busy)
         }
     }
 
@@ -130,10 +214,11 @@ struct PaiDeviceSection: View {
 
 // MARK: The card's screen
 
-/// A card's screen (`PaiApprove.approve`), presented over whatever opened it: the card fetched and checked, what its
-/// record says (escaped; a long value behind "more", never cut), what its kind brought (the screenshot, the script with
-/// pai's reviewer's verdict, the keys a pin script pins, the datovka files in QuickLook), and an explicit Approve that
-/// taps, asks Face ID and signs. A pin script's other iPhones each need his "it matches that iPhone" first.
+/// A card's screen (`PaiApprove.approve`), presented over whatever opened it, titled as the box words the card
+/// (`PaiChangeFormat.title`, else "Approve"): the card fetched and checked, what its record says (escaped; a long value
+/// behind "more", never cut), what its kind brought (the screenshot, the script with pai's reviewer's verdict, the
+/// iPhones a device-pins card lets approve, each new one's fingerprint to compare, the datovka files in QuickLook), and
+/// one explicit Approve that taps, asks Face ID and signs.
 @available(iOS 16.0, *)
 final class PaiChangeController: UIHostingController<PaiChangeView> {
     private let model: PaiChangeModel
@@ -188,8 +273,6 @@ final class PaiChangeModel: ObservableObject {
     @Published private(set) var signing = false
     @Published private(set) var approved = false
     @Published private(set) var error: String?
-    /// The other iPhones of a pin script he said match.
-    @Published var matched: Set<String> = []
     var close: () -> Void = {}
 
     /// How long "Approved" shows before the screen closes.
@@ -199,10 +282,10 @@ final class PaiChangeModel: ObservableObject {
         self.hash = hash
     }
 
-    var canApprove: Bool {
-        guard let review, !signing, !approved else { return false }
-        if case let .pins(pins) = review.extra { return pins.allSatisfy { $0.thisIPhone || matched.contains($0.id) } }
-        return true
+    var canApprove: Bool { review != nil && !signing && !approved }
+
+    var title: String {
+        review.flatMap { PaiChangeFormat.title(kind: $0.kind, record: $0.record) } ?? "Approve"
     }
 
     func load() async {
@@ -247,7 +330,7 @@ struct PaiChangeView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Approve")
+            .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(model.approved ? "Done" : "Cancel") { model.close() } }
@@ -296,24 +379,15 @@ struct PaiChangeView: View {
         case let .pins(pins):
             Section {
                 ForEach(pins) { pin in
-                    if pin.thisIPhone {
-                        line("This iPhone", pin.fingerprint)
-                    } else {
-                        Toggle(isOn: matchBinding(pin.id)) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Another iPhone \(pin.fingerprint)").font(.paiMonoSmall)
-                                Text("It matches that iPhone").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+                    line(pin.thisIPhone ? "This iPhone" : pin.approves ? "Your other iPhone" : "New iPhone", pin.fingerprint)
                 }
             } header: {
-                Text("Keys it pins")
+                Text("iPhones that approve")
             } footer: {
                 if !pins.contains(where: \.thisIPhone) {
-                    Text("This iPhone is not in the list: after it runs, this iPhone signs nothing.").foregroundStyle(.red)
-                } else {
-                    Text("Compare each other iPhone's fingerprint with Paigram › Settings › pai on it.")
+                    Text("This iPhone is not in the list: once approved, this iPhone approves nothing.").foregroundStyle(.red)
+                } else if pins.contains(where: { !$0.thisIPhone && !$0.approves }) {
+                    Text("Approve only if the new iPhone shows the same digits in Paigram › Settings › pai.")
                 }
             }
         case let .files(files):
@@ -325,12 +399,6 @@ struct PaiChangeView: View {
                 }
             }
         }
-    }
-
-    private func matchBinding(_ id: String) -> Binding<Bool> {
-        Binding(get: { model.matched.contains(id) }, set: { on in
-            if on { model.matched.insert(id) } else { model.matched.remove(id) }
-        })
     }
 
     private func line(_ label: String, _ value: String) -> some View {

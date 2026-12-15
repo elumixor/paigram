@@ -84,6 +84,8 @@ private func attempt<T>(_ body: () async throws -> T) async -> Result<T, Error> 
 struct SettingsView: View {
     @ObservedObject var store: PaiStore
     @ObservedObject var settings: PaiSettingsStore
+    /// The device rows' model, here so pull to refresh reloads it too.
+    @StateObject private var device = PaiDeviceModel()
     let close: () -> Void
 
     var body: some View {
@@ -93,7 +95,7 @@ struct SettingsView: View {
                 statusSection
                 usageSection
                 PaiCallsSection()
-                PaiDeviceSection()
+                PaiDeviceSection(model: device)
                 PaiPlacesSection()
                 PaiSleepSection()
                 PaiSignOutSection()
@@ -106,7 +108,11 @@ struct SettingsView: View {
                     if let error = settings.error ?? store.connectionError { Image(systemName: "bolt.slash").foregroundStyle(.red).help(error) }
                 }
             }
-            .refreshable { await settings.load() }
+            .refreshable {
+                async let devices: Void = device.load()
+                await settings.load()
+                await devices
+            }
         }
         .task {
             store.start()

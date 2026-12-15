@@ -184,7 +184,7 @@ public enum PaiSignCode: String {
     public func words(box message: String) -> String {
         switch self {
         case .noKey: return "This device holds no paired key: pair it in Paigram › Settings › pai."
-        case .notPinned: return "This key may not sign this card: an iPhone key signs once it is pinned, an Apple Watch key only pai's own checks."
+        case .notPinned: return "This device does not approve this card: a new iPhone approves once your other iPhone confirms it, an Apple Watch only pai's own checks."
         case .holder: return "The secrets holder did not answer: try again."
         case .lapsed: return "That took too long: tap Approve again."
         case .forged: return "This card fails pai's seals: do not approve it."
@@ -192,7 +192,7 @@ public enum PaiSignCode: String {
         case .alreadyPaired: return "This key is paired already."
         case .staleSignIn: return "Sign in again: pairing an iPhone takes a sign-in from the last 5 minutes."
         case .ticketGone: return "The sign-in expired or was used: pair again."
-        case .nothingPinned: return "No paired iPhone key is pinned yet: do the rescue run (pai's docs/device-keys.md)."
+        case .nothingPinned: return "No other iPhone approves yet, so none can confirm this one."
         case .notPending, .badRequest, .badKey, .badProof: return message
         }
     }
@@ -358,6 +358,21 @@ public enum PaiChangeFormat {
         return "Approve: \(headline)"
     }
 
+    /// The card screen's title as the box words the card, when it is one short line: the record's reason for pai's own
+    /// cards; for the device-pins card the reason up to its first ": " ("Confirm new iPhone: add …", else "Confirm
+    /// iPhones"); nil for every other card (the screen says "Approve").
+    public static func title(kind: PaiSignKind, record: PaiCanonical.Value) -> String? {
+        let pins = kind == .root && record["args"]?["name"]?.string == PaiPins.name
+        guard pins || (kind == .card && PaiChangeCheck.paiOp(record) != nil) else { return nil }
+        let reason = record["reason"]?.string ?? ""
+        let head = (pins ? reason.components(separatedBy: ": ").first ?? "" : reason).trimmingCharacters(in: .whitespaces)
+        if !head.isEmpty, head.count <= titleLimit { return escaped(head) }
+        return pins ? "Confirm iPhones" : nil
+    }
+
+    /// The longest reason a title takes whole.
+    static let titleLimit = 60
+
     public static func binding(kind: PaiSignKind, record: PaiCanonical.Value) -> PaiBinding {
         let args = record["args"]
         let arg = { (key: String) in text(args?[key]) }
@@ -372,6 +387,12 @@ public enum PaiChangeFormat {
             ] + vault)
         case .root:
             let sha = args?["sha256"]?.string.map { escaped(String($0.prefix(16))) } ?? "–"
+            if args?["name"]?.string == PaiPins.name {
+                return PaiBinding(headline: title(kind: kind, record: record) ?? PaiPins.name, lines: [
+                    PaiBindingLine(label: "Script", value: arg("name")),
+                    PaiBindingLine(label: "sha256", value: sha),
+                ])
+            }
             return PaiBinding(headline: "Run “\(arg("name"))” as root on the box", lines: [
                 PaiBindingLine(label: "Script", value: arg("name")),
                 PaiBindingLine(label: "sha256", value: sha),

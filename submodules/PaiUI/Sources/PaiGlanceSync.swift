@@ -111,7 +111,10 @@ public final class PaiGlanceSync: NSObject, WCSessionDelegate {
     }
 
     public func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
-        DispatchQueue.main.async { self.sendStoredToWatch() }
+        DispatchQueue.main.async {
+            self.sendStoredToWatch()
+            NotificationCenter.default.post(name: Self.watchChanged, object: nil)
+        }
     }
 
     public func sessionDidBecomeInactive(_ session: WCSession) {}
@@ -121,7 +124,14 @@ public final class PaiGlanceSync: NSObject, WCSessionDelegate {
     }
 
     public func sessionWatchStateDidChange(_ session: WCSession) {
-        DispatchQueue.main.async { self.sendStoredToWatch() }
+        DispatchQueue.main.async {
+            self.sendStoredToWatch()
+            NotificationCenter.default.post(name: Self.watchChanged, object: nil)
+        }
+    }
+
+    public func sessionReachabilityDidChange(_ session: WCSession) {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: Self.watchChanged, object: nil) }
     }
 
     // MARK: - Watch key
@@ -129,11 +139,23 @@ public final class PaiGlanceSync: NSObject, WCSessionDelegate {
     private static let watchKeyDefault = "pai.watch.key"
     private static let watchProofDefault = "pai.watch.proof"
 
+    /// Posted on the main thread when the paired watch, its Paigram install or its reach changes.
+    public static let watchChanged = Notification.Name("pai.watch.changed")
+
     /// A watch with Paigram on it, paired with this phone: what Add Apple Watch needs.
-    public var watchAvailable: Bool {
-        guard WCSession.isSupported() else { return false }
+    public var watchAvailable: Bool { watchState == .available }
+
+    /// What Settings › pai offers for the watch: nothing without a paired watch, else install Paigram on it, else Add.
+    public enum WatchState: Equatable {
+        case none, notInstalled, available
+    }
+
+    /// Unknown until the session activates (`watchChanged` follows): no hint to an iPhone with no watch.
+    public var watchState: WatchState {
+        guard WCSession.isSupported() else { return .none }
         let session = WCSession.default
-        return session.activationState == .activated && session.isPaired && session.isWatchAppInstalled
+        guard session.activationState == .activated, session.isPaired else { return .none }
+        return session.isWatchAppInstalled ? .available : .notInstalled
     }
 
     /// The watch hands over its device key's public half and proof once per key (`transferUserInfo`), kept for Add
