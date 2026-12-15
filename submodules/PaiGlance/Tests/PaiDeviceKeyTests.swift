@@ -273,6 +273,8 @@ extension PaiDeviceKeyTests {
         let vector: [String: Any] = ["publicKey": publicKey, "id": PaiDeviceKey.keyId(spki: spki), "fingerprint": PaiDeviceKey.fingerprint(spki: spki), "cases": cases]
         let data = try JSONSerialization.data(withJSONObject: vector, options: [.sortedKeys, .withoutEscapingSlashes])
         print("PAI_DEVICE_VECTOR \(String(decoding: data, as: UTF8.self))")
+        // The line is longer than stdout's buffer: flushed now, its tail is not left to exit, after XCTest's own lines.
+        fflush(stdout)
     }
 }
 
