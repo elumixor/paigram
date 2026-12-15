@@ -12,7 +12,6 @@ struct PaiGroupRow: View {
     let flashed: Bool
     let reply: () -> Void
     let openProfile: (String) -> Void
-    let openChange: (String) -> Void
 
     static let face: CGFloat = 34
     @Environment(\.paiLook) private var look
@@ -72,7 +71,7 @@ struct PaiGroupRow: View {
         if let card = PaiAsk.Card(row) {
             PaiGroupAskCard(row: row, card: card, answer: chat.answer(ask: card.askId))
         } else if let run = row.meta.run {
-            PaiGroupRunCard(row: row, run: run, owner: run.owner == row.from ? nil : store.agent(run.owner)?.name ?? run.owner, review: openChange)
+            PaiGroupRunCard(row: row, run: run, owner: run.owner == row.from ? nil : store.agent(run.owner)?.name ?? run.owner)
         } else if let draft = row.meta.draftId {
             PaiGroupDraftCard(row: row, draftId: draft, store: store)
         } else if row.meta.event == "call.ended" {

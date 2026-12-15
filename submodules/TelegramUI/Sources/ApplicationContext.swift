@@ -956,17 +956,18 @@ final class AuthorizedApplicationContext {
     
     func openUrl(_ url: URL, external: Bool = false) {
         if self.rootController.rootTabController != nil {
-            // Paigram: a pai change push opens its approve / deny screen.
-            if url.scheme == "paigram" && url.host == "change" {
-                if let hash = url.pathComponents.last(where: { $0 != "/" }), #available(iOS 16.0, *) {
-                    self.rootController.pushViewController(paiChangeController(context: self.context, hash: hash))
-                }
-                return
-            }
-            // Paigram: the Approvals screen, at one card (`paigram://approvals?change=<hash>`, the watch's hand-off).
+            // Paigram: the Approvals screen, with one card's screen over it (`paigram://approvals?change=<hash>`: a change
+            // push's Approve or tap, the watch's hand-off).
             if url.scheme == "paigram" && url.host == "approvals" {
                 if #available(iOS 16.0, *) {
                     PaiApprovals.open(url: url, context: self.context, navigationController: self.rootController)
+                }
+                return
+            }
+            // Paigram: the kill switch's push, into pai's settings, where Resume is (`paigram://killswitch`).
+            if url.scheme == "paigram" && url.host == "killswitch" {
+                if #available(iOS 16.0, *) {
+                    self.rootController.pushViewController(PaiSettingsController(context: self.context))
                 }
                 return
             }

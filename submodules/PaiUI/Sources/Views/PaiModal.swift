@@ -4,8 +4,13 @@ import UIKit
 /// (`.sheet`, `.photosPicker`, `.fileImporter`) from inside Telegram's controller tree go through Telegram's
 /// `ViewController.present`/`dismiss` overrides, where a dismiss pops the screen instead; this skips them.
 enum PaiModal {
-    @MainActor static func present(_ controller: UIViewController) {
-        topController()?.present(controller, animated: true)
+    /// False when it is not shown: no window to present on yet (a cold launch from a link), or UIKit refused it (the
+    /// top controller still presenting or dismissing), which leaves the controller without its presenter.
+    @discardableResult
+    @MainActor static func present(_ controller: UIViewController) -> Bool {
+        guard let top = topController() else { return false }
+        top.present(controller, animated: true)
+        return controller.presentingViewController != nil
     }
 
     @MainActor private static func topController() -> UIViewController? {

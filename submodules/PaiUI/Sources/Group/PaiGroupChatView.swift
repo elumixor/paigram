@@ -13,7 +13,6 @@ struct PaiGroupChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let back: () -> Void
     let openProfile: (String) -> Void
-    let openChange: (String) -> Void
     let openApprovals: () -> Void
 
     @State private var replyTo: PaiLogMessage?
@@ -108,7 +107,7 @@ struct PaiGroupChatView: View {
         case let .events(rows):
             PaiGroupEventRun(rows: rows)
         case let .row(row, place):
-            PaiGroupRow(row: row, place: place, store: store, chat: chat, flashed: flashed == row.id, reply: { replyTo = row }, openProfile: openProfile, openChange: openChange)
+            PaiGroupRow(row: row, place: place, store: store, chat: chat, flashed: flashed == row.id, reply: { replyTo = row }, openProfile: openProfile)
         case let .pending(message, place):
             PaiGroupPendingBubble(message: message, place: place, outbox: store.outbox)
         case let .working(slug, turn):

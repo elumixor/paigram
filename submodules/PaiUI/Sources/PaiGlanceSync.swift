@@ -1,4 +1,5 @@
 import Foundation
+import TelegramCore
 import UIKit
 import UserNotifications
 import WatchConnectivity
@@ -126,7 +127,7 @@ public final class PaiGlanceSync: NSObject, WCSessionDelegate {
     // MARK: - Watch key
 
     private static let watchKeyDefault = "pai.watch.key"
-    private static let watchNameDefault = "pai.watch.name"
+    private static let watchProofDefault = "pai.watch.proof"
 
     /// A watch with Paigram on it, paired with this phone: what Add Apple Watch needs.
     public var watchAvailable: Bool {
@@ -135,24 +136,27 @@ public final class PaiGlanceSync: NSObject, WCSessionDelegate {
         return session.activationState == .activated && session.isPaired && session.isWatchAppInstalled
     }
 
-    /// The watch hands over its approval key's public half once per key (`transferUserInfo`), kept for Add Apple Watch.
+    /// The watch hands over its device key's public half and proof once per key (`transferUserInfo`), kept for Add
+    /// Apple Watch while the watch is out of reach.
     public func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
-        guard let key = userInfo["watchKey"] as? String else { return }
+        guard let key = userInfo["watchKey"] as? String, let proof = userInfo["watchProof"] as? Data else { return }
         UserDefaults.standard.set(key, forKey: Self.watchKeyDefault)
-        UserDefaults.standard.set(userInfo["watchName"] as? String, forKey: Self.watchNameDefault)
+        UserDefaults.standard.set(proof, forKey: Self.watchProofDefault)
     }
 
-    /// The watch's approval key (SPKI DER, base64url) and its name: asked of the watch while it is reachable, else the
-    /// one it last handed over.
-    public func watchKey() async throws -> (publicKey: String, name: String) {
+    /// The watch's device key (SPKI DER, base64url) and its pairing proof, which this phone relays to pai as they are:
+    /// asked of the watch while it is reachable (and kept), else the ones it last handed over.
+    public func watchKey() async throws -> (publicKey: String, proof: PaiAssertion) {
         guard watchAvailable else { throw PaiClientError(message: "Install Paigram on your paired Apple Watch first") }
         let session = WCSession.default
         if session.isReachable {
             do {
                 return try await withCheckedThrowingContinuation { continuation in
                     session.sendMessage(["watchKey": true], replyHandler: { reply in
-                        if let key = reply["publicKey"] as? String {
-                            continuation.resume(returning: (key, reply["name"] as? String ?? "Apple Watch"))
+                        if let key = reply["publicKey"] as? String, let data = reply["proof"] as? Data, let proof = Self.proof(data) {
+                            UserDefaults.standard.set(key, forKey: Self.watchKeyDefault)
+                            UserDefaults.standard.set(data, forKey: Self.watchProofDefault)
+                            continuation.resume(returning: (key, proof))
                         } else {
                             continuation.resume(throwing: PaiClientError(message: reply["error"] as? String ?? "The watch sent no key"))
                         }
@@ -160,16 +164,23 @@ public final class PaiGlanceSync: NSObject, WCSessionDelegate {
                 }
             } catch let error as PaiClientError {
                 throw error
-            } catch {}
+            } catch {
+                Logger.shared.log("PaiGlanceSync", "watch out of reach for its key: \(error.localizedDescription)")
+            }
         }
-        if let key = UserDefaults.standard.string(forKey: Self.watchKeyDefault) {
-            return (key, UserDefaults.standard.string(forKey: Self.watchNameDefault) ?? "Apple Watch")
+        if let key = UserDefaults.standard.string(forKey: Self.watchKeyDefault),
+           let proof = UserDefaults.standard.data(forKey: Self.watchProofDefault).flatMap(Self.proof) {
+            return (key, proof)
         }
         throw PaiClientError(message: "Open Paigram on your Apple Watch, then try again")
     }
 
-    /// The watch's "Approve on iPhone": a card only this phone's passkey signs (a browser step, a root script, a datovka
-    /// send) opens on the Approvals screen; with Paigram in the background, a notification that opens it there.
+    private static func proof(_ data: Data) -> PaiAssertion? {
+        try? JSONDecoder().decode(PaiAssertion.self, from: data)
+    }
+
+    /// The watch's "Approve on your iPhone": a card the watch does not sign (a browser step, a root script, a datovka
+    /// send, a Watch key) opens on the Approvals screen; with Paigram in the background, a notification that opens it.
     private static func handOff(_ hash: String) {
         guard let url = URL(string: PaiApprovals.link(focus: hash)) else { return }
         if UIApplication.shared.applicationState == .active {
@@ -177,8 +188,8 @@ public final class PaiGlanceSync: NSObject, WCSessionDelegate {
             return
         }
         let content = UNMutableNotificationContent()
-        content.title = "Approve on iPhone"
-        content.body = "Your Watch handed this card here: it needs this iPhone's passkey."
+        content.title = "Approve on your iPhone"
+        content.body = "Your Watch handed this card here: only this iPhone signs it."
         content.sound = .default
         content.threadIdentifier = "pai.approvals"
         content.userInfo = ["url": url.absoluteString]
@@ -186,7 +197,7 @@ public final class PaiGlanceSync: NSObject, WCSessionDelegate {
     }
 
     /// The watch asks for a fresh glance (`refresh`), or relays what it could not send itself: an answer (`answer` + `text`)
-    /// or a draft with its edits (`sendDraft` + `fields`), or hands a passkey-only card to the phone (`approveOnPhone`).
+    /// or a draft with its edits (`sendDraft` + `fields`), or hands a card only the iPhone signs to it (`approveOnPhone`).
     public func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
         guard let config else {
             replyHandler(["error": "signed out"])
@@ -216,7 +227,7 @@ public final class PaiGlanceSync: NSObject, WCSessionDelegate {
                     DispatchQueue.main.async { self.refresh(force: true) }
                 }
                 var reply: [String: Any] = ["ok": (try? result.get()) != nil]
-                if case let .failure(PaiGlanceError.refused(reason)) = result {
+                if case let .failure(PaiGlanceError.refused(reason, _)) = result {
                     reply["error"] = reason
                 }
                 replyHandler(reply)

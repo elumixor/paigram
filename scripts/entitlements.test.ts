@@ -16,3 +16,9 @@ test("a missing profile lacks everything", () => {
 test("a profile from before HealthKit needs reprovisioning", () => {
   expect(missingEntitlements({ "com.apple.developer.networking.wifi-info": true, "com.apple.developer.associated-domains": "*" })).toEqual(["com.apple.developer.healthkit"]);
 });
+
+test("the app claims pai's links and no pai webcredentials: pai has no passkeys", async () => {
+  const build = await Bun.file(new URL("../Telegram/BUILD", import.meta.url)).text();
+  expect(build).toContain("<string>applinks:pai.desk.atmagaming.com</string>");
+  expect(build).not.toContain("webcredentials:pai.");
+});

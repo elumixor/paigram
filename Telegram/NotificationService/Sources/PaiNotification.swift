@@ -73,16 +73,16 @@ enum PaiNotification {
 
     // MARK: Change cards pushed by the box
 
-    /// A change card an Apple Watch key may approve (`change.requested` with category `pai.change`, `paiChange.hash`).
+    /// A change card waiting on his approval (`change.requested` with category `pai.change`, `paiChange.hash`).
     static func isBoxChange(_ content: UNNotificationContent) -> Bool {
         return content.categoryIdentifier == changeCategory && content.userInfo["paiChange"] is [String: Any] && content.userInfo["from_id"] == nil
     }
 
     static let changeCategory = "pai.change"
 
-    /// Registers `pai.change` before the banner shows. Approve is a foreground action: on the iPhone it opens the passkey
-    /// prompt (`AppDelegate`), on the watch it launches the watch app, which signs with its Secure Enclave key. Deny goes to
-    /// the box from wherever it is tapped.
+    /// Registers `pai.change` before the banner shows. Approve is a foreground action: on the iPhone it opens the card's
+    /// screen (`AppDelegate`, `PaiApprove`), on the watch the card in the watch app; neither signs until his Approve there.
+    /// Deny goes to the box from wherever it is tapped.
     static func decorateBoxChange(_ content: UNNotificationContent, completion: @escaping (UNNotificationContent) -> Void) {
         let approve = UNNotificationAction(identifier: "pai.change.approve", title: "Approve", options: [.authenticationRequired, .foreground])
         let deny = UNNotificationAction(identifier: "pai.change.deny", title: "Deny", options: [.destructive, .authenticationRequired])

@@ -1,15 +1,17 @@
 import AuthenticationServices
 import Foundation
 import PaiCallRecording
-import PaiPasskeyCore
+import PaiGlance
 import Security
 import TelegramCore
 import UIKit
 
 /// This phone's own credential for the box. The app ships with none: signing in opens the box's link page
 /// (`/#/link`) in a web sign-in sheet, the person signed in there (Desk's Clerk account, on `PAI_ALLOWED`) links the
-/// phone, and the box answers `paigram://pai-auth` with a device token that lives in the keychain. Signing out
-/// revokes it on the box; a 401 means it was revoked elsewhere, so it is forgotten here too.
+/// phone, and the box answers `paigram://pai-auth` with a device token that lives in the keychain. The token is
+/// transport only: it never signs (this iPhone's device key does, `PaiApprove`). Signing out revokes it on the box,
+/// which voids the keys bound to this device; a 401 means it was revoked elsewhere, so it is forgotten here too. Also
+/// the pair sheet: a fresh sign-in's ticket for pairing this iPhone's key.
 public enum PaiAuth {
     /// Posted on the main queue whenever the phone signs in or out.
     public static let didChange = Notification.Name("PaiAuth.didChange")
@@ -68,6 +70,37 @@ public enum PaiAuth {
             throw PaiClientError(message: "The box did not link this phone")
         }
         store(token)
+    }
+
+    /// A ticket for pairing this iPhone's key (`POST /device-keys`): `/link?pair=1` in a sheet without Safari's
+    /// cookies, so the sign-in is a new one (the box mints a ticket only for a Clerk sign-in at most 5 minutes old),
+    /// answered with `paigram://pai-auth?ticket=&expires=&state=`. The ticket is bound to `codeChallenge`'s verifier.
+    @MainActor
+    static func pairTicket(codeChallenge: String) async throws -> String {
+        let state = Base64URL.encode(PKCE.randomBytes(16))
+        guard let url = pairURL(base: PaiSecrets.baseURL, state: state, codeChallenge: codeChallenge) else {
+            throw PaiClientError(message: "Server address is not a valid URL")
+        }
+        return try ticket(from: try await PaiWebSheet.run(url: url, callbackScheme: callbackScheme, cookies: .fresh), state: state)
+    }
+
+    static func pairURL(base: String, state: String, codeChallenge: String) -> URL? {
+        guard var components = URLComponents(string: base) else { return nil }
+        components.path = (components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path) + "/link"
+        components.queryItems = [URLQueryItem(name: "pair", value: "1"), URLQueryItem(name: "state", value: state), URLQueryItem(name: "code_challenge", value: codeChallenge)]
+        components.fragment = nil
+        return components.url
+    }
+
+    /// The ticket a pair sheet's callback carries; its `state` must be the one this phone sent.
+    static func ticket(from callback: URL, state: String) throws -> String {
+        let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let value = { (name: String) in items.first(where: { $0.name == name })?.value }
+        guard callback.scheme == callbackScheme, callback.host == "pai-auth", value("state") == state else {
+            throw PaiClientError(message: "The sign-in page returned another request: pair again")
+        }
+        guard let ticket = value("ticket"), !ticket.isEmpty else { throw PaiClientError(message: "The sign-in page returned no ticket") }
+        return ticket
     }
 
     /// Revokes the token on the box (best effort) and forgets it here.
@@ -129,6 +162,14 @@ public enum PaiAuth {
     }
 }
 
+/// Whose cookies a web sign-in sheet starts with.
+enum PaiWebSheetCookies {
+    /// Safari's: a phone already signed in to Desk only confirms.
+    case shared
+    /// None: he signs in inside the sheet, every time (the pair sheet: the box takes only a fresh sign-in).
+    case fresh
+}
+
 /// `ASWebAuthenticationSession` as one async call; by default it shares Safari's cookies, so a phone already signed in
 /// to Desk only confirms (`cookies: .fresh` = a sheet of its own, where he signs in anew). Also how a mailbox is connected (Google's consent, answered with `paigram://pai-mailbox`).
 final class PaiWebSheet: NSObject, ASWebAuthenticationPresentationContextProviding {
@@ -150,7 +191,7 @@ final class PaiWebSheet: NSObject, ASWebAuthenticationPresentationContextProvidi
                 }
             }
             session.presentationContextProvider = signIn
-            session.prefersEphemeralWebBrowserSession = cookies.prefersEphemeralSession
+            session.prefersEphemeralWebBrowserSession = cookies == .fresh
             signIn.session = session
             running = signIn
             if !session.start() {

@@ -62,7 +62,7 @@ final class PaiGroupStore: ObservableObject {
     private static let filtersKey = "pai.groupFilters"
     private static let page = 60
     private static let revealPages = 6
-    private static let cacheName = "group"
+    private static let cacheName = "group.\(PaiRun.cacheVersion)"
 
     init(store: PaiStore, agents: [String], spot: PaiLink.Spot?) {
         self.store = store

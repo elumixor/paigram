@@ -34,7 +34,7 @@ struct PaiGroupHeader: View {
         return parts.joined(separator: " · ")
     }
 
-    /// Cards waiting on his passkey.
+    /// Cards waiting on his approval.
     private var approvals: Int { PaiChat.needs.filter(\.isApproval).count }
 
     /// The one agent a call reaches: only while exactly one is chosen, as on the web.

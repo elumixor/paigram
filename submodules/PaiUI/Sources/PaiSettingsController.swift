@@ -93,7 +93,7 @@ struct SettingsView: View {
                 statusSection
                 usageSection
                 PaiCallsSection()
-                PaiPasskeySection()
+                PaiDeviceSection()
                 PaiPlacesSection()
                 PaiSleepSection()
                 PaiSignOutSection()

@@ -10,8 +10,6 @@ struct PaiGroupRunCard: View {
     let run: PaiRun
     /// Who runs it, when not the row's own agent.
     let owner: String?
-    /// Opens a passkey step's whole change (`paiChangeController`).
-    let review: (String) -> Void
 
     @StateObject private var presser: PaiRunPresser
     @State private var unfolded = false
@@ -19,11 +17,10 @@ struct PaiGroupRunCard: View {
 
     private static let stateText: [PaiRun.State: String] = [.running: "Running", .waiting: "Waiting for you", .done: "Done", .failed: "Failed", .cancelled: "Cancelled"]
 
-    init(row: PaiLogMessage, run: PaiRun, owner: String?, review: @escaping (String) -> Void) {
+    init(row: PaiLogMessage, run: PaiRun, owner: String?) {
         self.row = row
         self.run = run
         self.owner = owner
-        self.review = review
         self._presser = StateObject(wrappedValue: PaiRunPresser(run: run.id))
     }
 
@@ -50,7 +47,7 @@ struct PaiGroupRunCard: View {
                 }
                 ForEach(run.steps) { step in
                     Divider()
-                    PaiGroupRunStep(step: step, now: now, presser: presser, review: review)
+                    PaiGroupRunStep(step: step, now: now, presser: presser)
                 }
                 if run.state.isEnded, let result = run.result?.paiNonEmpty {
                     Text(result).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

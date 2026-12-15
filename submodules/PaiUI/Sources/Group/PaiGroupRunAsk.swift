@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What a waiting step asks of him, by its kind: a passkey (the change's question, its time left, Deny and Approve,
-/// which opens the system passkey sheet; Details opens the whole change), a one-time code (one field iOS fills from
+/// What a waiting step asks of him, by its kind: an approval (the card's question, its time left, Deny and Approve,
+/// which opens the card's screen, as a tap on the question does; Face ID signs there), a one-time code (one field iOS fills from
 /// the SMS, sent once full), an approval in another app (the number big, a countdown, nothing to press), a choice, an
 /// instruction or the live view (the question, its buttons), a short text (a field sent on return; a password is taken
 /// only on pai's own page).
@@ -11,15 +11,14 @@ struct PaiGroupRunAsk: View {
     let ask: PaiRun.Ask
     let now: Date
     @ObservedObject var presser: PaiRunPresser
-    let review: (String) -> Void
 
     @State private var typed = ""
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         switch ask {
-        case let .passkey(hash, change):
-            passkey(hash: hash, change: change)
+        case let .approve(hash, change):
+            approve(hash: hash, change: change)
         case let .code(sentTo, length, expiresAt, wrong):
             code(sentTo: sentTo, length: length, expiresAt: expiresAt, wrong: wrong)
         case let .confirmOnPhone(digits, expiresAt):
@@ -45,13 +44,13 @@ struct PaiGroupRunAsk: View {
         Text(text).font(.footnote).fixedSize(horizontal: false, vertical: true)
     }
 
-    // MARK: Passkey
+    // MARK: Approve
 
-    private func passkey(hash: String, change: PaiChange) -> some View {
+    private func approve(hash: String, change: PaiChange) -> some View {
         let left = change.expires.map { $0 / 1000 - now.timeIntervalSince1970 } ?? 0
         let open = change.isPending && left > 0
         return VStack(alignment: .leading, spacing: 8) {
-            Button { review(hash) } label: {
+            Button { presser.approve(step, hash: hash) } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(change.question(headline: step.title)).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -59,7 +58,8 @@ struct PaiGroupRunAsk: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Shows everything the passkey signs")
+            .disabled(!open || presser.busy != nil)
+            .accessibilityHint("Opens the card's screen: everything Face ID signs")
             Text(open ? "Waiting for you · \(PaiRunClock.left(change.expires ?? 0, now: now)) left" : change.isPending ? "Expired" : change.status.capitalized)
                 .font(.caption).foregroundStyle(open ? Color.paiWaiting : .secondary)
             if open {
@@ -67,7 +67,7 @@ struct PaiGroupRunAsk: View {
                     Button("Deny", role: .destructive) { presser.deny(step, hash: hash) }
                         .buttonStyle(.bordered)
                     Button { presser.approve(step, hash: hash) } label: {
-                        Label("Approve", systemImage: "person.badge.key.fill")
+                        Label("Approve", systemImage: "iphone")
                     }
                     .buttonStyle(.borderedProminent)
                 }

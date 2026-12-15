@@ -2,7 +2,8 @@ load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
 load("@build_bazel_rules_apple//apple:ios.bzl", "ios_unit_test")
 load("@build_bazel_rules_apple//apple/testing/default_runner:ios_test_runner.bzl", "ios_test_runner")
 
-# Foundation-only: the app, the home-screen widget and (copied in by the watch build) the watch app share it.
+# System frameworks only (Foundation, CryptoKit, Security, LocalAuthentication): the app, the home-screen widget
+# and (copied in by the watch build) the watch app share it.
 swift_library(
     name = "PaiGlance",
     module_name = "PaiGlance",
@@ -39,7 +40,8 @@ ios_test_runner(
 
 ios_unit_test(
     name = "PaiGlanceTests",
-    minimum_os_version = "13.0",
+    # The app's floor (Telegram/BUILD): the device key's CryptoKit calls need iOS 14.
+    minimum_os_version = "15.0",
     runner = ":PaiGlanceTestRunner",
     deps = [
         ":PaiGlanceTestsLib",

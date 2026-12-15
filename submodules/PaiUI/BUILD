@@ -23,7 +23,6 @@ swift_library(
         "//submodules/AlertUI:AlertUI",
         "//submodules/PromptUI:PromptUI",
         "//submodules/PaiGlance:PaiGlance",
-        "//submodules/PaiPasskeyCore:PaiPasskeyCore",
         "//submodules/PaiPlaces:PaiPlaces",
         "//submodules/PaiSleep:PaiSleep",
         "//submodules/PaiCallRecording:PaiCallRecording",

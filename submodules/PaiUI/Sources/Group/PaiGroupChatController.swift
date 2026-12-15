@@ -21,7 +21,7 @@ public enum PaiGroupChat {
     }
 
     /// Opens the group chat showing `agents` when given, scrolled to `spot` (a message, a card) when given. A group chat already in the
-    /// stack (under a profile or a change it opened) is popped back to and takes them; only without one is a new one
+    /// stack (under a profile it opened) is popped back to and takes them; only without one is a new one
     /// pushed. Main thread only.
     @available(iOS 16.0, *)
     public static func open(context: AccountContext, navigationController: NavigationController, agents: [String] = [], spot: PaiLink.Spot? = nil) {
@@ -58,7 +58,6 @@ final class PaiGroupChatController: PaiHostedController {
             _ = (self?.navigationController as? NavigationController)?.popViewController(animated: true)
         }
         let profile: (String) -> Void = { [weak self] slug in self?.openProfile(slug) }
-        let change: (String) -> Void = { [weak self] hash in self?.openChange(hash) }
         let approvals: () -> Void = { [weak self] in
             guard let self, let navigation = self.navigationController as? NavigationController else { return }
             PaiApprovals.open(context: self.context, navigationController: navigation)
@@ -66,7 +65,7 @@ final class PaiGroupChatController: PaiHostedController {
         let look = self.look
         self.host(PaiSignInGate(close: back) {
             PaiLookedChat(look: look) {
-                PaiGroupChatView(store: PaiHost.store, chat: chat, back: back, openProfile: profile, openChange: change, openApprovals: approvals)
+                PaiGroupChatView(store: PaiHost.store, chat: chat, back: back, openProfile: profile, openApprovals: approvals)
             }
         }, placesOverKeyboard: true)
     }
@@ -108,11 +107,6 @@ final class PaiGroupChatController: PaiHostedController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         PaiGroupChat.onScreen = nil
-    }
-
-    /// A change card's Review opens the whole change, approved there with the passkey.
-    private func openChange(_ hash: String) {
-        (navigationController as? NavigationController)?.pushViewController(paiChangeController(context: context, hash: hash))
     }
 
     /// An agent's face opens its native profile (its peer, `PaiAgentPeers`).

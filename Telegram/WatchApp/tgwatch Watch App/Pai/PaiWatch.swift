@@ -1,5 +1,7 @@
 import Foundation
 import Observation
+import os
+import Security
 import UserNotifications
 import WatchConnectivity
 import WatchKit
@@ -33,6 +35,8 @@ final class PaiWatch: NSObject, WCSessionDelegate {
             WCSession.default.activate()
         }
         registerChangeCategory()
+        // The approval key of builds before device keys (`pai.watchkey`), which nothing verifies any more.
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "pai.watchkey", kSecAttrAccount as String: "signing"] as CFDictionary)
     }
 
     /// The `paigram://` links complications open.
@@ -114,7 +118,7 @@ final class PaiWatch: NSObject, WCSessionDelegate {
             switch result {
             case .success: finish(nil)
             // The box was reached and said no: the phone would hear the same.
-            case let .failure(PaiGlanceError.refused(reason)): finish(reason)
+            case let .failure(PaiGlanceError.refused(reason, _)): finish(reason)
             case .failure: self.relayDraft(draft.id, fields: fields, finish: finish)
             }
         }
@@ -144,17 +148,55 @@ final class PaiWatch: NSObject, WCSessionDelegate {
         }
     }
 
-    /// Approves change `hash` with this watch's Secure Enclave key (`PaiWatchKey`), or denies it. `done` gets nil once
-    /// the box took it, else what to tell the user.
-    /// The need `change:<hash>` stands for (also when no glance carries it: a notification opened it).
-    func decideChange(hash: String, approve: Bool, done: @escaping (String?) -> Void) {
+    /// Approves `change` with this watch's device key (pai's docs/device-keys.md): the card shown is checked again
+    /// (its record hashes to it, it waits, the watch may sign it), tapped with this watch's key, and its challenge
+    /// rebuilt from the record and the tap is signed after the watch's passcode or wrist check. `done` gets nil once the
+    /// box took it, else what to tell him.
+    func approve(_ change: PaiGlance.Change, done: @escaping (String?) -> Void) {
+        decide(hash: change.hash, done: done) { source, finish in
+            let store = PaiDeviceKeyStore.watch
+            let kind: PaiSignKind
+            let spki: Data?
+            do {
+                kind = try PaiChangeCheck.check(requested: change.hash, hash: change.hash, status: change.status, record: change.record)
+                spki = try store.publicKey()
+            } catch {
+                return finish(error.localizedDescription)
+            }
+            guard let record = change.record, change.watchSigns else { return finish(Self.phoneOnly) }
+            guard let spki else { return finish(Self.addHint) }
+            source.tap(hash: change.hash, keyId: PaiDeviceKey.keyId(spki: spki)) { result in
+                Task {
+                    do {
+                        let challenge = try PaiChangeCheck.challenge(kind: kind, hash: change.hash, record: record, tap: try result.get())
+                        let reason = change.binding.map(PaiChangeFormat.reason) ?? "Approve a change"
+                        let assertion = try await store.assert(challenge: challenge, reason: reason)
+                        source.approve(hash: change.hash, assertion: assertion) { finish(Self.say($0.error)) }
+                    } catch {
+                        finish(Self.say(error))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Denies change `hash`: the device token alone may say no.
+    func deny(hash: String, done: @escaping (String?) -> Void) {
+        decide(hash: hash, done: done) { source, finish in
+            source.denyChange(hash: hash) { finish(Self.say($0.error)) }
+        }
+    }
+
+    /// One answer on the card `hash`: the need `change:<hash>` answering meanwhile (also when no glance carries it: a
+    /// notification opened it), gone from the glance once the box took it.
+    private func decide(hash: String, done: @escaping (String?) -> Void, _ send: (PaiGlanceLiveSource, @escaping (String?) -> Void) -> Void) {
         let needId = "change:\(hash)"
         guard let config = PaiVault.config else {
             done("Open Paigram on your iPhone and sign in to pai.")
             return
         }
         answering.insert(needId)
-        let finish = { (error: String?) in
+        send(PaiGlanceLiveSource(config: config)) { error in
             DispatchQueue.main.async {
                 self.answering.remove(needId)
                 if error == nil, let glance = self.glance {
@@ -164,36 +206,15 @@ final class PaiWatch: NSObject, WCSessionDelegate {
                 done(error)
             }
         }
-        let source = PaiGlanceLiveSource(config: config)
-        guard approve else {
-            source.denyChange(hash: hash) { finish(Self.say($0.error)) }
-            return
-        }
-        source.watchChallenge(hash: hash) { result in
-            switch result {
-            case let .failure(error): finish(Self.say(error))
-            case let .success((challenge, keys)):
-                do {
-                    let key = try PaiWatchKey.publicKey()
-                    let id = PaiWatchKey.id(of: key)
-                    guard keys.contains(id) else {
-                        finish(PaiWatchKey.addHint)
-                        return
-                    }
-                    let signature = try PaiWatchKey.sign(hash: hash, challenge: challenge)
-                    source.watchApprove(hash: hash, key: id, challenge: challenge, signature: signature) { finish(Self.say($0.error)) }
-                } catch {
-                    finish(error.localizedDescription)
-                }
-            }
-        }
     }
+
+    static let addHint = "Add this watch first: on iPhone, Paigram › Settings › pai › Add Apple Watch."
+    static let phoneOnly = "Only your iPhone approves this card: Approve on your iPhone."
 
     // MARK: - Change notifications
 
     /// The box's `change.requested` push (category `pai.change`, `paiChange.hash`): Approve and Deny on the wrist. Approve is a
-    /// foreground action, so watchOS launches this app to sign with the Secure Enclave key, which never leaves the watch; the
-    /// long look (`PaiChangeNotificationController`) carries its own buttons, which sign in place.
+    /// foreground action that only opens the card in this app, where its own Approve signs; Deny goes to the box.
     static let changeCategory = "pai.change"
     static let approveAction = "pai.change.approve"
     static let denyAction = "pai.change.deny"
@@ -221,24 +242,15 @@ final class PaiWatch: NSObject, WCSessionDelegate {
         path = [.change(hash)]
     }
 
-    /// Why the last approval from a notification failed, shown on the change screen.
-    private(set) var changeFailure: [String: String] = [:]
-
     private func respond(to response: UNNotificationResponse, done: @escaping () -> Void) {
         guard let hash = Self.changeHash(response.notification.request.content.userInfo) else {
             done()
             return
         }
         switch response.actionIdentifier {
-        case Self.approveAction, Self.denyAction:
-            let approve = response.actionIdentifier == Self.approveAction
-            if approve { openChange(hash) }
-            changeFailure[hash] = nil
-            decideChange(hash: hash, approve: approve) { error in
-                if let error { self.changeFailure[hash] = error }
-                done()
-            }
-        case UNNotificationDefaultActionIdentifier:
+        case Self.denyAction:
+            deny(hash: hash) { _ in done() }
+        case Self.approveAction, UNNotificationDefaultActionIdentifier:
             openChange(hash)
             done()
         default:
@@ -246,21 +258,58 @@ final class PaiWatch: NSObject, WCSessionDelegate {
         }
     }
 
+    /// What to tell him of a failed call: the box's code in words for this watch, else its reason.
     private static func say(_ error: Error?) -> String? {
         guard let error else { return nil }
-        if case let PaiGlanceError.refused(reason) = error {
-            return reason.hasPrefix("no Apple Watch key") ? PaiWatchKey.addHint : reason
+        guard case let PaiGlanceError.refused(reason, code) = error else { return error is PaiDeviceKeyStore.KeyError ? error.localizedDescription : "Can't reach pai" }
+        switch code.flatMap(PaiSignCode.init) {
+        case .noKey?: return addHint
+        case .notPinned?: return phoneOnly
+        case let known?: return known.words(box: reason)
+        case nil: return reason
         }
-        return "Can't reach pai"
     }
 
-    /// Hands the watch key to the phone once per key, so Add Apple Watch there works while this app is closed.
+    /// This watch's device key, made on first use, and its pairing proof (one passcode or wrist check), which the
+    /// phone relays to pai as they are. A pairing he `asked` for (the phone's Add Apple Watch) replaces a stored key
+    /// that no longer loads, as the iPhone's own pairing does; the background offer never replaces one.
+    private func keyAndProof(asked: Bool = false) async throws -> (publicKey: String, proof: Data) {
+        let store = PaiDeviceKeyStore.watch
+        let spki: Data
+        do {
+            spki = try store.make()
+        } catch PaiDeviceKeyStore.KeyError.unreadable where asked {
+            spki = try store.replace()
+        }
+        let publicKey = Base64URL.encode(spki)
+        let proof = try await store.assert(challenge: PaiChangeCheck.proofChallenge(publicKey: publicKey), reason: "Pair this Apple Watch with pai")
+        UserDefaults.standard.set(PaiDeviceKey.keyId(spki: spki), forKey: Self.offeredDefault)
+        return (publicKey, try JSONEncoder().encode(proof))
+    }
+
+    private static let log = Logger(subsystem: "pai", category: "watch-key")
+    private static let offeredDefault = "pai.watchkey.offered"
+
+    /// Hands the key made for a pairing and its proof to the phone once per key, so Add Apple Watch there works again
+    /// while this app is closed. A watch never asked for its key makes none here.
     private func offerKey(_ session: WCSession) {
-        guard session.activationState == .activated, let key = try? PaiWatchKey.publicKey() else { return }
-        let id = PaiWatchKey.id(of: key)
-        guard UserDefaults.standard.string(forKey: "pai.watchkey.offered") != id else { return }
-        session.transferUserInfo(["watchKey": key, "watchName": WKInterfaceDevice.current().name])
-        UserDefaults.standard.set(id, forKey: "pai.watchkey.offered")
+        guard session.activationState == .activated else { return }
+        let spki: Data?
+        do {
+            spki = try PaiDeviceKeyStore.watch.publicKey()
+        } catch {
+            return Self.log.error("watch key unreadable: \(error.localizedDescription, privacy: .public)")
+        }
+        guard let spki, UserDefaults.standard.string(forKey: Self.offeredDefault) != PaiDeviceKey.keyId(spki: spki) else { return }
+        Task { @MainActor in
+            do {
+                let offer = try await keyAndProof()
+                session.transferUserInfo(["watchKey": offer.publicKey, "watchProof": offer.proof])
+            } catch {
+                // Offered again at the next activation.
+                Self.log.error("watch key not offered: \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     // MARK: - Through the phone
@@ -299,8 +348,8 @@ final class PaiWatch: NSObject, WCSessionDelegate {
         }, errorHandler: { _ in finish(false) })
     }
 
-    /// "Approve on iPhone": a card pai takes only a passkey for goes to the phone, which opens it on its Approvals screen
-    /// (or posts a notification that does). `done` gets nil once the phone has it, else why not.
+    /// "Approve on your iPhone": a card this watch does not sign goes to the phone, which opens its screen there (or
+    /// posts a notification that does). `done` gets nil once the phone has it, else why not.
     func handOff(hash: String, done: @escaping (String?) -> Void) {
         let session = WCSession.default
         guard WCSession.isSupported(), session.activationState == .activated, session.isReachable else {
@@ -358,15 +407,16 @@ final class PaiWatch: NSObject, WCSessionDelegate {
         }
     }
 
-    /// The phone's Add Apple Watch asks for this watch's public key (`["watchKey": true]`).
+    /// The phone's Add Apple Watch asks for this watch's key and its proof (`["watchKey": true]`).
     func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
         guard message["watchKey"] as? Bool == true else {
             replyHandler([:])
             return
         }
-        DispatchQueue.main.async {
+        Task { @MainActor in
             do {
-                replyHandler(["publicKey": try PaiWatchKey.publicKey(), "name": WKInterfaceDevice.current().name])
+                let offer = try await keyAndProof(asked: true)
+                replyHandler(["publicKey": offer.publicKey, "proof": offer.proof])
             } catch {
                 replyHandler(["error": error.localizedDescription])
             }

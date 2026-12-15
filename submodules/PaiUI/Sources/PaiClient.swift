@@ -4,7 +4,21 @@ import UIKit
 
 public struct PaiClientError: LocalizedError {
     public let message: String
+    /// The box's refusal code on the key and card routes (`PaiSignCode`), nil elsewhere.
+    public let code: String?
+
+    public init(message: String, code: String? = nil) {
+        self.message = message
+        self.code = code
+    }
+
     public var errorDescription: String? { message }
+}
+
+/// A refusal's body: `{error, code?}`.
+private struct PaiRefusal: Decodable {
+    let error: String?
+    let code: String?
 }
 
 /// The daemon's HTTP API: JSON calls plus the SSE event stream.
@@ -51,7 +65,8 @@ public final class PaiClient {
     }
 
     /// `body` is anything `JSONSerialization` takes: an object, or an array for the box's batch routes.
-    /// `keepTokenOn401`: the passkey routes answer 401 when the passkey (not the token) is missing, so the token stays.
+    /// A refusal throws the box's `{error, code}`. `keepTokenOn401`: only a mock's Approve & build answers 401 for a press
+    /// that was no person's (`PaiMocks`), so the token stays.
     /// `timeout`: for a call the box answers slower than the session's 30 s.
     public func call<T: Decodable>(_ type: T.Type, _ path: String, method: String = "GET", body: Any? = nil, query: [String: String] = [:], keepTokenOn401: Bool = false, timeout: TimeInterval? = nil) async throws -> T {
         let request = try request(path, method: method, body: body, query: query, timeout: timeout)
@@ -59,8 +74,8 @@ public final class PaiClient {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401, !keepTokenOn401, let token = PaiAuth.token { PaiAuth.rejected(token) }
         guard (200..<300).contains(status) else {
-            let detail = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
-            throw PaiClientError(message: detail ?? "\(path) failed with HTTP \(status)")
+            let refusal = try? JSONDecoder().decode(PaiRefusal.self, from: data)
+            throw PaiClientError(message: refusal?.error ?? "\(path) failed with HTTP \(status)", code: refusal?.code)
         }
         return try JSONDecoder().decode(T.self, from: data)
     }

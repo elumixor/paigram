@@ -1,13 +1,12 @@
 import SwiftUI
 
 /// The Approvals screen: a header (back to Pai, the title, how many wait), then a card per run step waiting on his
-/// passkey, soonest to lapse first. Empty, it says nothing waits; before the first list, three placeholder cards; with
+/// approval, soonest to lapse first. Empty, it says nothing waits; before the first list, three placeholder cards; with
 /// the box out of reach, the cached list under a banner with Retry.
 @available(iOS 16.0, *)
 struct PaiApprovalsView: View {
     @ObservedObject var model: PaiApprovalsModel
     let back: () -> Void
-    let review: (String) -> Void
 
     @State private var flashed: String?
     @State private var zoomed: PaiApproval?
@@ -67,7 +66,7 @@ struct PaiApprovalsView: View {
                             empty
                         }
                         ForEach(items) { item in
-                            PaiApprovalCard(item: item, model: model, flashed: flashed == item.hash, review: review) { zoomed = item }
+                            PaiApprovalCard(item: item, model: model, flashed: flashed == item.hash) { zoomed = item }
                                 .id(item.hash)
                                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
                         }
@@ -109,7 +108,7 @@ struct PaiApprovalsView: View {
                 .frame(width: 64, height: 64).background(Color.green.opacity(0.14), in: Circle())
                 .padding(.bottom, 6)
             Text("Nothing waits on you").font(.title3.weight(.semibold))
-            Text("Cards that need your passkey show up here: browser steps, root scripts and payments.")
+            Text("Cards that wait on your approval show up here: browser steps, root scripts, payments and pai's own checks.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .padding(.horizontal, 32).padding(.top, 120)
@@ -155,15 +154,14 @@ struct PaiApprovalsView: View {
 
 // MARK: Card
 
-/// One approval: the run's goal (its kind, where, how long ago, its state, whose it is), the change's question (a tap
-/// opens the whole change), its lines, the page's screenshot, then Deny, I did it myself and Approve while it waits, or
-/// Try again once it lapsed.
+/// One approval: the run's goal (its kind, where, how long ago, its state, whose it is), the change's question (while it
+/// waits, a tap opens the card's screen, as Approve does), its lines, the page's screenshot, then Deny, I did it myself
+/// and Approve while it waits, or Try again once it lapsed.
 @available(iOS 16.0, *)
 struct PaiApprovalCard: View {
     let item: PaiApproval
     @ObservedObject var model: PaiApprovalsModel
     let flashed: Bool
-    let review: (String) -> Void
     let zoom: () -> Void
 
     var body: some View {
@@ -184,15 +182,16 @@ struct PaiApprovalCard: View {
         return VStack(alignment: .leading, spacing: 0) {
             head(open: open, now: now)
             Divider().padding(.vertical, 10)
-            Button { review(item.hash) } label: {
+            Button { model.approve(item) } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(item.change.question(headline: item.step.title)).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                    Image(systemName: "info.circle").font(.caption).foregroundStyle(.secondary)
+                    if open { Image(systemName: "info.circle").font(.caption).foregroundStyle(.secondary) }
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Shows everything the passkey signs")
+            .disabled(!open || busy != nil)
+            .accessibilityHint("Opens the card's screen: everything Face ID signs")
             if !item.step.detail.isEmpty { lines }
             if let image = item.step.image {
                 Button(action: zoom) {
@@ -245,7 +244,7 @@ struct PaiApprovalCard: View {
         case .browser: return "globe"
         case .root: return "terminal"
         case .datovka: return "tray.and.arrow.up"
-        case .change: return PaiRun.symbol(item.run.icon) ?? "person.badge.key"
+        case .change: return PaiRun.symbol(item.run.icon) ?? "iphone"
         }
     }
 
@@ -306,7 +305,7 @@ struct PaiApprovalCard: View {
     @ViewBuilder private func foot(open: Bool, now: Date) -> some View {
         switch outcome {
         case .approved?, .myself?:
-            Label(outcome == .myself ? "Marked done by you. \(owner) goes on." : "Approved with your passkey. \(owner) goes on.", systemImage: "checkmark")
+            Label(outcome == .myself ? "Marked done by you. \(owner) goes on." : "Approved on this iPhone. \(owner) goes on.", systemImage: "checkmark")
                 .font(.footnote).foregroundStyle(.green).padding(.top, 8)
         case .denied?:
             Label("Denied. \(owner) was told no.", systemImage: "xmark").font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
@@ -320,13 +319,10 @@ struct PaiApprovalCard: View {
                     if let myself = item.doneMyself {
                         pill(myself.label.paiNonEmpty ?? "I did it myself", icon: "hand.raised", tint: .primary, spinning: busy == .press) { model.press(item, myself) }
                     }
-                    pill("Approve", icon: "key.fill", tint: .white, fill: .accentColor, spinning: busy == .approve) { model.approve(item) }
+                    pill("Approve", icon: "faceid", tint: .white, fill: .accentColor, spinning: busy == .approve) { model.approve(item) }
                 }
                 .padding(.top, 10)
                 .disabled(busy != nil)
-                Label(item.needsPhone ? "Needs this iPhone’s passkey. The Watch hands it here." : "Your Watch can approve this one too",
-                      systemImage: item.needsPhone ? "iphone" : "applewatch")
-                    .font(.caption2).foregroundStyle(.secondary).padding(.top, 8)
             } else if let retry = item.retry {
                 Text("It lapsed before anyone approved it. Try again asks anew.").font(.caption).foregroundStyle(.red).padding(.top, 6)
                 error

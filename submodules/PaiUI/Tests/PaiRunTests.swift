@@ -9,12 +9,13 @@ final class PaiRunTests: XCTestCase {
     {"id": 812, "from": "lena", "to": "user", "kind": "notice", "body": "Open the DIP", "createdAt": 1764590000000,
      "meta": {"run": {"id": 41, "owner": "viktor", "goal": "Open the DIP at Fio", "subtitle": "fio.cz", "icon": "globe",
       "state": "waiting", "createdAt": 1764590000000, "steps": [
-       {"id": "start", "title": "Your passkey", "state": "done", "answer": {"text": "Approved", "by": "you"},
+       {"id": "start", "title": "Your iPhone", "state": "done", "answer": {"text": "Approved", "by": "you"},
         "detail": ["click Sign in", ""], "startedAt": 1764590000000, "endedAt": 1764590008000,
         "buttons": [{"id": "log", "label": "Log", "url": "https://pai.desk.atmagaming.com/log"}]},
        {"id": "pay", "title": "Pay 120 CZK?", "state": "needs_you",
-        "ask": {"kind": "passkey", "hash": "ab12", "change": {"hash": "ab12", "status": "pending", "expires": 1764590300000,
-         "page": {"host": "fio.cz", "path": "/pay", "payment": {"amount": "120 CZK", "payee": "ČEZ", "card": {"name": "Visa"}}}}}},
+        "ask": {"kind": "approve", "hash": "ab12", "change": {"hash": "ab12", "status": "pending", "expires": 1764590300000,
+         "page": {"host": "fio.cz", "path": "/pay", "payment": {"amount": "120 CZK", "payee": "ČEZ", "card": {"name": "Visa"}}},
+         "record": {"v": 2, "origin": "https://fio.cz", "at": 1764590000123}}}},
        {"id": "sms", "title": "SMS code", "state": "needs_you", "message": "Sent to •••334",
         "ask": {"kind": "code", "sentTo": "•••334", "length": 6, "expiresAt": 1764590400000},
         "buttons": [{"id": "resend", "label": "Resend"}, {"id": "send", "label": "Send", "primary": true}]},
@@ -53,10 +54,11 @@ final class PaiRunTests: XCTestCase {
         XCTAssertEqual(start.buttons.first?.url, "https://pai.desk.atmagaming.com/log")
         XCTAssertNil(start.waiting)
 
-        guard case let .passkey(hash, change) = run.steps[1].ask else { return XCTFail("passkey") }
+        guard case let .approve(hash, change) = run.steps[1].ask else { return XCTFail("approve") }
         XCTAssertEqual(hash, "ab12")
         XCTAssertTrue(change.isPending)
         XCTAssertEqual(change.question(headline: run.steps[1].title), "Pay 120 CZK to ČEZ with Visa?")
+        XCTAssertEqual(change.record?["at"], .int(1_764_590_000_123))
 
         XCTAssertEqual(run.steps[2].ask, .code(sentTo: "•••334", length: 6, expiresAt: 1764590400000, wrong: false))
         XCTAssertEqual(run.steps[3].ask, .confirmOnPhone(digits: "42", expiresAt: 1764590500000))
@@ -73,6 +75,9 @@ final class PaiRunTests: XCTestCase {
         XCTAssertEqual(later.state, .pending)
         XCTAssertNil(later.ask)
         XCTAssertEqual(later.progress, 0.5)
+        // A run from before the approve kind (a build's old cache) reads as a step with no ask.
+        let old = #"{"id": "passkey", "title": "Your passkey", "state": "needs_you", "ask": {"kind": "passkey", "hash": "ab12", "change": {"hash": "ab12", "status": "pending"}}}"#
+        XCTAssertNil(try JSONDecoder().decode(PaiRun.Step.self, from: Data(old.utf8)).ask)
     }
 
     func testRunWaitsOnYouUntilItEnds() throws {

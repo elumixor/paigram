@@ -5,13 +5,13 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// Every run step that waits on his passkey (a browser step, a payment, a root script, any change card), on one screen:
-/// its lines, its screenshot, Deny, Approve (this phone's passkey, the challenge minted at the tap) and, for a lapsed
-/// browser step, Try again. Opened from the group chat's header, a `paigram://approvals?change=<hash>` link, and the
-/// Apple Watch's "Approve on iPhone" (`PaiGlanceSync`).
+/// Every run step that waits on his approval (a browser step, a payment, a root script, a datovka send, pai's own
+/// checks, any change card), on one screen: its lines, its screenshot, Deny, Approve (the card's screen, `PaiApprove`)
+/// and, for a lapsed browser step, Try again. Opened from the group chat's header, a `paigram://approvals?change=<hash>`
+/// link (a change push's Approve, the Apple Watch's hand-off), which opens that card's screen too.
 public enum PaiApprovals {
-    /// Opens the screen, scrolled to and flashing the card of change `focus` when given. One per navigation stack: an open
-    /// one is popped back to and refocused. Main thread only.
+    /// Opens the screen, scrolled to and flashing the card of change `focus` and with that card's screen over it, when
+    /// given. One per navigation stack: an open one is popped back to and refocused. Main thread only.
     @available(iOS 16.0, *)
     public static func open(context: AccountContext, navigationController: NavigationController, focus: String? = nil) {
         MainActor.assumeIsolated {
@@ -21,8 +21,13 @@ public enum PaiApprovals {
                     navigationController.popToViewController(existing, animated: true)
                 }
                 existing.model.focus = focus
+                if let focus { existing.model.open(focus) }
             } else {
-                navigationController.pushViewController(PaiApprovalsController(context: context, focus: focus, fixture: PaiApprovalsFixture.requested))
+                let controller = PaiApprovalsController(context: context, focus: focus, fixture: PaiApprovalsFixture.requested)
+                // The card's screen rises once the list is on screen, not over the screen being left.
+                navigationController.pushViewController(controller, animated: true) {
+                    if let focus { MainActor.assumeIsolated { controller.model.open(focus) } }
+                }
             }
         }
     }
@@ -36,7 +41,7 @@ public enum PaiApprovals {
         open(context: context, navigationController: navigationController, focus: value("change"))
     }
 
-    /// The link the watch's hand-off notification opens.
+    /// The link the Watch's hand-off notification opens.
     public static func link(focus hash: String?) -> String {
         "paigram://approvals" + (hash.map { "?change=\($0)" } ?? "")
     }
@@ -55,11 +60,7 @@ final class PaiApprovalsController: PaiHostedController {
         let back: () -> Void = { [weak self] in
             _ = (self?.navigationController as? NavigationController)?.popViewController(animated: true)
         }
-        let review: (String) -> Void = { [weak self] hash in
-            guard let self else { return }
-            (self.navigationController as? NavigationController)?.pushViewController(paiChangeController(context: self.context, hash: hash))
-        }
-        self.host(PaiApprovalsView(model: model, back: back, review: review))
+        self.host(PaiApprovalsView(model: model, back: back))
     }
 
     required init(coder aDecoder: NSCoder) {
@@ -93,14 +94,11 @@ struct PaiApproval: Identifiable, Equatable {
         return .change
     }
 
-    /// Only this iPhone's passkey approves it: pai takes no watch key for a browser step, a root script or a datovka send.
-    var needsPhone: Bool { change.approval != nil || kind == .root || kind == .datovka }
-
-    /// The run's steps that ask for a passkey and still matter: waiting, or lapsed with Try again.
+    /// The run's steps that ask for his approval and still matter: waiting, or lapsed with Try again.
     static func of(_ row: PaiLogMessage) -> [PaiApproval] {
         guard let run = row.meta.run else { return [] }
         return run.steps.compactMap { step in
-            guard case let .passkey(hash, change) = step.ask else { return nil }
+            guard case let .approve(hash, change) = step.ask else { return nil }
             let retry = step.buttons.contains { $0.id == "retry" }
             guard (step.state == .needsYou && !run.state.isEnded) || retry else { return nil }
             return PaiApproval(run: run, step: step, hash: hash, change: change, createdAt: row.createdAt)
@@ -128,7 +126,7 @@ final class PaiApprovalsModel: ObservableObject {
     private let fixture: PaiApprovalsFixture?
     private var events: AnyCancellable?
     private var reloadTask: Task<Void, Never>?
-    private static let cacheName = "approvals"
+    private static let cacheName = "approvals.\(PaiRun.cacheVersion)"
     /// How long an answered card stays, saying how it ended, before it goes.
     private static let linger: Duration = .milliseconds(2400)
 
@@ -206,15 +204,29 @@ final class PaiApprovalsModel: ObservableObject {
 
     // MARK: Answers
 
+    /// Opens the card's screen, approved there (a fixture's at once).
     func approve(_ item: PaiApproval) {
         answer(item, .approve, outcome: .approved) { [fixture] in
-            if let fixture { try await fixture.answer() } else { try await PaiPasskeys.approve(item.hash) }
+            if let fixture {
+                try await fixture.answer()
+            } else if !(await PaiApprove.approve(item.hash)) {
+                throw CancellationError()
+            }
+        }
+    }
+
+    /// A link's card: through its item when the list holds it, else its screen alone (the list follows the box).
+    func open(_ hash: String) {
+        if let item = items?.first(where: { $0.hash == hash }) {
+            approve(item)
+        } else {
+            Task { await PaiApprove.approve(hash) }
         }
     }
 
     func deny(_ item: PaiApproval) {
         answer(item, .deny, outcome: .denied) { [fixture] in
-            if let fixture { try await fixture.answer(refuses: false) } else { try await PaiPasskeys.deny(item.hash) }
+            if let fixture { try await fixture.answer(refuses: false) } else { try await PaiApprove.deny(item.hash) }
         }
     }
 
@@ -229,14 +241,13 @@ final class PaiApprovalsModel: ObservableObject {
     private func answer(_ item: PaiApproval, _ action: Action, outcome: Outcome?, _ send: @escaping () async throws -> Void) {
         let key = item.id
         guard busy[key] == nil else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         busy[key] = action
         errors[key] = nil
-        PaiSettled.add(key)
         Task {
-            do {
-                try await send()
-                busy[key] = nil
+            let answered = await PaiAnswer.send(need: key, send)
+            busy[key] = nil
+            switch answered {
+            case .sent:
                 if let outcome {
                     UINotificationFeedbackGenerator().notificationOccurred(outcome == .approved ? .success : .warning)
                     outcomes[key] = outcome
@@ -249,11 +260,36 @@ final class PaiApprovalsModel: ObservableObject {
                     fixture?.retried(item)
                 }
                 reload()
-            } catch {
-                busy[key] = nil
-                store.unsettle(key)
-                errors[key] = error is CancellationError ? "Passkey sheet closed. Nothing was signed." : error.localizedDescription
+            case .closed:
+                break
+            case let .refused(reason):
+                errors[key] = reason
             }
+        }
+    }
+}
+
+/// One answer to the box for need `key`, as every screen gives it (`PaiApprovalsModel`, `PaiRunPresser`): a light tap,
+/// the need settled at once (`PaiSettled`), taken back when the box refuses or he closed the card's screen.
+@available(iOS 16.0, *)
+@MainActor
+enum PaiAnswer {
+    enum Result: Equatable {
+        case sent
+        /// He closed the card's screen or cancelled: nothing went, the step just waits again.
+        case closed
+        case refused(String)
+    }
+
+    static func send(need key: String, _ send: () async throws -> Void) async -> Result {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        PaiSettled.add(key)
+        do {
+            try await send()
+            return .sent
+        } catch {
+            PaiHost.store.unsettle(key)
+            return error is CancellationError ? .closed : .refused(PaiApprove.words(error))
         }
     }
 }

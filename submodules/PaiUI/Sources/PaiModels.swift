@@ -78,15 +78,64 @@ public struct PaiNeed: Codable, Identifiable, Equatable {
     /// The first link in its text, when there is one: the card opens it instead of making the user copy it out.
     public let link: String?
     public let createdAt: Double
-    /// A run's passkey step: the change card it waits on (`GET /changes/<hash>`), kept raw.
+    /// A run's approve step: the change card it waits on (`GET /changes/<hash>`), kept raw.
     public let change: JSONValue?
 
     public var url: URL? { link.flatMap(URL.init(string:)) }
-    /// A run's step that waits on his passkey: a card of the Approvals screen.
+    /// A run's step that waits on his approval: a card of the Approvals screen.
     public var isApproval: Bool { kind == "card" && change != nil }
     /// Whether it is a row in the group chat's Pending view (an ask, a draft, a run's step); a paused agent or a session's
     /// question is none.
     public var hasRow: Bool { askId != nil || draftId != nil || messageId != nil }
+}
+
+/// `GET /unlock`, `POST /lock`: the window in which agents' commands run unasked.
+public struct PaiUnlockState: Codable, Equatable {
+    public let unlocked: Bool
+    /// Epoch milliseconds.
+    public let until: Double?
+    public let by: String?
+    public let machines: [String]?
+    public let paused: Bool?
+    /// The hash of an unlock card that waits on his approval.
+    public let waiting: String?
+
+    public var untilDate: Date? { until.map { Date(timeIntervalSince1970: $0 / 1000) } }
+}
+
+/// A card the box raised for a request (`POST /unlock`, `POST /device-keys {kind: watch}`): approved on this iPhone.
+public struct PaiPosted: Decodable, Equatable {
+    public let hash: String
+    /// Epoch milliseconds.
+    public let expires: Double
+    public let status: String
+}
+
+/// A key pai trusts (`GET /device-keys`), oldest first. Its fingerprint is computed here from `publicKey`, never taken
+/// from the box.
+public struct PaiDeviceKeyRow: Decodable, Equatable, Identifiable {
+    public let id: String
+    /// "iphone" or "watch".
+    public let kind: String
+    /// The device token it is bound to.
+    public let device: String
+    public let deviceName: String?
+    public let createdAt: Double
+    /// SPKI DER, base64url.
+    public let publicKey: String
+    /// The secrets holder lists it; nil when the holder did not answer. A Watch key is never pinned.
+    public let pinned: Bool?
+
+    public var spki: Data? { Base64URL.decode(publicKey).flatMap { PaiDeviceKey.isKey(spki: $0) ? $0 : nil } }
+}
+
+/// `GET /pause`: the kill switch's half, the part this app shows (`killswitch.paused` = every agent frozen).
+public struct PaiPauseState: Decodable, Equatable {
+    public struct KillSwitch: Decodable, Equatable {
+        public let paused: Bool
+    }
+
+    public let killswitch: KillSwitch
 }
 
 /// A message an agent wrote for the user to send (`GET /drafts`): a WhatsApp or an email, held until he sends or drops it.

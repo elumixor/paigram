@@ -2923,15 +2923,19 @@ private func paiMessageURL(_ value: Any?) -> String? {
             })
             return
         }
-        // A change card's Deny (here or from the watch) goes to the box; its Approve here opens the passkey prompt, as a tap does.
-        // On the watch, Approve launches the watch app, which signs with its own key.
+        // A change card's Deny (here or from the watch) goes to the box; its Approve here opens the card's screen, as a tap
+        // does (Face ID only on the screen's own Approve). On the watch, Approve opens the card in the watch app.
         if response.actionIdentifier == "pai.change.deny", let hash = (response.notification.request.content.userInfo["paiChange"] as? [String: Any])?["hash"] as? String {
             guard #available(iOS 16.0, *) else {
                 completionHandler()
                 return
             }
             Task {
-                try? await PaiPasskeys.deny(hash)
+                do {
+                    try await PaiApprove.deny(hash)
+                } catch {
+                    Logger.shared.log("PaiApprove", "deny from a push failed: \(error.localizedDescription)")
+                }
                 DispatchQueue.main.async { completionHandler() }
             }
             return
@@ -2939,10 +2943,11 @@ private func paiMessageURL(_ value: Any?) -> String? {
         let _ = (accountIdFromNotification(response.notification, sharedContext: self.sharedContextPromise.get())
         |> deliverOnMainQueue).start(next: { accountId in
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier || response.actionIdentifier == "pai.change.approve" {
-                // The box's usage, change and agent message pushes carry `paiUsage` / `paiChange` / `paiMessage` and no url when they skipped the notification service.
+                // The box's usage, change, kill switch and agent message pushes carry `paiUsage` / `paiChange` /
+                // `paiKillswitch` / `paiMessage` and no url when they skipped the notification service.
                 let userInfo = response.notification.request.content.userInfo
                 let paiChangeHash = (userInfo["paiChange"] as? [String: Any])?["hash"] as? String
-                if let dataUrl = userInfo["url"] as? String ?? paiChangeHash.map({ "paigram://change/\($0)" }) ?? (userInfo["paiUsage"] != nil ? "paigram://usage" : nil) ?? paiMessageURL(userInfo["paiMessage"]) {
+                if let dataUrl = userInfo["url"] as? String ?? paiChangeHash.map({ "paigram://approvals?change=\($0)" }) ?? (userInfo["paiKillswitch"] != nil ? "paigram://killswitch" : nil) ?? (userInfo["paiUsage"] != nil ? "paigram://usage" : nil) ?? paiMessageURL(userInfo["paiMessage"]) {
                     if let url = URL(string: dataUrl) {
                         self.openUrlWhenReady(accountId: accountId, url: url, external: true)
                     }
@@ -3145,6 +3150,22 @@ private func paiMessageURL(_ value: Any?) -> String? {
         if WhatsAppChats.isWhatsAppPush(notification.request.content.userInfo) {
             WhatsAppChats.syncNow()
             completionHandler([])
+            return
+        }
+        // A change card: no banner while its screen is open here. The kill switch: always told. Neither carries a
+        // Telegram account, so the path below would show nothing.
+        if let hash = (notification.request.content.userInfo["paiChange"] as? [String: Any])?["hash"] as? String {
+            let open: Bool
+            if #available(iOS 16.0, *) {
+                open = MainActor.assumeIsolated { PaiApprove.isOpen(hash) }
+            } else {
+                open = false
+            }
+            completionHandler(open ? [] : [.banner, .list, .sound])
+            return
+        }
+        if notification.request.content.userInfo["paiKillswitch"] != nil {
+            completionHandler([.banner, .list, .sound])
             return
         }
         // An agent's message: already there while the group chat on screen shows that agent, else a banner (it carries

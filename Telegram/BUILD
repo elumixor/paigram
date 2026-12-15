@@ -549,8 +549,8 @@ icloud_fragment = "" if not telegram_enable_icloud else """
     telegram_icloud_environment="Production" if telegram_aps_environment == "production" else "Development"
 )
 
-# Paigram: pai passkeys need webcredentials for the pai relying party on every bundle id, and pai's message and group
-# links open in the app (applinks, pai's apple-app-site-association); Telegram's domains stay official-only.
+# Paigram: pai's message and group links open in the app on every bundle id (applinks, pai's apple-app-site-association);
+# Telegram's domains stay official-only.
 official_associated_domains = """
     <string>applinks:telegram.me</string>
     <string>applinks:t.me</string>
@@ -562,7 +562,6 @@ official_associated_domains = """
 associated_domains_fragment = """
 <key>com.apple.developer.associated-domains</key>
 <array>
-    <string>webcredentials:pai.desk.atmagaming.com</string>
     <string>applinks:pai.desk.atmagaming.com</string>{official_associated_domains}</array>
 """.format(official_associated_domains=official_associated_domains)
 

@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// One run card's answers to the box: a press on a step's button (with the code or words typed), a passkey step's
-/// approve (the system passkey sheet, the challenge minted at the tap) or deny, and his Cancel. Each answer leaves every
-/// indicator at once (`PaiSettled`, the step's need id) and reads "Starting…" until the run's redraw takes it off
-/// `needs_you`; a refusal comes back on the step in red and the need returns.
+/// One run card's answers to the box: a press on a step's button (with the code or words typed), an approve step's
+/// approve (the card's screen, `PaiApprove`) or deny, and his Cancel. Each answer leaves every indicator at once
+/// (`PaiAnswer`, the step's need id) and reads "Starting…" until the run's redraw takes it off `needs_you`; a refusal
+/// comes back on the step in red and the need returns.
 @available(iOS 16.0, *)
 @MainActor
 final class PaiRunPresser: ObservableObject {
@@ -28,13 +28,15 @@ final class PaiRunPresser: ObservableObject {
         answer(step) { try await PaiHost.store.client.press(run: run, step: step.id, button: button.id, text: text) }
     }
 
-    /// Approves a passkey step's change: the box mints the challenge now, this phone's passkey signs it.
+    /// Opens the step's card on its screen, approved there with this iPhone's key.
     func approve(_ step: PaiRun.Step, hash: String) {
-        answer(step) { try await PaiPasskeys.approve(hash) }
+        answer(step) {
+            guard await PaiApprove.approve(hash) else { throw CancellationError() }
+        }
     }
 
     func deny(_ step: PaiRun.Step, hash: String) {
-        answer(step) { try await PaiPasskeys.deny(hash) }
+        answer(step) { try await PaiApprove.deny(hash) }
     }
 
     /// The first tap arms it, a second within the window cancels the run.
@@ -67,18 +69,17 @@ final class PaiRunPresser: ObservableObject {
 
     private func answer(_ step: PaiRun.Step, _ send: @escaping () async throws -> Void) {
         let key = PaiRun.needId(run: run, step: step.id)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         busy = step.id
         errors[step.id] = nil
-        PaiSettled.add(key)
         Task {
-            do {
-                try await send()
-            } catch {
+            switch await PaiAnswer.send(need: key, send) {
+            case .sent:
+                break
+            case .closed:
                 busy = nil
-                PaiHost.store.unsettle(key)
-                // A passkey sheet he closed is no failure: the step just waits again.
-                if !(error is CancellationError) { errors[step.id] = error.localizedDescription }
+            case let .refused(reason):
+                busy = nil
+                errors[step.id] = reason
             }
         }
     }

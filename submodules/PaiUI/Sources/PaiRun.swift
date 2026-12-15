@@ -3,8 +3,9 @@ import Foundation
 /// A run (pai's `protocol/run.ts`, `meta.run` on its chat row, `GET /runs/:id`): multi-step work he watches live, one
 /// card redrawn in place on `message.updated`. Its steps are a log: a finished one never changes but for its buttons.
 /// A step that needs him (`needs_you`) carries what it asks (`ask`); his answer is a press on one of its buttons
-/// (`POST /runs/:id/press {step, button, text?}`), a passkey's through the change it names (`PaiPasskeys`). Fields pai
-/// adds later are ignored; a state this app does not know reads as the nearest one it does.
+/// (`POST /runs/:id/press {step, button, text?}`), an approve step's through the card it names (`PaiApprove`). Fields
+/// pai adds later are ignored; a state this app does not know reads as the nearest one it does, an ask kind it does not
+/// know as no ask, so a newer kind never breaks this build.
 public struct PaiRun: Codable, Equatable {
     public enum State: String, Codable {
         case running, waiting, done, failed, cancelled
@@ -49,6 +50,10 @@ public struct PaiRun: Codable, Equatable {
     /// It waits on him now: a step of it does.
     public var waitsOnYou: Bool { !state.isEnded && steps.contains { $0.state == .needsYou } }
 
+    /// Part of every cached row list's name: raised when a run cached by an older build would read differently (the
+    /// passkey ask became `approve`), so no screen opens on rows the box no longer sends.
+    static let cacheVersion = 2
+
     /// The `/needs` id of a run's step, the key his answer settles (`PaiSettled`).
     public static func needId(run: Int, step: String) -> String { "run:\(run):\(step)" }
 
@@ -64,7 +69,6 @@ public struct PaiRun: Codable, Equatable {
         switch icon ?? "" {
         case "globe", "monitor": return "globe"
         case "package": return "shippingbox"
-        case "fingerprint": return "person.badge.key"
         case "smartphone": return "iphone"
         case "terminal": return "terminal"
         case "laptop": return "laptopcomputer"
@@ -145,8 +149,8 @@ public struct PaiRun: Codable, Equatable {
 
     /// What a `needs_you` step asks of him.
     public enum Ask: Codable, Equatable {
-        /// Approve the change `hash` names with a passkey; the challenge is minted at his tap.
-        case passkey(hash: String, change: PaiChange)
+        /// Approve the card `hash` on this iPhone (`PaiApprove`).
+        case approve(hash: String, change: PaiChange)
         /// A one-time code a site sent him (`sentTo`: where), sent once `length` characters are in.
         case code(sentTo: String?, length: Int?, expiresAt: Double?, wrong: Bool)
         /// Approve in another app on his phone (`digits`: the number to tap); nothing to press here.
@@ -163,7 +167,7 @@ public struct PaiRun: Codable, Equatable {
             func text(_ key: CodingKeys) throws -> String { try c.decode(String.self, forKey: key) }
             let kind = try text(.kind)
             switch kind {
-            case "passkey": self = .passkey(hash: try text(.hash), change: try c.decode(PaiChange.self, forKey: .change))
+            case "approve": self = .approve(hash: try text(.hash), change: try c.decode(PaiChange.self, forKey: .change))
             case "code":
                 self = .code(sentTo: try? c.decodeIfPresent(String.self, forKey: .sentTo), length: try? c.decodeIfPresent(Int.self, forKey: .length),
                              expiresAt: try? c.decodeIfPresent(Double.self, forKey: .expiresAt), wrong: (try? c.decodeIfPresent(Bool.self, forKey: .wrong)) ?? false)
@@ -188,8 +192,8 @@ public struct PaiRun: Codable, Equatable {
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             switch self {
-            case let .passkey(hash, change):
-                try c.encode("passkey", forKey: .kind)
+            case let .approve(hash, change):
+                try c.encode("approve", forKey: .kind)
                 try c.encode(hash, forKey: .hash)
                 try c.encode(change, forKey: .change)
             case let .code(sentTo, length, expiresAt, wrong):

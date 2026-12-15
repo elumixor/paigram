@@ -28,8 +28,9 @@
 #   $11 display_name CFBundleDisplayName to show on the watch; empty => keep the project's.
 #   $12 app_icon     1024x1024 PNG replacing the snapshot's AppIcon; empty => keep the project's.
 #   $13 glance_dir   Directory holding the PaiGlance sources (submodules/PaiGlance/Sources); the model,
-#                   live source and store are copied into PaiShared/, shared by the app and its
-#                   PaiComplications widget extension. Empty => the snapshot must already carry them.
+#                   live source, store and the device key's format and checks are copied into PaiShared/,
+#                   shared by the app and its PaiComplications widget extension. Empty => the snapshot must
+#                   already carry them.
 #
 # The complications extension (PlugIns/PaiComplications.appex, "<watch id>.widget") is signed with
 # WatchWidget.mobileprovision from the watch profile's directory; without it the extension is dropped.
@@ -64,7 +65,7 @@ if [ -n "$APP_ICON" ]; then
   cp "$APP_ICON" "$WORKSRC/tgwatch Watch App/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 fi
 if [ -n "$GLANCE_DIR" ]; then
-  for f in PaiGlance.swift PaiGlanceSource.swift PaiGlanceStore.swift; do
+  for f in PaiGlance.swift PaiGlanceSource.swift PaiGlanceStore.swift Base64URL.swift PaiDeviceKey.swift PaiChangeCheck.swift; do
     cp "$GLANCE_DIR/$f" "$WORKSRC/PaiShared/$f"
   done
 fi
@@ -115,7 +116,9 @@ if [ -n "$PROFILE" ]; then
   trap 'rm -rf "$DD" "$ENTDIR"' EXIT
 
   # Entitlements for one bundle from its profile: what Xcode would sign with (identity, team,
-  # get-task-allow) plus the shared keychain group. The profile also carries wildcard keychain groups
+  # get-task-allow) plus the keychain group the app shares with its complications (PaiVault), and for
+  # the app alone, after it so the shared one stays its default, the device key's own group
+  # (PaiDeviceKeyStore), which no extension holds. The profile also carries wildcard keychain groups
   # and beta-reports-active; App Store Connect refuses a bundle whose signature claims those
   # (ITMS-90034, blamed on the host app).
   entitlements() { # profile out
@@ -129,8 +132,12 @@ if ents is None:
 keep = {"application-identifier", "com.apple.developer.team-identifier", "get-task-allow"}
 out = {k: v for k, v in ents.items() if k in keep}
 team = ents["com.apple.developer.team-identifier"]
-watch_id = ents["application-identifier"].split(".", 1)[1].removesuffix(".widget")
-out["keychain-access-groups"] = [f"{team}.{watch_id}"]
+bundle_id = ents["application-identifier"].split(".", 1)[1]
+watch_id = bundle_id.removesuffix(".widget")
+groups = [f"{team}.{watch_id}"]
+if bundle_id == watch_id:
+    groups.append(f"{team}.{watch_id}.devicekey")
+out["keychain-access-groups"] = groups
 plistlib.dump(out, open(sys.argv[2], "wb"))
 PY
   }

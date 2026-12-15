@@ -1,4 +1,5 @@
 import Foundation
+import PaiGlance
 
 /// Sample cards for the Approvals screen, one set per case of its design mock (typical, empty, many, long, loading,
 /// offline, a refused approve, expired, Try again). Simulator only: `paigram://approvals?case=<name>` picks one; on a
@@ -36,7 +37,7 @@ final class PaiApprovalsFixture {
     func answer(refuses: Bool? = nil) async throws {
         try await Task.sleep(for: .milliseconds(900))
         if refuses ?? (name == "approvefail") {
-            throw PaiClientError(message: "challenge expired, tap Approve again")
+            throw PaiClientError(message: "no live tap for this card from this key", code: PaiSignCode.lapsed.rawValue)
         }
     }
 
@@ -97,7 +98,7 @@ final class PaiApprovalsFixture {
         Card(id: 9102, agent: "max", goal: "Update Tailscale on the box", subtitle: "root script", icon: "terminal",
              title: "Run “tailscale-update” as root on the box?",
              detail: ["apt-get install -y tailscale=1.78.1", "systemctl restart tailscaled", "1.76 drops the exit node after sleep"],
-             change: ["executor": "pai-root", "op": ["connector": "pai-root", "op": "run", "args": ["name": "tailscale-update"]]], minutesLeft: 4, minutesAgo: 6)
+             change: ["executor": "pai-root", "op": ["connector": "pai-root", "op": "apply", "args": ["name": "tailscale-update"]]], minutesLeft: 4, minutesAgo: 6)
     }
 
     private static func dns() -> Card {
@@ -121,7 +122,7 @@ final class PaiApprovalsFixture {
 
     private static func certs() -> Card {
         Card(id: 9106, agent: "max", goal: "Rotate the box’s TLS keys", subtitle: "root script", icon: "terminal", title: "Run “certs-rotate” as root on the box?",
-             detail: ["certbot renew --force-renewal", "systemctl reload caddy"], change: ["executor": "pai-root", "op": ["connector": "pai-root", "op": "run", "args": ["name": "certs-rotate"]]],
+             detail: ["certbot renew --force-renewal", "systemctl reload caddy"], change: ["executor": "pai-root", "op": ["connector": "pai-root", "op": "apply", "args": ["name": "certs-rotate"]]],
              minutesLeft: 48, minutesAgo: 14)
     }
 
@@ -147,8 +148,8 @@ final class PaiApprovalsFixture {
         var buttons: [[String: Any]] = []
         if card.myself { buttons.append(["id": "self", "label": "I did it myself"]) }
         if card.retry { buttons.append(["id": "retry", "label": "Try again", "primary": true]) }
-        var step: [String: Any] = ["id": "passkey", "title": card.title, "state": card.minutesLeft > 0 ? "needs_you" : (card.retry ? "failed" : "needs_you"),
-                                   "detail": card.detail, "buttons": buttons, "ask": ["kind": "passkey", "hash": hash, "change": change],
+        var step: [String: Any] = ["id": "approve", "title": card.title, "state": card.minutesLeft > 0 ? "needs_you" : (card.retry ? "failed" : "needs_you"),
+                                   "detail": card.detail, "buttons": buttons, "ask": ["kind": "approve", "hash": hash, "change": change],
                                    "startedAt": now - card.minutesAgo * 60_000]
         if let image = card.image { step["image"] = image }
         let run: [String: Any] = ["id": card.id, "owner": card.agent, "goal": card.goal, "subtitle": card.subtitle, "icon": card.icon,

@@ -9,7 +9,6 @@ struct PaiGroupRunStep: View {
     let step: PaiRun.Step
     let now: Date
     @ObservedObject var presser: PaiRunPresser
-    let review: (String) -> Void
 
     /// His fold of the detail; nil follows the step (open while it runs).
     @State private var detailOpen: Bool?
@@ -31,7 +30,7 @@ struct PaiGroupRunStep: View {
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if let ask = step.waiting {
-                    PaiGroupRunAsk(step: step, ask: ask, now: now, presser: presser, review: review)
+                    PaiGroupRunAsk(step: step, ask: ask, now: now, presser: presser)
                 } else if step.state.isFinished || step.state == .running {
                     PaiRunButtons(step: step, presser: presser)
                 }
