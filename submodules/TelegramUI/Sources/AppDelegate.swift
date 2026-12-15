@@ -1255,6 +1255,10 @@ private func paiMessageURL(_ value: Any?) -> String? {
         PaiPlaceReminders.start()
         // Paigram: sleep from Health to Balance; registered here so HealthKit background delivery reaches the observer.
         PaiSleepSharing.start()
+        // Paigram: the "New version ready" bar, while the box has a newer build of the app than this one.
+        if #available(iOS 16.0, *) {
+            PaiAppUpdate.start()
+        }
         let _ = (self.sharedContextPromise.get()
         |> mapToSignal { sharedApplicationContext -> Signal<AccountContext?, NoError> in
             return sharedApplicationContext.sharedContext.activeAccountContexts
@@ -3125,6 +3129,9 @@ private func paiMessageURL(_ value: Any?) -> String? {
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         // An update pushed while the app is open: no banner, the app updates itself (iOS asks to Install once).
         if let url = paiInstallURL(notification.request.content.userInfo["paiInstall"]) {
+            if #available(iOS 16.0, *) {
+                PaiAppUpdate.check()
+            }
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
             completionHandler([])
             return

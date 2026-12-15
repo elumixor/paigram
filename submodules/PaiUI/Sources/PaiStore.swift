@@ -156,6 +156,7 @@ public final class PaiStore: ObservableObject {
             PaiExpected.unexpect(PaiChat.agents.first { $0.sessionId == id }?.slug)
         }
         if event.kind == "mock.changed" { PaiMocks.apply(event.payload) }
+        if event.kind == "update.ready" { PaiAppUpdate.check() }
         if event.kind.hasPrefix("agent.") || event.kind == "session.turn_end" { refreshAgents() }
         if event.kind.hasPrefix("draft.") || event.kind == "message.new" { refreshDrafts() }
         // A task waiting on the user is one of the decisions `/needs` serves, so a task that was

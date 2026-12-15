@@ -18,6 +18,15 @@ export interface Versions {
   readonly xcode: string;
 }
 
+/**
+ * Bazel defines that write the commit being built and its time into the app's Info.plist (`PaiBuildSha`, `PaiBuildAt`),
+ * so the app can tell whether pai's newest build is another one. The commit's time, not the build's, keeps the cache.
+ */
+export async function buildStamp(): Promise<string> {
+  const [sha, at] = (await $`git log -1 --format=%H%n%ct`.cwd(root).text()).trim().split("\n");
+  return `--define=paiBuildSha=${sha} --define=paiBuildAt=${at}`;
+}
+
 export const readVersions = () => Bun.file(versionsPath).json() as Promise<Versions>;
 
 /** Every release is a new patch (or minor) version recorded in versions.json and committed, so TestFlight tells builds apart. */

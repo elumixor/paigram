@@ -7,7 +7,7 @@ import { $ } from "bun";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { writeSecrets } from "./secrets.ts";
-import { root } from "./repo.ts";
+import { buildStamp, root } from "./repo.ts";
 
 const config = `${root}build-system/paigram-sim.json`;
 const bundleId = "ph.telegra.Telegraph";
@@ -25,7 +25,7 @@ const installedVersion = Math.floor(Date.now() / 60_000);
 
 if (!skipBuild) {
   await writeSecrets();
-  await $`python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir=${process.env.HOME}/telegram-bazel-cache --bazelArguments=--//Telegram:disableExtensions=${extensions} build --configurationPath=${config} --codesigningInformationPath=build-system/fake-codesigning --buildNumber=${buildNumber} --configuration=debug_sim_arm64`.cwd(root);
+  await $`python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir=${process.env.HOME}/telegram-bazel-cache --bazelArguments=${`--//Telegram:disableExtensions=${extensions} ${await buildStamp()}`} build --configurationPath=${config} --codesigningInformationPath=build-system/fake-codesigning --buildNumber=${buildNumber} --configuration=debug_sim_arm64`.cwd(root);
 }
 
 const devices = (await $`xcrun simctl list devices available -j`.json()) as { devices: Record<string, { udid: string; name: string; state: string }[]> };

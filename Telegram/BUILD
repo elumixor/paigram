@@ -406,6 +406,21 @@ plist_fragment(
     defaults = {"buildNumber": "1"},
 )
 
+# Paigram: the commit the app was built from and that commit's time (epoch seconds), set by the build scripts
+# (`scripts/repo.ts` buildStamp). The app compares them with pai's newest build (`PaiAppUpdate`).
+plist_fragment(
+    name = "PaiBuildInfoPlist",
+    extension = "plist",
+    template =
+    """
+    <key>PaiBuildSha</key>
+    <string>{paiBuildSha}</string>
+    <key>PaiBuildAt</key>
+    <string>{paiBuildAt}</string>
+    """,
+    defaults = {"paiBuildSha": "", "paiBuildAt": ""},
+)
+
 plist_fragment(
     name = "UrlTypesInfoPlist",
     extension = "plist",
@@ -1821,6 +1836,7 @@ ios_application(
         ":VersionInfoPlist",
         ":RequiredDeviceCapabilitiesPlist",
         ":UrlTypesInfoPlist",
+        ":PaiBuildInfoPlist",
     ],
     app_icons = [ ":{}_icon".format(name) for name in composer_icon_folders ],
     alternate_icons = [
