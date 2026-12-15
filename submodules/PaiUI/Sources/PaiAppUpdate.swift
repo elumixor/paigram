@@ -104,7 +104,10 @@ public final class PaiAppUpdate: ObservableObject {
     private func check() {
         checkTask?.cancel()
         checkTask = Task { [weak self] in
-            guard let self, let latest = try? await self.fetch(), !Task.isCancelled else { return }
+            guard let self else { return }
+            let latest: PaiLatestBuild?
+            do { latest = try await self.fetch() } catch { return }
+            guard !Task.isCancelled else { return }
             self.available = latest.flatMap { PaiBuildStamp.current.isOutdated(by: $0) ? $0 : nil }
             self.layout()
         }
@@ -130,6 +133,7 @@ public final class PaiAppUpdate: ObservableObject {
     // MARK: Window
 
     private var window: UIWindow?
+    private var host: UIHostingController<AnyView>?
     /// The 40 pt capsule with room for its shadow.
     private static let barHeight: CGFloat = 56
     /// Clear of the tab bar and the chat's input panel.
@@ -139,6 +143,7 @@ public final class PaiAppUpdate: ObservableObject {
         guard available != nil else {
             window?.isHidden = true
             window = nil
+            host = nil
             return
         }
         if window == nil {
@@ -147,12 +152,13 @@ public final class PaiAppUpdate: ObservableObject {
             let created = UIWindow(windowScene: scene)
             created.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
             created.backgroundColor = .clear
-            let host = UIHostingController(rootView: PaiUpdateBar().environmentObject(self))
-            host.view.backgroundColor = .clear
-            created.rootViewController = host
+            let createdHost = UIHostingController(rootView: AnyView(PaiUpdateBar().environmentObject(self)))
+            createdHost.view.backgroundColor = .clear
+            created.rootViewController = createdHost
             window = created
+            host = createdHost
         }
-        guard let window, let host = window.rootViewController else { return }
+        guard let window, let host else { return }
         // The window is the bar's own size, so every touch beside it reaches the app.
         let bounds = window.windowScene?.screen.bounds ?? UIScreen.main.bounds
         let bottom = window.windowScene?.windows.first(where: { $0 !== window })?.safeAreaInsets.bottom ?? 34
