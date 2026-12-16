@@ -47,8 +47,9 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: tgwatch Watch App
-      # PaiGlance.swift, PaiGlanceSource.swift, PaiGlanceStore.swift, Base64URL.swift, PaiDeviceKey.swift and
-      # PaiChangeCheck.swift are copied in by the Bazel build.
+      # PaiGlance.swift, PaiGlanceSource.swift, PaiGlanceStore.swift, Base64URL.swift, PaiDeviceKey.swift,
+      # PaiChangeCheck.swift, PaiGrant.swift, PaiGrantFormat.swift, PaiIDN.swift and PaiAmount.swift are copied in by
+      # the Bazel build.
       - path: PaiShared
       - path: Assets/SampleStickers
         buildPhase: resources

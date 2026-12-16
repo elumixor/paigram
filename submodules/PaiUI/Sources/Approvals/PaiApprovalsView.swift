@@ -108,7 +108,7 @@ struct PaiApprovalsView: View {
                 .frame(width: 64, height: 64).background(Color.green.opacity(0.14), in: Circle())
                 .padding(.bottom, 6)
             Text("Nothing waits on you").font(.title3.weight(.semibold))
-            Text("Cards that wait on your approval show up here: browser steps, root scripts, payments and pai's own checks.")
+            Text("Cards that wait on your approval show up here: browser tasks, root scripts, data box sends and pai's own checks.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .padding(.horizontal, 32).padding(.top, 120)
@@ -155,8 +155,8 @@ struct PaiApprovalsView: View {
 // MARK: Card
 
 /// One approval: the run's goal (its kind, where, how long ago, its state, whose it is), the change's question (while it
-/// waits, a tap opens the card's screen, as Approve does), its lines, the page's screenshot, then Deny, I did it myself
-/// and Approve while it waits, or Try again once it lapsed.
+/// waits, a tap opens the card's screen, as Approve does), its lines, the page's screenshot, then Deny and Approve while
+/// it waits.
 @available(iOS 16.0, *)
 struct PaiApprovalCard: View {
     let item: PaiApproval
@@ -199,13 +199,6 @@ struct PaiApprovalCard: View {
                         .frame(maxWidth: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color(.separator), lineWidth: 0.5))
-                        .overlay(alignment: .topLeading) {
-                            Text(image.hasSuffix("-after.png") || item.retry != nil ? "After" : "Before")
-                                .font(.caption2.weight(.semibold)).foregroundStyle(.white)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
-                                .padding(6)
-                        }
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 8)
@@ -240,8 +233,7 @@ struct PaiApprovalCard: View {
 
     private var symbol: String {
         switch item.kind {
-        case .payment: return "creditcard"
-        case .browser: return "globe"
+        case .grant: return "globe"
         case .root: return "terminal"
         case .datovka: return "tray.and.arrow.up"
         case .change: return PaiRun.symbol(item.run.icon) ?? "iphone"
@@ -250,8 +242,7 @@ struct PaiApprovalCard: View {
 
     private var kindLabel: String {
         switch item.kind {
-        case .payment: return "Payment"
-        case .browser: return "Browser step"
+        case .grant: return "Browser task"
         case .root: return "Root script"
         case .datovka: return "Data box"
         case .change: return "Change"
@@ -266,21 +257,17 @@ struct PaiApprovalCard: View {
 
     private func tone(open: Bool) -> Color {
         switch outcome {
-        case .approved?, .myself?: return .green
+        case .approved?: return .green
         case .denied?: return .secondary
-        case nil: return open ? .paiWaiting : item.retry != nil ? .red : .secondary
+        case nil: return open ? .paiWaiting : .secondary
         }
     }
 
     private func stateText(open: Bool) -> String {
         switch outcome {
         case .approved?: return "Approved · running"
-        case .myself?: return "Done by you"
         case .denied?: return "Denied"
-        case nil:
-            if busy == .press, item.retry != nil { return "Trying again…" }
-            if open { return "Waiting for you" }
-            return item.retry != nil ? "Not done" : "Expired"
+        case nil: return open ? "Waiting for you" : "Expired"
         }
     }
 
@@ -304,8 +291,8 @@ struct PaiApprovalCard: View {
 
     @ViewBuilder private func foot(open: Bool, now: Date) -> some View {
         switch outcome {
-        case .approved?, .myself?:
-            Label(outcome == .myself ? "Marked done by you. \(owner) goes on." : "Approved on this iPhone. \(owner) goes on.", systemImage: "checkmark")
+        case .approved?:
+            Label("Approved on this iPhone. \(owner) goes on.", systemImage: "checkmark")
                 .font(.footnote).foregroundStyle(.green).padding(.top, 8)
         case .denied?:
             Label("Denied. \(owner) was told no.", systemImage: "xmark").font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
@@ -316,19 +303,10 @@ struct PaiApprovalCard: View {
                 error
                 HStack(spacing: 8) {
                     pill("Deny", tint: .red, spinning: busy == .deny) { model.deny(item) }
-                    if let myself = item.doneMyself {
-                        pill(myself.label.paiNonEmpty ?? "I did it myself", icon: "hand.raised", tint: .primary, spinning: busy == .press) { model.press(item, myself) }
-                    }
                     pill("Approve", icon: "faceid", tint: .white, fill: .accentColor, spinning: busy == .approve) { model.approve(item) }
                 }
                 .padding(.top, 10)
                 .disabled(busy != nil)
-            } else if let retry = item.retry {
-                Text("It lapsed before anyone approved it. Try again asks anew.").font(.caption).foregroundStyle(.red).padding(.top, 6)
-                error
-                pill(retry.label.paiNonEmpty ?? "Try again", icon: "arrow.clockwise", tint: .white, fill: .accentColor, spinning: busy == .press) { model.press(item, retry) }
-                    .padding(.top, 10)
-                    .disabled(busy != nil)
             } else {
                 Text("Expired. \(owner) will ask again if it still needs it.").font(.caption).foregroundStyle(.secondary).padding(.top, 6)
             }
@@ -354,7 +332,7 @@ struct PaiApprovalCard: View {
                 Text(title).lineLimit(1)
             }
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(tint == .primary ? Color.primary : tint)
+            .foregroundStyle(tint)
             .padding(.horizontal, 12).frame(height: 30)
             .background(fill, in: Capsule())
         }
@@ -370,36 +348,33 @@ struct PaiApprovalShot: View {
     let path: String
 
     var body: some View {
-        if path.hasPrefix("fixture:") {
-            PaiApprovalFixturePage(name: String(path.dropFirst("fixture:".count)))
+        if path == PaiApprovalsFixture.page {
+            PaiApprovalFixturePage()
         } else {
             PaiAuthedImage(path: path)
         }
     }
 }
 
-/// The page a fixture's step acts on, drawn as a small web page.
+/// The page a fixture's step pauses on, drawn as a small web page.
 @available(iOS 16.0, *)
 private struct PaiApprovalFixturePage: View {
-    let name: String
-
     var body: some View {
-        let stripe = name == "stripe"
-        let red = stripe ? Color(red: 0.39, green: 0.36, blue: 1) : Color(red: 0.84, green: 0.05, blue: 0.18)
+        let red = Color(red: 0.84, green: 0.05, blue: 0.18)
         VStack(alignment: .leading, spacing: 0) {
-            Text(stripe ? "🔒 checkout.stripe.com/c/pay/cs_live_a1Qz…" : "🔒 accounts.hetzner.com/invoice/R0024189017/pay")
+            Text("🔒 accounts.hetzner.com/invoice/R0024189017/pay")
                 .font(.system(size: 9)).foregroundStyle(Color(white: 0.35)).lineLimit(1)
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(white: 0.95))
             VStack(alignment: .leading, spacing: 4) {
-                Text(stripe ? "Figma Professional" : "HETZNER").font(.system(size: 12, weight: .bold)).foregroundStyle(stripe ? .black : red)
-                Text(stripe ? "Annual · 1 editor" : "Invoice R0024189017").font(.system(size: 11, weight: .semibold)).foregroundStyle(.black)
-                ForEach(stripe ? [("Subtotal", "$144.00"), ("Total due today", "$144.00")] : [("Cloud CX32 · Nov 2026", "€40.51"), ("VAT 19%", "€7.69"), ("Total", "€48.20")], id: \.0) { row in
+                Text("HETZNER").font(.system(size: 12, weight: .bold)).foregroundStyle(red)
+                Text("Invoice R0024189017").font(.system(size: 11, weight: .semibold)).foregroundStyle(.black)
+                ForEach([("Cloud CX32 · Nov 2026", "€40.51"), ("VAT 19%", "€7.69"), ("Total", "€48.20")], id: \.0) { row in
                     HStack { Text(row.0); Spacer(); Text(row.1) }.font(.system(size: 10)).foregroundStyle(.black)
                     Divider()
                 }
-                Text(stripe ? "Subscribe" : "Pay now").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                Text("Pay now").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
                     .padding(.horizontal, 12).padding(.vertical, 5)
                     .background(red, in: RoundedRectangle(cornerRadius: 4))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.orange, style: StrokeStyle(lineWidth: 2, dash: [4, 3])).padding(-3))

@@ -3,7 +3,8 @@ import Foundation
 /// A run (pai's `protocol/run.ts`, `meta.run` on its chat row, `GET /runs/:id`): multi-step work he watches live, one
 /// card redrawn in place on `message.updated`. Its steps are a log: a finished one never changes but for its buttons.
 /// A step that needs him (`needs_you`) carries what it asks (`ask`); his answer is a press on one of its buttons
-/// (`POST /runs/:id/press {step, button, text?}`), an approve step's through the card it names (`PaiApprove`). Fields
+/// (`POST /runs/:id/press {step, button, text?}`), an approve step's through the card it names (`PaiApprove`). A step
+/// may carry a screenshot (`image`) and a live view of the page it works on (`live`, Watch live). Fields
 /// pai adds later are ignored; a state this app does not know reads as the nearest one it does, an ask kind it does not
 /// know as no ask, so a newer kind never breaks this build.
 public struct PaiRun: Codable, Equatable {
@@ -50,9 +51,9 @@ public struct PaiRun: Codable, Equatable {
     /// It waits on him now: a step of it does.
     public var waitsOnYou: Bool { !state.isEnded && steps.contains { $0.state == .needsYou } }
 
-    /// Part of every cached row list's name: raised when a run cached by an older build would read differently (the
-    /// passkey ask became `approve`), so no screen opens on rows the box no longer sends.
-    static let cacheVersion = 2
+    /// Part of every cached row list's name: raised when a run cached by an older build would read differently (a
+    /// browser step's approval became a browser task's grant), so no screen opens on rows the box no longer sends.
+    static let cacheVersion = 3
 
     /// The `/needs` id of a run's step, the key his answer settles (`PaiSettled`).
     public static func needId(run: Int, step: String) -> String { "run:\(run):\(step)" }
@@ -114,8 +115,10 @@ public struct PaiRun: Codable, Equatable {
         public let ask: Ask?
         public let answer: Answer?
         public let buttons: [Button]
-        /// A screenshot of the page it acts on, a path on pai (`/changes/<hash>.png`, `-after.png`).
+        /// A screenshot of the page it works or pauses on, a path on pai (`/browser-tasks/<id>/<name>.png`).
         public let image: String?
+        /// A live view of that page, a path on pai (`/m/browser/ui/?tab=<id>`): Watch live while it is unfinished.
+        public let live: String?
         public let startedAt: Double?
         public let endedAt: Double?
 
@@ -132,11 +135,12 @@ public struct PaiRun: Codable, Equatable {
             answer = try? c.decodeIfPresent(Answer.self, forKey: .answer)
             buttons = (try? c.decodeIfPresent([Button].self, forKey: .buttons)) ?? []
             image = try? c.decodeIfPresent(String.self, forKey: .image)
+            live = try? c.decodeIfPresent(String.self, forKey: .live)
             startedAt = try? c.decodeIfPresent(Double.self, forKey: .startedAt)
             endedAt = try? c.decodeIfPresent(Double.self, forKey: .endedAt)
         }
 
-        private enum CodingKeys: String, CodingKey { case id, title, state, message, detail, url, progress, ask, answer, buttons, image, startedAt, endedAt }
+        private enum CodingKeys: String, CodingKey { case id, title, state, message, detail, url, progress, ask, answer, buttons, image, live, startedAt, endedAt }
 
         /// What it asks while it waits on him.
         public var waiting: Ask? { state == .needsYou ? ask : nil }
@@ -156,8 +160,8 @@ public struct PaiRun: Codable, Equatable {
         /// Approve in another app on his phone (`digits`: the number to tap); nothing to press here.
         case confirmOnPhone(digits: String?, expiresAt: Double)
         case choice(question: String)
-        /// A short text; a secret one (a password) is taken only from pai's own page.
-        case input(question: String, secret: Bool)
+        /// A text, starting as `value` (his task to edit); a secret one (a password) is taken only from pai's own page.
+        case input(question: String, secret: Bool, value: String?)
         case instruction(text: String)
         /// Take over the box's browser at `url`, then a button.
         case liveView(url: String, text: String)
@@ -173,7 +177,9 @@ public struct PaiRun: Codable, Equatable {
                              expiresAt: try? c.decodeIfPresent(Double.self, forKey: .expiresAt), wrong: (try? c.decodeIfPresent(Bool.self, forKey: .wrong)) ?? false)
             case "confirm_on_phone": self = .confirmOnPhone(digits: try? c.decodeIfPresent(String.self, forKey: .digits), expiresAt: try c.decode(Double.self, forKey: .expiresAt))
             case "choice": self = .choice(question: try text(.question))
-            case "input": self = .input(question: try text(.question), secret: (try? c.decodeIfPresent(Bool.self, forKey: .secret)) ?? false)
+            case "input":
+                self = .input(question: try text(.question), secret: (try? c.decodeIfPresent(Bool.self, forKey: .secret)) ?? false,
+                              value: try? c.decodeIfPresent(String.self, forKey: .value))
             case "instruction": self = .instruction(text: try text(.text))
             case "live_view": self = .liveView(url: try text(.url), text: try text(.text))
             default: throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "unknown ask kind \(kind)")
@@ -183,7 +189,7 @@ public struct PaiRun: Codable, Equatable {
         /// The question a choice or a short text puts to him.
         public var question: String? {
             switch self {
-            case let .choice(question), let .input(question, _): return question
+            case let .choice(question), let .input(question, _, _): return question
             default: return nil
             }
         }
@@ -209,10 +215,11 @@ public struct PaiRun: Codable, Equatable {
             case let .choice(question):
                 try c.encode("choice", forKey: .kind)
                 try c.encode(question, forKey: .question)
-            case let .input(question, secret):
+            case let .input(question, secret, value):
                 try c.encode("input", forKey: .kind)
                 try c.encode(question, forKey: .question)
                 try c.encode(secret, forKey: .secret)
+                try c.encodeIfPresent(value, forKey: .value)
             case let .instruction(text):
                 try c.encode("instruction", forKey: .kind)
                 try c.encode(text, forKey: .text)
@@ -223,7 +230,7 @@ public struct PaiRun: Codable, Equatable {
             }
         }
 
-        private enum CodingKeys: String, CodingKey { case kind, hash, change, sentTo, length, expiresAt, wrong, digits, question, secret, text, url }
+        private enum CodingKeys: String, CodingKey { case kind, hash, change, sentTo, length, expiresAt, wrong, digits, question, secret, value, text, url }
     }
 
     /// How a step's question was settled: his press, or his own earlier words in the chat.

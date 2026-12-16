@@ -2,13 +2,15 @@ import AccountContext
 import Combine
 import Display
 import Foundation
+import PaiGlance
 import SwiftUI
 import UIKit
 
-/// Every run step that waits on his approval (a browser step, a payment, a root script, a datovka send, pai's own
-/// checks, any change card), on one screen: its lines, its screenshot, Deny, Approve (the card's screen, `PaiApprove`)
-/// and, for a lapsed browser step, Try again. Opened from the group chat's header, a `paigram://approvals?change=<hash>`
-/// link (a change push's Approve, the Apple Watch's hand-off), which opens that card's screen too.
+/// Every run step that waits on his approval (a browser task's grant, a root script, a datovka send, pai's own checks,
+/// any change card), on one screen: its lines, its screenshot, Deny and Approve (the card's screen, `PaiApprove`). A
+/// browser task's box holds one grant card at a time, so it is one row. Opened from the group chat's header, a
+/// `paigram://approvals?change=<hash>` link (a change push's Approve, the Apple Watch's hand-off), which opens that
+/// card's screen too.
 public enum PaiApprovals {
     /// Opens the screen, scrolled to and flashing the card of change `focus` and with that card's screen over it, when
     /// given. One per navigation stack: an open one is popped back to and refocused. Main thread only.
@@ -70,9 +72,9 @@ final class PaiApprovalsController: PaiHostedController {
     override var hostedBackground: UIColor { .systemGroupedBackground }
 }
 
-/// One card: the run's step waiting on (or lapsed for) the change `hash`.
+/// One card: the run's step waiting on the change `hash`.
 struct PaiApproval: Identifiable, Equatable {
-    enum Kind { case browser, payment, root, datovka, change }
+    enum Kind { case grant, root, datovka, change }
 
     let run: PaiRun
     let step: PaiRun.Step
@@ -82,25 +84,23 @@ struct PaiApproval: Identifiable, Equatable {
     let createdAt: Double
 
     var id: String { PaiRun.needId(run: run.id, step: step.id) }
-    var retry: PaiRun.Button? { step.buttons.first { $0.id == "retry" } }
-    var doneMyself: PaiRun.Button? { step.buttons.first { $0.id == "self" } }
     var waits: Bool { step.state == .needsYou && change.isPending && (change.expires ?? .infinity) > Date().timeIntervalSince1970 * 1000 }
 
+    /// By the record, as the card's screen reads it.
     var kind: Kind {
-        if change.page?.payment != nil { return .payment }
-        if change.approval != nil { return .browser }
-        if change.op?.connector == "pai-root" { return .root }
-        if change.datovka != nil { return .datovka }
-        return .change
+        switch change.record.flatMap(PaiChangeCheck.signKind) {
+        case .grant?: return .grant
+        case .root?: return .root
+        case .datovka?: return .datovka
+        case .card?, nil: return .change
+        }
     }
 
-    /// The run's steps that ask for his approval and still matter: waiting, or lapsed with Try again.
+    /// The run's steps that wait on his approval.
     static func of(_ row: PaiLogMessage) -> [PaiApproval] {
-        guard let run = row.meta.run else { return [] }
+        guard let run = row.meta.run, !run.state.isEnded else { return [] }
         return run.steps.compactMap { step in
-            guard case let .approve(hash, change) = step.ask else { return nil }
-            let retry = step.buttons.contains { $0.id == "retry" }
-            guard (step.state == .needsYou && !run.state.isEnded) || retry else { return nil }
+            guard step.state == .needsYou, case let .approve(hash, change) = step.ask else { return nil }
             return PaiApproval(run: run, step: step, hash: hash, change: change, createdAt: row.createdAt)
         }
     }
@@ -109,8 +109,8 @@ struct PaiApproval: Identifiable, Equatable {
 @available(iOS 16.0, *)
 @MainActor
 final class PaiApprovalsModel: ObservableObject {
-    enum Outcome: Equatable { case approved, denied, myself }
-    enum Action: Equatable { case approve, deny, press }
+    enum Outcome: Equatable { case approved, denied }
+    enum Action: Equatable { case approve, deny }
 
     /// nil until the first list (from the box or the cache).
     @Published private(set) var items: [PaiApproval]?
@@ -145,7 +145,7 @@ final class PaiApprovalsModel: ObservableObject {
             .sink { [weak self] _ in self?.reload(after: .milliseconds(300)) }
     }
 
-    /// Waiting cards, soonest to lapse first; lapsed ones with Try again after them.
+    /// The cards that still wait.
     var waitingCount: Int { (items ?? []).filter { $0.waits && outcomes[$0.id] == nil }.count }
 
     func start() async {
@@ -230,15 +230,7 @@ final class PaiApprovalsModel: ObservableObject {
         }
     }
 
-    /// I did it myself, or a lapsed card's Try again (the box asks anew; the step's next card replaces this one).
-    func press(_ item: PaiApproval, _ button: PaiRun.Button) {
-        let myself = button.id == "self"
-        answer(item, .press, outcome: myself ? .myself : nil) { [fixture, store] in
-            if let fixture { try await fixture.answer(refuses: false) } else { try await store.client.press(run: item.run.id, step: item.step.id, button: button.id, text: nil) }
-        }
-    }
-
-    private func answer(_ item: PaiApproval, _ action: Action, outcome: Outcome?, _ send: @escaping () async throws -> Void) {
+    private func answer(_ item: PaiApproval, _ action: Action, outcome: Outcome, _ send: @escaping () async throws -> Void) {
         let key = item.id
         guard busy[key] == nil else { return }
         busy[key] = action
@@ -248,16 +240,12 @@ final class PaiApprovalsModel: ObservableObject {
             busy[key] = nil
             switch answered {
             case .sent:
-                if let outcome {
-                    UINotificationFeedbackGenerator().notificationOccurred(outcome == .approved ? .success : .warning)
-                    outcomes[key] = outcome
-                    try? await Task.sleep(for: Self.linger)
-                    withAnimation(.easeOut(duration: 0.3)) {
-                        items?.removeAll { $0.id == key }
-                        outcomes[key] = nil
-                    }
-                } else {
-                    fixture?.retried(item)
+                UINotificationFeedbackGenerator().notificationOccurred(outcome == .approved ? .success : .warning)
+                outcomes[key] = outcome
+                try? await Task.sleep(for: Self.linger)
+                withAnimation(.easeOut(duration: 0.3)) {
+                    items?.removeAll { $0.id == key }
+                    outcomes[key] = nil
                 }
                 reload()
             case .closed:

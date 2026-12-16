@@ -1,9 +1,11 @@
 import SwiftUI
 
 /// One step of a run's log: its state mark, its title (a `$ ` command in monospace), the time it took (ticking while it
-/// runs or waits), a link, then indented under it his answer, what it asks while it waits (`PaiGroupRunAsk`), its
-/// buttons once finished or while it runs, its line ("Starting…" while his answer is on its way, a refusal in red), its
-/// progress and its detail folded behind Details (open while it runs).
+/// runs or waits), Watch live while it is unfinished and has a live view (`PaiLiveView`), a link, then indented under it
+/// his answer, what it asks while it waits (`PaiGroupRunAsk`; a code or a phone check after its line, which names the
+/// tab's origin), its buttons once finished or while it runs, its line ("Starting…" while his answer is on its way, a
+/// refusal in red), its progress, its screenshot (`image`: under it while unfinished, behind Details once finished) and
+/// its detail folded behind Details (open while it runs).
 @available(iOS 16.0, *)
 struct PaiGroupRunStep: View {
     let step: PaiRun.Step
@@ -17,9 +19,20 @@ struct PaiGroupRunStep: View {
     /// How far a step's marks and body sit in from the card's edge.
     static let indent: CGFloat = 24
     private static let detailHeight: CGFloat = 160
+    private static let shotHeight: CGFloat = 220
 
     private var busy: Bool { presser.busy == step.id }
     private var showsDetail: Bool { detailOpen ?? (step.state == .running) }
+    /// What Details folds: the detail, and a finished step's screenshot.
+    private var hasMore: Bool { !step.detail.isEmpty || (step.image != nil && step.state.isFinished) }
+
+    /// A code or a phone check: its line names the tab's origin, so it comes before the ask.
+    private var originFirst: Bool {
+        switch step.waiting {
+        case .code?, .confirmOnPhone?: return true
+        default: return false
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -29,6 +42,9 @@ struct PaiGroupRunStep: View {
                     Text("\(answer.fromChat ? "Answered from your chat" : "You answered"): \(answer.text)")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
+                if originFirst, let line {
+                    Text(line).font(.caption.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                }
                 if let ask = step.waiting {
                     PaiGroupRunAsk(step: step, ask: ask, now: now, presser: presser)
                 } else if step.state.isFinished || step.state == .running {
@@ -37,6 +53,12 @@ struct PaiGroupRunStep: View {
                 statusLine
                 if let progress = step.progress, !step.state.isFinished {
                     ProgressView(value: max(0, min(1, progress))).tint(.accentColor)
+                }
+                if let image = step.image, !step.state.isFinished || showsDetail {
+                    PaiAuthedImage(path: image)
+                        .frame(maxWidth: .infinity, maxHeight: Self.shotHeight)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .accessibilityLabel("Screenshot of the page")
                 }
                 if showsDetail, !step.detail.isEmpty {
                     detail
@@ -56,6 +78,12 @@ struct PaiGroupRunStep: View {
             Spacer(minLength: 4)
             if let took = PaiRunClock.took(step, now: now) {
                 Text(took).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            if step.live != nil, !step.state.isFinished {
+                Button { presser.watch(step) } label: {
+                    Label("Watch live", systemImage: "play.rectangle").font(.caption.weight(.semibold))
+                }
+                .buttonStyle(PaiPressStyle())
             }
             if let link = step.url.flatMap(URL.init(string:)) {
                 Button { openURL(link) } label: { Image(systemName: "arrow.up.right.square").font(.caption) }
@@ -84,14 +112,15 @@ struct PaiGroupRunStep: View {
 
     @ViewBuilder private var statusLine: some View {
         let error = presser.errors[step.id]
-        if error != nil || busy || line != nil || !step.detail.isEmpty {
+        let after = originFirst ? nil : line
+        if error != nil || busy || after != nil || hasMore {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if busy { ProgressView().controlSize(.mini) }
-                Text(error ?? (busy ? "Starting…" : line ?? ""))
+                Text(error ?? (busy ? "Starting…" : after ?? ""))
                     .font(.caption).foregroundStyle(error != nil ? Color.red : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                if !step.detail.isEmpty {
+                if hasMore {
                     Button { withAnimation(.easeOut(duration: 0.2)) { detailOpen = !showsDetail } } label: {
                         Label(showsDetail ? "Hide" : "Details", systemImage: showsDetail ? "chevron.up" : "chevron.down")
                             .font(.caption2.weight(.semibold))

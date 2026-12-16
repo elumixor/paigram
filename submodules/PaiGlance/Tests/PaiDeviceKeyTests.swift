@@ -14,8 +14,12 @@ final class PaiDeviceKeyTests: XCTestCase {
 
     private static let unlock = #"{"kind":"op","agent":"root","connector":"pai","op":"unlock","args":{"minutes":15,"machines":["Mac","box"],"by":"v@x.com"},"reason":"Unlock commands for 15 min on Mac and box"}"#
     private static let unlockHash = "2f9f40b9f57639e7cd704f5f69afd56502d9c2c0fe7eb1427f33828599ebb916"
-    private static let browser = #"{"v":2,"id":"8b1f0c1e-5b7a-4c8e-9a1d-2f3e4d5c6b7a","agent":"iris","origin":"https://accounts.hetzner.com","path":"/invoice/R1/pay","action":"click \"Pay €48.20\"","summary":"Pays the invoice.\nTotal €48.20","screenshot":"abababababababababababababababababababababababababababababababab","vault":{"kind":"card","item":"it-1","nonce":"n1"},"at":1765800000000}"#
-    private static let browserHash = "bb96f8c2745f966af4a2a9bf588ebf583594c8e83035df4424d741596b166c7b"
+    /// pai's grant vectors (`protocol/device-key.test.ts` GRANT and EXTEND), the records as `opRecord` writes them.
+    static let grant = #"{"agent":"viktor","args":{"cap":{"amount":10000,"currency":"EUR"},"grant":"4f1c0d1e-0000-4000-8000-000000000001","minutes":120,"sites":["example.com"],"spent":0,"task":"Pay all open invoices\n\nKeep each PDF","vault":[{"detail":"Visa 1234","item":"c1d2e3f4","kind":"card","name":"RB Personal","on":["https://accounts.example.com"]},{"detail":"viktor@https://accounts.example.com","item":"a1b2c3d4","kind":"login","name":"Example"}]},"connector":"browser","kind":"op","op":"task","reason":"Pay the open invoices"}"#
+    static let grantHash = "79c5372563eb73ab19913bf99a939d1f3208654f1bf5dfc1afb752828b9f790e"
+    static let extend = #"{"agent":"viktor","args":{"adds":{"cap":15000,"minutes":60,"sites":["example.net"],"task":true,"vault":[]},"cap":{"amount":15000,"currency":"EUR"},"extends":"4f1c0d1e-0000-4000-8000-000000000001","grant":"4f1c0d1e-0000-4000-8000-000000000002","minutes":60,"sites":["example.com","example.net"],"spent":1790,"task":"Zaplaťte všechny faktury","vault":[{"detail":"Visa 1234","item":"c1d2e3f4","kind":"card","name":"RB Personal","on":["https://accounts.example.com"]},{"detail":"viktor@https://accounts.example.com","item":"a1b2c3d4","kind":"login","name":"Example"}]},"connector":"browser","kind":"op","op":"task","reason":"Pay the open invoices"}"#
+    static let extendHash = "97fbf7490681318806d26fb40ddc9b8fcadf94bde6049ad7b7304441d3a7cacc"
+    static let grantNonce = String(repeating: "N", count: 43)
     private static let root = #"{"kind":"op","agent":"root","connector":"pai-root","op":"apply","args":{"name":"device-pins","sha256":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","issued_at":1765800000},"reason":"Pin the paired iPhone keys"}"#
     private static let rootHash = "a15eeb249a0bf002e420ee9ae5e8748886911ce8a6faa5898faa62990a72a3d8"
     private static let datovka = #"{"kind":"op","agent":"lena","connector":"secrets","op":"datovka_send","args":{"box":"abc1234","box_id":"4trab5x","box_name":"Finanční úřad","subject":"Přiznání k DPH 11/2026","files":[{"name":"DPH.xml","sha256":"efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef","bytes":1234},{"name":"b.pdf","sha256":"0101010101010101010101010101010101010101010101010101010101010101","bytes":9}],"at":1765800000000},"reason":"File the VAT return"}"#
@@ -98,7 +102,8 @@ final class PaiDeviceKeyTests: XCTestCase {
             XCTAssertEqual(PaiChangeCheck.hashOf(value), sha, json)
         }
         XCTAssertEqual(PaiChangeCheck.hashOf(try record(Self.unlock)), Self.unlockHash)
-        XCTAssertEqual(PaiChangeCheck.hashOf(try record(Self.browser)), Self.browserHash)
+        XCTAssertEqual(PaiChangeCheck.hashOf(try record(Self.grant)), Self.grantHash)
+        XCTAssertEqual(PaiChangeCheck.hashOf(try record(Self.extend)), Self.extendHash)
         XCTAssertEqual(PaiChangeCheck.hashOf(try record(Self.root)), Self.rootHash)
     }
 
@@ -112,13 +117,14 @@ final class PaiDeviceKeyTests: XCTestCase {
     // MARK: Kinds and challenges
 
     func testKindComesFromTheRecord() throws {
-        XCTAssertEqual(PaiChangeCheck.signKind(try record(Self.browser)), .browser)
+        XCTAssertEqual(PaiChangeCheck.signKind(try record(Self.grant)), .grant)
+        XCTAssertEqual(PaiChangeCheck.signKind(try record(#"{"kind":"op","connector":"browser","op":"click"}"#)), .card)
         XCTAssertEqual(PaiChangeCheck.signKind(try record(Self.root)), .root)
         XCTAssertEqual(PaiChangeCheck.signKind(try record(Self.datovka)), .datovka)
         XCTAssertEqual(PaiChangeCheck.signKind(try record(Self.unlock)), .card)
         XCTAssertEqual(PaiChangeCheck.signKind(try record(#"{"kind":"op","agent":"a","connector":"github","op":"merge","args":{},"reason":"r"}"#)), .card)
         XCTAssertEqual(PaiChangeCheck.signKind(try record(#"{"kind":"op","connector":"pai-root","op":"apply"}"#)), .root)
-        for json in [#"{"v":3}"#, #"{"kind":"op","connector":1,"op":"x"}"#, #"{"kind":"other","connector":"a","op":"b"}"#, #"{"kind":"datovka_reg"}"#, #""op""#, "[]", "{}", "null"] {
+        for json in [#"{"v":2,"id":"x"}"#, #"{"kind":"op","connector":1,"op":"x"}"#, #"{"kind":"other","connector":"a","op":"b"}"#, #"{"kind":"datovka_reg"}"#, #""op""#, "[]", "{}", "null"] {
             XCTAssertNil(PaiChangeCheck.signKind(try record(json)), json)
         }
     }
@@ -126,7 +132,7 @@ final class PaiDeviceKeyTests: XCTestCase {
     func testTheWatchSignsOnlyPlainCards() throws {
         XCTAssertTrue(PaiChangeCheck.watchSigns(try record(Self.unlock)))
         XCTAssertFalse(PaiChangeCheck.watchSigns(try record(Self.root)))
-        XCTAssertFalse(PaiChangeCheck.watchSigns(try record(Self.browser)))
+        XCTAssertFalse(PaiChangeCheck.watchSigns(try record(Self.grant)))
         XCTAssertFalse(PaiChangeCheck.watchSigns(try record(Self.datovka)))
         XCTAssertFalse(PaiChangeCheck.watchSigns(try record(#"{"kind":"op","agent":"root","connector":"pai","op":"key","args":{"publicKey":"x"},"reason":"Pair an Apple Watch key"}"#)))
     }
@@ -155,8 +161,8 @@ final class PaiDeviceKeyTests: XCTestCase {
         let root = try record(#"{"kind":"op","agent":"root","connector":"pai-root","op":"apply","args":{"name":"device-pins","sha256":"\#(String(repeating: "b", count: 64))","issued_at":1765800000},"reason":"Pin the paired iPhone keys in root, the secrets holder and the kill switch"}"#)
         XCTAssertEqual(PaiChangeCheck.hashOf(try XCTUnwrap(PaiChangeCheck.rootRecord(root, issuedAt: 1_765_800_123))), "48bbda7f2a0295bf9cc85461b2a53e386ba40cb34b2fbf800144d8321cf408e3")
         XCTAssertEqual(root["args"]?["issued_at"], .int(1_765_800_000))
-        let browser = try record(#"{"v":2,"id":"4f1c0d1e-0000-4000-8000-000000000001","agent":"viktor","origin":"https://ib.fio.cz","path":"/login","action":"sign in as \"viktor\"","summary":"Viktor signs in to Fio.","screenshot":"\#(String(repeating: "c", count: 64))","vault":{"kind":"login","item":"13e0680d","nonce":"\#(String(repeating: "M", count: 43))"},"at":1765800000000}"#)
-        XCTAssertEqual(PaiChangeCheck.hashOf(browser), "675e7e1982d29ecf534d5ba532acb34a00810db2c04d62a85a9a3ce2267dacfa")
+        XCTAssertEqual(hex(try PaiGrant.challenge(record: try record(Self.grant), nonce: Self.grantNonce)), "26a8b37e3e3e71b1037e8d800fb13f18c088fcb897aa5e36b96d448bb7560e1a")
+        XCTAssertEqual(hex(try PaiGrant.challenge(record: try record(Self.extend), nonce: Self.grantNonce)), "7cc40b831ac73c6ca459371d7a96ab2a59449a801274c19302f244e96d601a22")
         XCTAssertNil(PaiChangeCheck.datovkaChallenge(args: try record(#"{"box":"fo","box_id":"abc1234","subject":"x","files":[]}"#), nonce: "n"))
     }
 
@@ -165,7 +171,9 @@ final class PaiDeviceKeyTests: XCTestCase {
         let tap = PaiTap(nonce: "NONCE123", issuedAt: 1_765_800_123, expires: 0)
         XCTAssertEqual(hex(PaiChangeCheck.cardChallenge(hash: Self.unlockHash, nonce: "NONCE123")), "4895b51215cc2f39c828bec84c00674d1700f3606bf1cdc0f5da49f2b4025067")
         XCTAssertEqual(hex(try PaiChangeCheck.challenge(kind: .card, hash: Self.unlockHash, record: try record(Self.unlock), tap: tap, now: now)), "4895b51215cc2f39c828bec84c00674d1700f3606bf1cdc0f5da49f2b4025067")
-        XCTAssertEqual(hex(try PaiChangeCheck.challenge(kind: .browser, hash: Self.browserHash, record: try record(Self.browser), tap: tap, now: now)), Self.browserHash)
+        let grantTap = PaiTap(nonce: Self.grantNonce, issuedAt: nil, expires: 0)
+        XCTAssertEqual(hex(try PaiChangeCheck.challenge(kind: .grant, hash: Self.grantHash, record: try record(Self.grant), tap: grantTap, now: now)),
+                       "26a8b37e3e3e71b1037e8d800fb13f18c088fcb897aa5e36b96d448bb7560e1a")
         XCTAssertEqual(hex(try PaiChangeCheck.challenge(kind: .root, hash: Self.rootHash, record: try record(Self.root), tap: tap, now: now)), "d1f038e25e59fac5a96923118b9dc03efd0d7c77fb29121b2f641a377d4cd24b")
         let datovka = try record(Self.datovka)
         XCTAssertEqual(hex(try XCTUnwrap(PaiChangeCheck.datovkaChallenge(args: try XCTUnwrap(datovka["args"]), nonce: "HN1"))), "370490afadd30f6a5637316a764ab918b1b7f6ae2e5c2cba0b6e1e5b6ed2ef7d")
@@ -175,6 +183,7 @@ final class PaiDeviceKeyTests: XCTestCase {
     func testChallengesRefuseAMissingNonceAndAFarClock() throws {
         let unlock = try record(Self.unlock)
         XCTAssertThrowsError(try PaiChangeCheck.challenge(kind: .card, hash: Self.unlockHash, record: unlock, tap: PaiTap(nonce: nil, issuedAt: nil, expires: 0)))
+        XCTAssertThrowsError(try PaiChangeCheck.challenge(kind: .grant, hash: Self.grantHash, record: try record(Self.grant), tap: PaiTap(nonce: "", issuedAt: nil, expires: 0)))
         let root = try record(Self.root)
         let late = Date(timeIntervalSince1970: 1_765_800_123 + 121)
         XCTAssertThrowsError(try PaiChangeCheck.challenge(kind: .root, hash: Self.rootHash, record: root, tap: PaiTap(nonce: nil, issuedAt: 1_765_800_123, expires: 0), now: late)) {
@@ -195,6 +204,12 @@ final class PaiDeviceKeyTests: XCTestCase {
             XCTAssertEqual($0 as? PaiChangeCheck.Failure, .notPending("approved"))
         }
         XCTAssertThrowsError(try PaiChangeCheck.check(requested: "UPPER", hash: "UPPER", status: "pending", record: unlock))
+        XCTAssertEqual(try PaiChangeCheck.check(requested: Self.grantHash, hash: Self.grantHash, status: "pending", record: try record(Self.grant)), .grant)
+        let hidden = try record(Self.grant.replacingOccurrences(of: "Pay all", with: "Pay\u{200B} all"))
+        let hiddenHash = PaiChangeCheck.hashOf(hidden)
+        XCTAssertThrowsError(try PaiChangeCheck.check(requested: hiddenHash, hash: hiddenHash, status: "pending", record: hidden)) {
+            XCTAssertEqual($0 as? PaiChangeCheck.Failure, .malformed("the task holds a control or format character other than a newline"))
+        }
     }
 
     // MARK: What the screen shows
@@ -285,12 +300,13 @@ extension PaiDeviceKeyTests {
 
     func testDeviceVector() throws {
         let tap = PaiTap(nonce: "NONCE123", issuedAt: Int64(Date().timeIntervalSince1970), expires: 0)
-        let unlock = try record(Self.unlock), root = try record(Self.root), browser = try record(Self.browser), datovka = try record(Self.datovka)
+        let unlock = try record(Self.unlock), root = try record(Self.root), grant = try record(Self.grant), datovka = try record(Self.datovka)
         let cases = [
             try vectorCase("card", challenge: try PaiChangeCheck.challenge(kind: .card, hash: Self.unlockHash, record: unlock, tap: tap), inputs: ["record": try json(unlock), "hash": Self.unlockHash, "nonce": "NONCE123"]),
             try vectorCase("root", challenge: try PaiChangeCheck.challenge(kind: .root, hash: Self.rootHash, record: root, tap: tap), inputs: ["record": try json(root), "hash": Self.rootHash, "issuedAt": tap.issuedAt!]),
             try vectorCase("datovka", challenge: try PaiChangeCheck.challenge(kind: .datovka, hash: PaiChangeCheck.hashOf(datovka), record: datovka, tap: tap), inputs: ["record": try json(datovka), "nonce": "NONCE123"]),
-            try vectorCase("browser", challenge: try PaiChangeCheck.challenge(kind: .browser, hash: Self.browserHash, record: browser, tap: tap), inputs: ["record": try json(browser), "hash": Self.browserHash]),
+            try vectorCase("grant", challenge: try PaiChangeCheck.challenge(kind: .grant, hash: Self.grantHash, record: grant, tap: PaiTap(nonce: Self.grantNonce, issuedAt: nil, expires: 0)),
+                           inputs: ["record": try json(grant), "hash": Self.grantHash, "nonce": Self.grantNonce]),
             try vectorCase("killswitch", challenge: Data(repeating: 7, count: 32), origin: PaiDeviceKey.killswitchOrigin, inputs: [:]),
             try vectorCase("proof", challenge: PaiChangeCheck.proofChallenge(publicKey: publicKey), inputs: [:]),
         ]

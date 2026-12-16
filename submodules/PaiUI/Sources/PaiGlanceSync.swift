@@ -201,8 +201,8 @@ public final class PaiGlanceSync: NSObject, WCSessionDelegate {
         try? JSONDecoder().decode(PaiAssertion.self, from: data)
     }
 
-    /// The watch's "Approve on your iPhone": a card the watch does not sign (a browser step, a root script, a datovka
-    /// send, a Watch key) opens on the Approvals screen; with Paigram in the background, a notification that opens it.
+    /// The watch's "Approve on your iPhone": a card the watch does not sign (a browser task's grant, a root script, a
+    /// datovka send, a Watch key) opens on the Approvals screen; with Paigram in the background, a notification that opens it.
     private static func handOff(_ hash: String) {
         guard let url = URL(string: PaiApprovals.link(focus: hash)) else { return }
         if UIApplication.shared.applicationState == .active {

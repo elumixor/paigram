@@ -216,9 +216,10 @@ struct PaiDeviceSection: View {
 
 /// A card's screen (`PaiApprove.approve`), presented over whatever opened it, titled as the box words the card
 /// (`PaiChangeFormat.title`, else "Approve"): the card fetched and checked, what its record says (escaped; a long value
-/// behind "more", never cut), what its kind brought (the screenshot, the script with pai's reviewer's verdict, the
-/// iPhones a device-pins card lets approve, each new one's fingerprint to compare, the datovka files in QuickLook), and
-/// one explicit Approve that taps, asks Face ID and signs.
+/// behind "more", never cut; a grant's task quoted apart from its lines, a line to look at twice flagged), who asked it
+/// (the record's agent), what its kind brought (the script with pai's reviewer's verdict, the iPhones a device-pins card
+/// lets approve, each new one's fingerprint to compare, the datovka files in QuickLook), and one explicit Approve that
+/// taps, asks Face ID and signs.
 @available(iOS 16.0, *)
 final class PaiChangeController: UIHostingController<PaiChangeView> {
     private let model: PaiChangeModel
@@ -342,8 +343,15 @@ struct PaiChangeView: View {
 
     @ViewBuilder private func content(_ review: PaiReview) -> some View {
         Section {
-            Text(review.binding.headline).font(.headline).fixedSize(horizontal: false, vertical: true)
-            if let agent = review.change.agent { line("Asked by", agent) }
+            if let quote = review.binding.quote {
+                PaiMoreText(text: quote)
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) { Capsule().fill(Color.secondary.opacity(0.45)).frame(width: 3) }
+                    .accessibilityLabel("The task: \(quote)")
+            } else {
+                Text(review.binding.headline).font(.headline).fixedSize(horizontal: false, vertical: true)
+            }
+            if let agent = review.record["agent"] { line("Asked by", PaiChangeFormat.text(agent)) }
             if let expires = review.change.expires {
                 line("Open until", Date(timeIntervalSince1970: expires / 1000).formatted(date: .abbreviated, time: .shortened))
             }
@@ -351,7 +359,7 @@ struct PaiChangeView: View {
             Text("Every line here comes from the card's record, which this iPhone checked against the card.")
         }
         Section("What it does") {
-            ForEach(Array(review.binding.lines.enumerated()), id: \.offset) { _, entry in line(entry.label, entry.value) }
+            ForEach(Array(review.binding.lines.enumerated()), id: \.offset) { _, entry in line(entry.label, entry.value, flagged: entry.flagged) }
         }
         extra(review.extra)
     }
@@ -360,8 +368,6 @@ struct PaiChangeView: View {
         switch extra {
         case .none:
             EmptyView()
-        case let .screenshot(image):
-            Section("The page") { Image(uiImage: image).resizable().scaledToFit() }
         case let .script(lines, vet):
             Section("The script") {
                 ScrollView([.vertical, .horizontal]) {
@@ -401,9 +407,13 @@ struct PaiChangeView: View {
         }
     }
 
-    private func line(_ label: String, _ value: String) -> some View {
+    private func line(_ label: String, _ value: String, flagged: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                if flagged { Image(systemName: "exclamationmark.triangle.fill") }
+                Text(label)
+            }
+            .font(.caption).foregroundStyle(flagged ? Color.orange : .secondary)
             PaiMoreText(text: value)
         }
     }

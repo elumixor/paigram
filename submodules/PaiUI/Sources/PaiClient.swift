@@ -157,6 +157,32 @@ public final class PaiClient {
         _ = try await call(JSONValue.self, "/runs/\(id)/cancel", method: "POST", body: [String: String]())
     }
 
+    /// A browser task's grant card amended before his tap (`POST /browser-tasks/:id/grant`): its cap as he typed it, in
+    /// the cap's own currency, or its time. The box withdraws the card and posts the new one into the same step.
+    public func amendGrant(task id: Int, cap: (amount: String, currency: String)?, minutes: Int64?) async throws {
+        var body: [String: Any] = [:]
+        if let cap { body["cap"] = ["amount": cap.amount, "currency": cap.currency] }
+        if let minutes { body["minutes"] = minutes }
+        _ = try await call(JSONValue.self, "/browser-tasks/\(id)/grant", method: "POST", body: body)
+    }
+
+    /// The live view's pass (`POST /view-pass`, a person's only): the box's viewer cookie, for a web view's own store
+    /// only, never the app's cookie jar.
+    public func viewPass() async throws -> [HTTPCookie] {
+        var pass = try request("/view-pass", method: "POST", body: [String: String]())
+        pass.httpShouldHandleCookies = false
+        let (_, response) = try await session.data(for: pass)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401, let token = PaiAuth.token { PaiAuth.rejected(token) }
+        guard let http = response as? HTTPURLResponse, status == 200, let url = http.url else { throw PaiClientError(message: "/view-pass failed with HTTP \(status)") }
+        let fields = http.allHeaderFields.reduce(into: [String: String]()) { fields, field in
+            if let name = field.key as? String, let value = field.value as? String { fields[name] = value }
+        }
+        let cookies = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
+        guard !cookies.isEmpty else { throw PaiClientError(message: "The box gave no view pass") }
+        return cookies
+    }
+
     // MARK: Decisions and drafts
 
     public func needs() async throws -> [PaiNeed] { try await call([PaiNeed].self, "/needs") }

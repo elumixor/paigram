@@ -65,7 +65,7 @@ if [ -n "$APP_ICON" ]; then
   cp "$APP_ICON" "$WORKSRC/tgwatch Watch App/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 fi
 if [ -n "$GLANCE_DIR" ]; then
-  for f in PaiGlance.swift PaiGlanceSource.swift PaiGlanceStore.swift Base64URL.swift PaiDeviceKey.swift PaiChangeCheck.swift; do
+  for f in PaiGlance.swift PaiGlanceSource.swift PaiGlanceStore.swift Base64URL.swift PaiDeviceKey.swift PaiChangeCheck.swift PaiGrant.swift PaiGrantFormat.swift PaiIDN.swift PaiAmount.swift; do
     cp "$GLANCE_DIR/$f" "$WORKSRC/PaiShared/$f"
   done
 fi

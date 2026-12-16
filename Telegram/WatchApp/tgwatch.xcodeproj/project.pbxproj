@@ -122,9 +122,17 @@
 		743961B96A28072242663786 /* PaiGlance.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A1D2CA70FA102B83065722 /* PaiGlance.swift */; };
 		D93F384610F446118EFDFAFC /* Base64URL.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76FE14B61176DB9D942BAC51 /* Base64URL.swift */; };
 		3FD0126E938B9303DCA709ED /* PaiChangeCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE02BDB51A18D008E43EC338 /* PaiChangeCheck.swift */; };
+		2B82297023AC5DA9483FC2E0 /* PaiGrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE2505072797B3D50FFE6006 /* PaiGrant.swift */; };
+		4899B341CC2F693862EA9264 /* PaiGrantFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F19FFA8111E77252CD6585C /* PaiGrantFormat.swift */; };
+		03FFD82E145599D4545F7EA2 /* PaiIDN.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03BB1F09E8A004185E432280 /* PaiIDN.swift */; };
+		E7EF123B273F2F4306BFF5E9 /* PaiAmount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68085CD08A598E068EE27CDF /* PaiAmount.swift */; };
 		36D8E0ABC6A2C493ECEE9848 /* PaiDeviceKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDFD4724802F4364A94CC5E4 /* PaiDeviceKey.swift */; };
 		443D6206B2142E030EF2D3DB /* Base64URL.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76FE14B61176DB9D942BAC51 /* Base64URL.swift */; };
 		513E6DA637F13ACE6745B284 /* PaiChangeCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE02BDB51A18D008E43EC338 /* PaiChangeCheck.swift */; };
+		D3C0BCFAC2C3374420F889CC /* PaiGrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE2505072797B3D50FFE6006 /* PaiGrant.swift */; };
+		DA9FA664C88DB02C80A1CEEF /* PaiGrantFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F19FFA8111E77252CD6585C /* PaiGrantFormat.swift */; };
+		59F793B3063820EA9253BAD1 /* PaiIDN.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03BB1F09E8A004185E432280 /* PaiIDN.swift */; };
+		FF4968535A054FA6D585137F /* PaiAmount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68085CD08A598E068EE27CDF /* PaiAmount.swift */; };
 		FF43823E6B5D7CC321EECA54 /* PaiDeviceKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDFD4724802F4364A94CC5E4 /* PaiDeviceKey.swift */; };
 		8C8BCE36457D487F05F2DD65 /* PaiGlanceSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = B04417D1AF4DB776A13924FA /* PaiGlanceSource.swift */; };
 		10FD82842D583F561398A710 /* PaiGlanceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65F5BC181FCB054B38736A3F /* PaiGlanceStore.swift */; };
@@ -282,6 +290,10 @@
 		C8A1D2CA70FA102B83065722 /* PaiGlance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiGlance.swift; sourceTree = "<group>"; };
 		76FE14B61176DB9D942BAC51 /* Base64URL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Base64URL.swift; sourceTree = "<group>"; };
 		BE02BDB51A18D008E43EC338 /* PaiChangeCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiChangeCheck.swift; sourceTree = "<group>"; };
+		AE2505072797B3D50FFE6006 /* PaiGrant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiGrant.swift; sourceTree = "<group>"; };
+		8F19FFA8111E77252CD6585C /* PaiGrantFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiGrantFormat.swift; sourceTree = "<group>"; };
+		03BB1F09E8A004185E432280 /* PaiIDN.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiIDN.swift; sourceTree = "<group>"; };
+		68085CD08A598E068EE27CDF /* PaiAmount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiAmount.swift; sourceTree = "<group>"; };
 		BDFD4724802F4364A94CC5E4 /* PaiDeviceKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiDeviceKey.swift; sourceTree = "<group>"; };
 		B04417D1AF4DB776A13924FA /* PaiGlanceSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiGlanceSource.swift; sourceTree = "<group>"; };
 		65F5BC181FCB054B38736A3F /* PaiGlanceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiGlanceStore.swift; sourceTree = "<group>"; };
@@ -507,6 +519,10 @@
 			children = (
 				76FE14B61176DB9D942BAC51 /* Base64URL.swift */,
 				BE02BDB51A18D008E43EC338 /* PaiChangeCheck.swift */,
+				AE2505072797B3D50FFE6006 /* PaiGrant.swift */,
+				8F19FFA8111E77252CD6585C /* PaiGrantFormat.swift */,
+				03BB1F09E8A004185E432280 /* PaiIDN.swift */,
+				68085CD08A598E068EE27CDF /* PaiAmount.swift */,
 				BDFD4724802F4364A94CC5E4 /* PaiDeviceKey.swift */,
 				6F0FB7697272ED6417DE7908 /* PaiFormat.swift */,
 				C8A1D2CA70FA102B83065722 /* PaiGlance.swift */,
@@ -649,6 +665,10 @@
 				743961B96A28072242663786 /* PaiGlance.swift in Sources */,
 				D93F384610F446118EFDFAFC /* Base64URL.swift in Sources */,
 				3FD0126E938B9303DCA709ED /* PaiChangeCheck.swift in Sources */,
+				2B82297023AC5DA9483FC2E0 /* PaiGrant.swift in Sources */,
+				4899B341CC2F693862EA9264 /* PaiGrantFormat.swift in Sources */,
+				03FFD82E145599D4545F7EA2 /* PaiIDN.swift in Sources */,
+				E7EF123B273F2F4306BFF5E9 /* PaiAmount.swift in Sources */,
 				36D8E0ABC6A2C493ECEE9848 /* PaiDeviceKey.swift in Sources */,
 				2F234B1B7E9EA1C1390637C4 /* PaiFormat.swift in Sources */,
 				A4851BDF22BEE1E81E6A4B33 /* PaiVault.swift in Sources */,
@@ -767,6 +787,10 @@
 				8364AFE55A9C810253484D63 /* PaiGlance.swift in Sources */,
 				443D6206B2142E030EF2D3DB /* Base64URL.swift in Sources */,
 				513E6DA637F13ACE6745B284 /* PaiChangeCheck.swift in Sources */,
+				D3C0BCFAC2C3374420F889CC /* PaiGrant.swift in Sources */,
+				DA9FA664C88DB02C80A1CEEF /* PaiGrantFormat.swift in Sources */,
+				59F793B3063820EA9253BAD1 /* PaiIDN.swift in Sources */,
+				FF4968535A054FA6D585137F /* PaiAmount.swift in Sources */,
 				FF43823E6B5D7CC321EECA54 /* PaiDeviceKey.swift in Sources */,
 				0F82C81D2BB4794A522BB871 /* PaiGlanceSource.swift in Sources */,
 				FD122CC332B55DC990EA75B9 /* PaiGlanceStore.swift in Sources */,

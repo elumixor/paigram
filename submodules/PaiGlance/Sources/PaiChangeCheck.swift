@@ -3,8 +3,9 @@ import Foundation
 
 /// What a device checks and shows before Face ID signs a change card (pai's docs/device-keys.md, "What the device checks
 /// before Face ID"), the same on the iPhone and the Watch: the card's record hashes to the card, the kind comes from the
-/// record (`signKind`), the challenge is rebuilt here from the record and the tap, and the screen's lines are built from
-/// the record alone (`PaiChangeFormat`), never from the box's words about it.
+/// record (`signKind`), a browser task's grant is well formed (`PaiGrant.problem`), the challenge is rebuilt here from
+/// the record and the tap, and the screen's lines are built from the record alone (`PaiChangeFormat`), never from the
+/// box's words about it.
 public enum PaiChangeCheck {
     public enum Failure: LocalizedError, Equatable {
         case wrongChange
@@ -39,23 +40,28 @@ public enum PaiChangeCheck {
         hex(SHA256.hash(data: PaiCanonical.encode(record)))
     }
 
-    /// The first checks: the card is the one asked for, its record hashes to it, it is pending and its kind is known.
+    /// The first checks: the card is the one asked for, its record hashes to it, it is pending, its kind is known and a
+    /// grant is well formed.
     public static func check(requested: String, hash: String, status: String, record: PaiCanonical.Value?) throws -> PaiSignKind {
         guard isHash(requested), hash == requested else { throw Failure.wrongChange }
         guard let record, hashOf(record) == hash else { throw Failure.forged }
         guard status == "pending" else { throw Failure.notPending(status) }
         guard let kind = signKind(record) else { throw Failure.unknownKind }
+        if kind == .grant {
+            let problem = PaiGrant.of(record).map(PaiGrant.problem) ?? "no args"
+            guard problem.isEmpty else { throw Failure.malformed(problem) }
+        }
         return kind
     }
 
-    /// The verifier a record goes to, from the record alone: a browser step (`v: 2`), root's `apply`, a datovka send, or
+    /// The verifier a record goes to, from the record alone: a browser task's grant, root's `apply`, a datovka send, or
     /// any other op (pai verifies it). nil for anything else: refused.
     public static func signKind(_ record: PaiCanonical.Value) -> PaiSignKind? {
-        if record["v"] == .int(2) { return .browser }
         guard record["kind"] == .string("op"), let connector = record["connector"]?.string, let op = record["op"]?.string else { return nil }
         switch (connector, op) {
         case ("pai-root", "apply"): return .root
         case ("secrets", "datovka_send"): return .datovka
+        case (PaiGrant.connector, PaiGrant.op): return .grant
         default: return .card
         }
     }
@@ -73,9 +79,9 @@ public enum PaiChangeCheck {
     /// The 32 bytes the assertion signs, rebuilt from the record and the tap.
     public static func challenge(kind: PaiSignKind, hash: String, record: PaiCanonical.Value, tap: PaiTap, now: Date = Date()) throws -> Data {
         switch kind {
-        case .browser:
-            guard let bytes = hashBytes(hash) else { throw Failure.wrongChange }
-            return bytes
+        case .grant:
+            guard let nonce = tap.nonce, !nonce.isEmpty else { throw Failure.malformed("the tap gave no nonce") }
+            return try PaiGrant.challenge(record: record, nonce: nonce)
         case .card:
             guard let nonce = tap.nonce, !nonce.isEmpty else { throw Failure.malformed("the tap gave no nonce") }
             return cardChallenge(hash: hash, nonce: nonce)
@@ -126,19 +132,6 @@ public enum PaiChangeCheck {
         Data(SHA256.hash(data: Data("pai-device-key\n\(publicKey)".utf8)))
     }
 
-    /// A hash's 32 bytes.
-    static func hashBytes(_ hash: String) -> Data? {
-        guard isHash(hash) else { return nil }
-        var bytes = Data(capacity: 32)
-        var index = hash.startIndex
-        while index < hash.endIndex {
-            let next = hash.index(index, offsetBy: 2)
-            bytes.append(UInt8(hash[index..<next], radix: 16)!)
-            index = next
-        }
-        return bytes
-    }
-
     public static func hex<D: Sequence>(_ bytes: D) -> String where D.Element == UInt8 {
         bytes.map { String(format: "%02x", $0) }.joined()
     }
@@ -146,10 +139,10 @@ public enum PaiChangeCheck {
 
 /// Who verifies a card's signature, decided by its record (`PaiChangeCheck.signKind`).
 public enum PaiSignKind: String, Equatable {
-    case card, browser, datovka, root
+    case card, grant, datovka, root
 }
 
-/// `POST /changes/<hash>/tap`: the row's nonce (`card`) or a fresh holder nonce (`datovka`), `issuedAt` (epoch
+/// `POST /changes/<hash>/tap`: the row's nonce (`card`) or a fresh holder nonce (`grant`, `datovka`), `issuedAt` (epoch
 /// seconds, `root`), and when this tap lapses (ms).
 public struct PaiTap: Decodable, Equatable {
     public let nonce: String?
@@ -169,7 +162,6 @@ public enum PaiChangePath {
     public static func tap(_ hash: String) -> String { "/changes/\(hash)/tap" }
     public static func approve(_ hash: String) -> String { "/changes/\(hash)/approve" }
     public static func deny(_ hash: String) -> String { "/changes/\(hash)/deny" }
-    public static func screenshot(_ hash: String) -> String { "/changes/\(hash).png" }
     public static func script(_ hash: String) -> String { "/changes/\(hash)/script" }
     public static func datovkaFile(_ hash: String, sha256: String) -> String { "/changes/\(hash)/datovka/\(sha256)" }
 }
@@ -307,17 +299,32 @@ public enum PaiCanonical {
 
 // MARK: - What the screen shows
 
-/// One line of a card's screen: what, and its value as it is in the record, escaped.
+/// One line of a card's screen: what, and its value as it is in the record, escaped; `flagged` when he should look twice
+/// (a site's international name).
 public struct PaiBindingLine: Equatable {
     public let label: String
     public let value: String
+    public let flagged: Bool
+
+    init(label: String, value: String, flagged: Bool = false) {
+        self.label = label
+        self.value = value
+        self.flagged = flagged
+    }
 }
 
-/// A card's screen, built from its record: a headline (the Face ID reason's) and its lines (pai's docs/device-keys.md,
-/// "The screen shows").
+/// A card's screen, built from its record: a headline (the Face ID reason's), its lines (pai's docs/device-keys.md,
+/// "The screen shows") and a text quoted whole apart from them (a grant's task), its lines escaped one by one.
 public struct PaiBinding: Equatable {
     public let headline: String
     public let lines: [PaiBindingLine]
+    public let quote: String?
+
+    init(headline: String, lines: [PaiBindingLine], quote: String? = nil) {
+        self.headline = headline
+        self.lines = lines
+        self.quote = quote
+    }
 }
 
 public enum PaiChangeFormat {
@@ -360,8 +367,10 @@ public enum PaiChangeFormat {
 
     /// The card screen's title as the box words the card, when it is one short line: the record's reason for pai's own
     /// cards; for the device-pins card the reason up to its first ": " ("Confirm new iPhone: add …", else "Confirm
-    /// iPhones"); nil for every other card (the screen says "Approve").
+    /// iPhones"); a grant's kind ("Browser task", "Extend browser task"); nil for every other card (the screen says
+    /// "Approve").
     public static func title(kind: PaiSignKind, record: PaiCanonical.Value) -> String? {
+        if kind == .grant { return PaiGrantFormat.title(record) }
         let pins = kind == .root && record["args"]?["name"]?.string == PaiPins.name
         guard pins || (kind == .card && PaiChangeCheck.paiOp(record) != nil) else { return nil }
         let reason = record["reason"]?.string ?? ""
@@ -378,13 +387,8 @@ public enum PaiChangeFormat {
         let arg = { (key: String) in text(args?[key]) }
         let reason = PaiBindingLine(label: "Why", value: text(record["reason"]))
         switch kind {
-        case .browser:
-            let vault = record["vault"]?["kind"].map { [PaiBindingLine(label: "Vault", value: text($0))] } ?? []
-            return PaiBinding(headline: "\(text(record["action"])) on \(text(record["origin"]))", lines: [
-                PaiBindingLine(label: "Where", value: text(record["origin"]) + text(record["path"])),
-                PaiBindingLine(label: "Action", value: text(record["action"])),
-                PaiBindingLine(label: "Summary", value: text(record["summary"])),
-            ] + vault)
+        case .grant:
+            return PaiGrantFormat.binding(record)
         case .root:
             let sha = args?["sha256"]?.string.map { escaped(String($0.prefix(16))) } ?? "–"
             if args?["name"]?.string == PaiPins.name {
@@ -420,14 +424,7 @@ public enum PaiChangeFormat {
         }
     }
 
-    /// A standing grant's last day, as pai words it: the UTC date.
-    private static let utcDay: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withFullDate]
-        return formatter
-    }()
-
-    /// pai's own cards (`pai:unlock`, `pai:standing`, `pai:sensitive`, `pai:key`).
+    /// pai's own cards (`pai:unlock`, `pai:sensitive`, `pai:key`).
     private static func paiCard(_ record: PaiCanonical.Value, args: PaiCanonical.Value?, arg: (String) -> String) -> PaiBinding? {
         switch PaiChangeCheck.paiOp(record) {
         case "unlock":
@@ -435,16 +432,6 @@ public enum PaiChangeFormat {
             return PaiBinding(headline: "Unlock commands for \(arg("minutes")) min on \(machines)", lines: [
                 PaiBindingLine(label: "Minutes", value: arg("minutes")),
                 PaiBindingLine(label: "Machines", value: machines),
-            ])
-        case "standing":
-            let until = args?["expires_at"]?.int.map { utcDay.string(from: Date(timeIntervalSince1970: Double($0) / 1000)) } ?? "–"
-            return PaiBinding(headline: "Always approve “\(arg("class"))” on \(arg("host"))\(arg("path")) for \(arg("agent"))", lines: [
-                PaiBindingLine(label: "Agent", value: arg("agent")),
-                PaiBindingLine(label: "Where", value: arg("host") + arg("path")),
-                PaiBindingLine(label: "Step class", value: arg("class")),
-                PaiBindingLine(label: "Selectors", value: arg("selectors")),
-                PaiBindingLine(label: "Cap per day", value: arg("cap")),
-                PaiBindingLine(label: "Until", value: until),
             ])
         case "sensitive":
             let add = args?["action"]?.string == "add"

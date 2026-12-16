@@ -2,12 +2,11 @@ import CryptoKit
 import Foundation
 import PaiGlance
 import TelegramCore
-import UIKit
 
 /// The one approve flow on this iPhone (pai's docs/device-keys.md). Every card, whoever asked it (an agent's op, a
-/// browser step, a root script, a datovka send, pai's own unlock, standing grant, sensitive edit and Watch key), is
-/// approved by `approve(hash)`: it opens the card's screen (`PaiChangeController`), which runs the checks before Face ID
-/// (`review`: the record hashes to the card, the card waits, its kind is known, then the screenshot, the script and its
+/// browser task's grant, a root script, a datovka send, pai's own unlock, sensitive edit and Watch key), is approved by
+/// `approve(hash)`: it opens the card's screen (`PaiChangeController`), which runs the checks before Face ID (`review`:
+/// the record hashes to the card, the card waits, its kind is known, a grant is well formed, then the script and its
 /// keys, the datovka files or the Watch key it names), shows what the record says, and only on its Approve button taps
 /// (`POST /changes/<hash>/tap`), asks Face ID and posts the assertion (`sign`). The tap follows the screen: reading a
 /// long script never outlasts the tap's two minutes. Denying needs no key. Also here: the unlock request, pairing this
@@ -65,7 +64,7 @@ public enum PaiApprove {
         let kind = try PaiChangeCheck.check(requested: hash, hash: change.hash, status: change.status, record: record)
         let extra: PaiReview.Extra
         switch kind {
-        case .browser: extra = try await screenshot(hash, record: record)
+        case .grant: extra = .none
         case .root: extra = try await script(hash, record: record, vet: change.vet)
         case .datovka: extra = .files(try await files(hash, args: record["args"]))
         case .card:
@@ -84,14 +83,6 @@ public enum PaiApprove {
         let challenge = try PaiChangeCheck.challenge(kind: review.kind, hash: hash, record: review.record, tap: tap)
         let assertion = try await store.assert(challenge: challenge, reason: PaiChangeFormat.reason(review.binding))
         _ = try await client.call(JSONValue.self, PaiChangePath.approve(hash), method: "POST", body: ["assertion": assertion.json])
-    }
-
-    private static func screenshot(_ hash: String, record: PaiCanonical.Value) async throws -> PaiReview.Extra {
-        let data = try await client.data(PaiChangePath.screenshot(hash))
-        guard sha256(data) == record["screenshot"]?.string, let image = UIImage(data: data) else {
-            throw PaiApproveError("The screenshot is not the one the card names.")
-        }
-        return .screenshot(image)
     }
 
     /// A root card's kept script, hashing to the card's sha256: pai's pin script as its keys (each this iPhone, one that
@@ -256,7 +247,6 @@ public enum PaiApprove {
 struct PaiReview {
     enum Extra {
         case none
-        case screenshot(UIImage)
         case script(lines: [String], vet: PaiChange.Vet?)
         /// pai's device-pins script: each iPhone it lets approve, this one or another.
         case pins([Pin])

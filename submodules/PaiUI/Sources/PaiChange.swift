@@ -11,26 +11,6 @@ public struct PaiChange: Codable, Equatable {
         public let args: JSONValue?
     }
 
-    public struct Page: Codable, Equatable {
-        /// A payment the change makes: how much, to whom, with which card.
-        public struct Payment: Codable, Equatable {
-            public struct Card: Codable, Equatable {
-                public let name: String
-            }
-
-            public let amount: String
-            public let payee: String
-            public let card: Card?
-        }
-
-        public let host: String?
-        public let path: String?
-        public let changes: JSONValue?
-        public let clickTarget: JSONValue?
-        public let before: JSONValue?
-        public let payment: Payment?
-    }
-
     /// A datovka (ISDS) send: its subject and the recipient box.
     public struct Datovka: Codable, Equatable {
         public let subject: String
@@ -38,12 +18,10 @@ public struct PaiChange: Codable, Equatable {
         public let boxName: String?
     }
 
-    /// A browser step's approval (docs/browser.md in pai): where, what it clicks, and the card's two or three lines.
-    public struct Approval: Codable, Equatable {
-        public let origin: String?
-        public let path: String?
-        public let action: String?
-        public let summary: String?
+    /// A browser task's grant card: the task it is for (`POST /browser-tasks/<taskId>/grant` amends it before his tap).
+    /// What it grants is read from the record only.
+    public struct Grant: Codable, Equatable {
+        public let taskId: Int
     }
 
     /// What pai's reviewer says of a root script (`vet-script.ts`).
@@ -62,24 +40,22 @@ public struct PaiChange: Codable, Equatable {
     public let site: String?
     public let reason: String?
     public let op: Operation?
-    public let page: Page?
     public let datovka: Datovka?
-    public let approval: Approval?
+    public let grant: Grant?
     public let record: PaiCanonical.Value?
     /// pai's reviewer's verdict on a root script: shown as its, never part of what is signed.
     public let vet: Vet?
 
     public var isPending: Bool { status == "pending" }
 
-    /// The one line it shows: a yes/no question, as the web's `change-question.ts` builds it. A payment's is always its
-    /// amount and payee; else `headline` when it is a question, else one from the record.
+    /// A browser task's grant, by its record.
+    public var isGrant: Bool { record.flatMap(PaiChangeCheck.signKind) == .grant }
+
+    /// The one line it shows: a yes/no question, as the web's `change-question.ts` builds it. A grant's is always its
+    /// own, from the record he signs; else `headline` when it is a question, else one from the record.
     public func question(headline: String?) -> String {
-        if let pay = page?.payment { return "Pay \(pay.amount) to \(pay.payee)\(pay.card.map { " with \($0.name)" } ?? "")?" }
+        if let record, isGrant { return PaiGrantFormat.question(record) }
         if let headline = headline?.paiNonEmpty, headline.hasSuffix("?") { return headline }
-        if let page {
-            let what = (page.changes?.array ?? []).compactMap { $0["label"]?.string?.paiNonEmpty ?? $0["field"]?.string }.joined(separator: ", ")
-            return "Change \(what.paiNonEmpty ?? "settings") on \(page.host ?? "the site")?"
-        }
         if let datovka { return "Send “\(datovka.subject)” to \(datovka.boxName ?? datovka.boxId)?" }
         if let op {
             let arg = { (key: String) in op.args?[key]?.string?.paiNonEmpty }

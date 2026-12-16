@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// What a waiting step asks of him, by its kind: an approval (the card's question, its time left, Deny and Approve,
-/// which opens the card's screen, as a tap on the question does; Face ID signs there), a one-time code (one field iOS fills from
-/// the SMS, sent once full), an approval in another app (the number big, a countdown, nothing to press), a choice, an
-/// instruction or the live view (the question, its buttons), a short text (a field sent on return; a password is taken
-/// only on pai's own page).
+/// which opens the card's screen, as a tap on the question does; Face ID signs there; a browser task's grant also
+/// "Change cap or time", `PaiGrantAmend`; then the step's own buttons: Retry, Edit, Stop), a one-time code (one field
+/// iOS fills from the SMS, sent once full), an approval in another app (the number big, a countdown, its buttons: Send
+/// again), a choice, an instruction or the live view (the question, its buttons), a text (starting as the ask's `value`,
+/// his task to edit, in a field that grows with its lines; else one sent on return; a password is taken only on pai's
+/// own page).
 @available(iOS 16.0, *)
 struct PaiGroupRunAsk: View {
     let step: PaiRun.Step
@@ -28,8 +30,8 @@ struct PaiGroupRunAsk: View {
                 if question != step.title { questionText(question) }
                 PaiRunButtons(step: step, presser: presser)
             }
-        case let .input(question, secret):
-            input(question: question, secret: secret)
+        case let .input(question, secret, value):
+            input(question: question, secret: secret, value: value)
         case let .instruction(text):
             VStack(alignment: .leading, spacing: 6) {
                 questionText(text)
@@ -74,7 +76,14 @@ struct PaiGroupRunAsk: View {
                 .font(.footnote.weight(.semibold))
                 .controlSize(.small)
                 .disabled(presser.busy != nil)
+                if change.isGrant, change.grant != nil {
+                    Button(change.record?["args"]?["cap"]?.object == nil ? "Change time" : "Change cap or time") { PaiGrantAmend.open(change) }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.borderless)
+                        .disabled(presser.busy != nil)
+                }
             }
+            PaiRunButtons(step: step, presser: presser)
         }
     }
 
@@ -118,27 +127,38 @@ struct PaiGroupRunAsk: View {
             }
             Text(digits?.paiNonEmpty == nil ? "Approve it in the app on your phone." : "Tap this number in the app on your phone.")
                 .font(.caption).foregroundStyle(.secondary)
+            PaiRunButtons(step: step, presser: presser)
         }
     }
 
     // MARK: Input
 
-    @ViewBuilder private func input(question: String, secret: Bool) -> some View {
+    @ViewBuilder private func input(question: String, secret: Bool, value: String?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             questionText(question)
             if secret {
                 Text("A password is taken only on pai's page in the browser.").font(.caption).foregroundStyle(.secondary)
             } else {
-                TextField("Answer", text: $typed)
-                    .font(.footnote)
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .disabled(presser.busy != nil)
-                    .onSubmit(submit)
+                Group {
+                    if let value {
+                        TextField("Answer", text: $typed, axis: .vertical)
+                            .lineLimit(1...Self.textLines)
+                            .onAppear { if typed.isEmpty { typed = value } }
+                    } else {
+                        TextField("Answer", text: $typed).onSubmit(submit)
+                    }
+                }
+                .font(.footnote)
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .disabled(presser.busy != nil)
                 PaiRunButtons(step: step, presser: presser, text: typed.paiNonEmpty)
             }
         }
     }
+
+    /// A text field grows with its lines up to this many, then scrolls.
+    private static let textLines = 8
 
     // MARK: Live view
 

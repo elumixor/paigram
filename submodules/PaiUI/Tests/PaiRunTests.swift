@@ -12,10 +12,16 @@ final class PaiRunTests: XCTestCase {
        {"id": "start", "title": "Your iPhone", "state": "done", "answer": {"text": "Approved", "by": "you"},
         "detail": ["click Sign in", ""], "startedAt": 1764590000000, "endedAt": 1764590008000,
         "buttons": [{"id": "log", "label": "Log", "url": "https://pai.desk.atmagaming.com/log"}]},
-       {"id": "pay", "title": "Pay 120 CZK?", "state": "needs_you",
-        "ask": {"kind": "approve", "hash": "ab12", "change": {"hash": "ab12", "status": "pending", "expires": 1764590300000,
-         "page": {"host": "fio.cz", "path": "/pay", "payment": {"amount": "120 CZK", "payee": "ČEZ", "card": {"name": "Visa"}}},
-         "record": {"v": 2, "origin": "https://fio.cz", "at": 1764590000123}}}},
+       {"id": "grant", "title": "Your iPhone", "state": "needs_you",
+        "ask": {"kind": "approve", "hash": "ab12", "change": {"hash": "ab12", "status": "pending", "expires": 1764590300000, "grant": {"taskId": 12},
+         "record": {"kind": "op", "agent": "viktor", "connector": "browser", "op": "task", "reason": "Pay it",
+          "args": {"grant": "4f1c0d1e-0000-4000-8000-000000000001", "task": "Pay the ČEZ invoice", "sites": ["fio.cz"], "vault": [],
+           "cap": {"amount": 12000, "currency": "CZK"}, "spent": 0, "minutes": 120}}}},
+        "buttons": [{"id": "edit", "label": "Edit"}]},
+       {"id": "attempt.1", "title": "Attempt 1", "state": "running", "message": "Opens the invoice",
+        "image": "/browser-tasks/12/attempt.1.png", "live": "/m/browser/ui/?tab=3", "buttons": [{"id": "stop", "label": "Stop"}]},
+       {"id": "edit.1", "title": "Edit the task", "state": "needs_you", "ask": {"kind": "input", "question": "The task", "value": "Pay the ČEZ invoice\\nKeep the PDF"},
+        "buttons": [{"id": "save", "label": "Save", "primary": true}]},
        {"id": "sms", "title": "SMS code", "state": "needs_you", "message": "Sent to •••334",
         "ask": {"kind": "code", "sentTo": "•••334", "length": 6, "expiresAt": 1764590400000},
         "buttons": [{"id": "resend", "label": "Resend"}, {"id": "send", "label": "Send", "primary": true}]},
@@ -45,7 +51,7 @@ final class PaiRunTests: XCTestCase {
         XCTAssertEqual(run.id, 41)
         XCTAssertEqual(run.owner, "viktor")
         XCTAssertEqual(run.state, .waiting)
-        XCTAssertEqual(run.steps.map(\.id), ["start", "pay", "sms", "bank", "which", "note", "pw", "do", "look", "later"])
+        XCTAssertEqual(run.steps.map(\.id), ["start", "grant", "attempt.1", "edit.1", "sms", "bank", "which", "note", "pw", "do", "look", "later"])
 
         let start = run.steps[0]
         XCTAssertEqual(start.state, .done)
@@ -57,21 +63,36 @@ final class PaiRunTests: XCTestCase {
         guard case let .approve(hash, change) = run.steps[1].ask else { return XCTFail("approve") }
         XCTAssertEqual(hash, "ab12")
         XCTAssertTrue(change.isPending)
-        XCTAssertEqual(change.question(headline: run.steps[1].title), "Pay 120 CZK to ČEZ with Visa?")
-        XCTAssertEqual(change.record?["at"], .int(1_764_590_000_123))
+        XCTAssertTrue(change.isGrant)
+        XCTAssertEqual(change.grant?.taskId, 12)
+        XCTAssertEqual(change.question(headline: run.steps[1].title), "Approve the task on fio.cz, up to 120.00 CZK?")
+        XCTAssertEqual(run.steps[1].buttons.map(\.id), ["edit"])
 
-        XCTAssertEqual(run.steps[2].ask, .code(sentTo: "•••334", length: 6, expiresAt: 1764590400000, wrong: false))
-        XCTAssertEqual(run.steps[3].ask, .confirmOnPhone(digits: "42", expiresAt: 1764590500000))
-        XCTAssertEqual(run.steps[4].ask, .choice(question: "Which account?"))
-        XCTAssertEqual(run.steps[4].buttons.map(\.label), ["Personal", "Business"])
-        XCTAssertEqual(run.steps[5].ask, .input(question: "What reference?", secret: false))
-        XCTAssertEqual(run.steps[6].ask, .input(question: "Password", secret: true))
-        XCTAssertEqual(run.steps[7].ask, .instruction(text: "Plug it in, then Done"))
-        XCTAssertEqual(run.steps[8].ask, .liveView(url: "https://box/live", text: "Solve it"))
+        let attempt = run.steps[2]
+        XCTAssertNil(attempt.ask)
+        XCTAssertEqual(attempt.image, "/browser-tasks/12/attempt.1.png")
+        XCTAssertEqual(attempt.live, "/m/browser/ui/?tab=3")
+        XCTAssertEqual(run.steps[3].ask, .input(question: "The task", secret: false, value: "Pay the ČEZ invoice\nKeep the PDF"))
+
+        XCTAssertEqual(run.steps[4].ask, .code(sentTo: "•••334", length: 6, expiresAt: 1764590400000, wrong: false))
+        XCTAssertEqual(run.steps[5].ask, .confirmOnPhone(digits: "42", expiresAt: 1764590500000))
+        XCTAssertEqual(run.steps[6].ask, .choice(question: "Which account?"))
+        XCTAssertEqual(run.steps[6].buttons.map(\.label), ["Personal", "Business"])
+        XCTAssertEqual(run.steps[7].ask, .input(question: "What reference?", secret: false, value: nil))
+        XCTAssertEqual(run.steps[8].ask, .input(question: "Password", secret: true, value: nil))
+        XCTAssertEqual(run.steps[9].ask, .instruction(text: "Plug it in, then Done"))
+        XCTAssertEqual(run.steps[10].ask, .liveView(url: "https://box/live", text: "Solve it"))
+    }
+
+    func testAChangeWithNoGrantAsksAsBefore() throws {
+        let root = #"{"hash": "cd34", "status": "pending", "op": {"connector": "pai-root", "op": "apply", "args": {"name": "fix"}}, "record": {"kind": "op", "connector": "pai-root", "op": "apply"}}"#
+        let change = try JSONDecoder().decode(PaiChange.self, from: Data(root.utf8))
+        XCTAssertFalse(change.isGrant)
+        XCTAssertEqual(change.question(headline: "Root"), "Run “fix” as root on the box?")
     }
 
     func testUnknownStateAndAskKindAreTolerated() throws {
-        let later = try decodedRun().steps[9]
+        let later = try decodedRun().steps[11]
         XCTAssertEqual(later.state, .pending)
         XCTAssertNil(later.ask)
         XCTAssertEqual(later.progress, 0.5)
@@ -106,8 +127,9 @@ final class PaiRunTests: XCTestCase {
 
     func testTypedAnswerGoesWithThePrimaryButton() throws {
         let run = try decodedRun()
-        XCTAssertEqual(run.steps[2].submit?.id, "send")
-        XCTAssertEqual(run.steps[4].submit?.id, "o0")
+        XCTAssertEqual(run.steps[4].submit?.id, "send")
+        XCTAssertEqual(run.steps[6].submit?.id, "o0")
+        XCTAssertEqual(run.steps[3].submit?.id, "save")
         XCTAssertNil(run.steps[0].submit)
     }
 
