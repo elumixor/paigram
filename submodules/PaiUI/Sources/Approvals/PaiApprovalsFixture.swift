@@ -1,5 +1,7 @@
 import Foundation
 import PaiGlance
+import SwiftUI
+import UIKit
 
 /// Sample cards for the Approvals screen, one set per case of its design mock (typical, empty, many, long, loading,
 /// offline, a refused approve, expired). Simulator only: `paigram://approvals?case=<name>` picks one; on a device the
@@ -9,6 +11,13 @@ final class PaiApprovalsFixture {
     static let cases = ["typical", "empty", "many", "long", "loading", "offline", "approvefail", "expired"]
     /// A step's image that stands for a page the fixture draws itself.
     static let page = "fixture:hetzner"
+
+    /// The page a fixture's step pauses on, as a picture.
+    @MainActor static var pageImage: UIImage? {
+        let renderer = ImageRenderer(content: PaiApprovalFixturePage().frame(width: 320))
+        renderer.scale = UIScreen.main.scale
+        return renderer.uiImage
+    }
 
     private static var picked: String?
 
@@ -171,5 +180,35 @@ final class PaiApprovalsFixture {
         let row: [String: Any] = ["id": card.id, "from": card.agent, "to": "user", "kind": "notice", "body": card.goal, "meta": ["run": run], "createdAt": now - card.minutesAgo * 60_000]
         let data = try! JSONSerialization.data(withJSONObject: row)
         return try! JSONDecoder().decode(PaiLogMessage.self, from: data)
+    }
+}
+
+/// The page a fixture's step pauses on, drawn as a small web page.
+@available(iOS 16.0, *)
+private struct PaiApprovalFixturePage: View {
+    var body: some View {
+        let red = Color(red: 0.84, green: 0.05, blue: 0.18)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("🔒 accounts.hetzner.com/invoice/R0024189017/pay")
+                .font(.system(size: 9)).foregroundStyle(Color(white: 0.35)).lineLimit(1)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(white: 0.95))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("HETZNER").font(.system(size: 12, weight: .bold)).foregroundStyle(red)
+                Text("Invoice R0024189017").font(.system(size: 11, weight: .semibold)).foregroundStyle(.black)
+                ForEach([("Cloud CX32 · Nov 2026", "€40.51"), ("VAT 19%", "€7.69"), ("Total", "€48.20")], id: \.0) { row in
+                    HStack { Text(row.0); Spacer(); Text(row.1) }.font(.system(size: 10)).foregroundStyle(.black)
+                    Divider()
+                }
+                Text("Pay now").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(red, in: RoundedRectangle(cornerRadius: 4))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.orange, style: StrokeStyle(lineWidth: 2, dash: [4, 3])).padding(-3))
+                    .padding(.top, 4)
+            }
+            .padding(12)
+        }
+        .background(Color.white)
     }
 }

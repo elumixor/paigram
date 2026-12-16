@@ -28,10 +28,10 @@ final class PaiRunPresser: ObservableObject {
         answer(step) { try await PaiHost.store.client.press(run: run, step: step.id, button: button.id, text: text) }
     }
 
-    /// Opens the step's card on its screen, approved there with this iPhone's key.
+    /// Opens the step's card on its screen, approved there with this iPhone's key (or denied there).
     func approve(_ step: PaiRun.Step, hash: String) {
         answer(step) {
-            guard await PaiApprove.approve(hash) else { throw CancellationError() }
+            guard await PaiApprove.approve(hash) != .closed else { throw CancellationError() }
         }
     }
 

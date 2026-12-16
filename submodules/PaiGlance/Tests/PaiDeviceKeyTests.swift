@@ -129,12 +129,25 @@ final class PaiDeviceKeyTests: XCTestCase {
         }
     }
 
-    func testTheWatchSignsOnlyPlainCards() throws {
+    func testTheWatchAndTheMacSignOnlyCardsAndGrants() throws {
         XCTAssertTrue(PaiChangeCheck.watchSigns(try record(Self.unlock)))
+        XCTAssertTrue(PaiChangeCheck.watchSigns(try record(Self.grant)))
         XCTAssertFalse(PaiChangeCheck.watchSigns(try record(Self.root)))
-        XCTAssertFalse(PaiChangeCheck.watchSigns(try record(Self.grant)))
         XCTAssertFalse(PaiChangeCheck.watchSigns(try record(Self.datovka)))
-        XCTAssertFalse(PaiChangeCheck.watchSigns(try record(#"{"kind":"op","agent":"root","connector":"pai","op":"key","args":{"publicKey":"x"},"reason":"Pair an Apple Watch key"}"#)))
+        XCTAssertFalse(PaiChangeCheck.watchSigns(try record("{}")))
+        for kind in [PaiSignKind.card, .grant, .datovka, .root] {
+            XCTAssertTrue(PaiChangeCheck.keySigns(.iphone, kind))
+            XCTAssertEqual(PaiChangeCheck.keySigns(.watch, kind), kind == .card || kind == .grant)
+            XCTAssertEqual(PaiChangeCheck.keySigns(.mac, kind), kind == .card || kind == .grant)
+        }
+    }
+
+    func testAnApprovalNeedOpensAsItsCard() {
+        let hash = String(repeating: "a", count: 64)
+        let base: [String: Any] = ["id": "run:7:approve", "question": "Approve the grant", "kind": "card", "createdAt": 1_765_800_000_000.0]
+        XCTAssertEqual(PaiGlanceLiveSource.need(base.merging(["change": true, "hash": hash]) { $1 })?.id, "change:\(hash)")
+        XCTAssertEqual(PaiGlanceLiveSource.need(base.merging(["change": true, "hash": "zz"]) { $1 })?.id, "run:7:approve")
+        XCTAssertEqual(PaiGlanceLiveSource.need(base)?.id, "run:7:approve")
     }
 
     /// pai's own literals (`src/protocol/device-key.test.ts`), byte for byte.
@@ -222,8 +235,6 @@ final class PaiDeviceKeyTests: XCTestCase {
         let unlock = PaiChangeFormat.binding(kind: .card, record: try record(Self.unlock))
         XCTAssertEqual(unlock.headline, "Unlock commands for 15 min on Mac and box")
         XCTAssertEqual(unlock.lines.map(\.value), ["15", "Mac and box"])
-        let key = PaiChangeFormat.binding(kind: .card, record: try record(#"{"kind":"op","agent":"root","connector":"pai","op":"key","args":{"publicKey":"\#(publicKey)","kind":"watch"},"reason":"Pair an Apple Watch key"}"#))
-        XCTAssertEqual(key.lines.map(\.value), ["Apple Watch", "5a7a 78cc a4a0 f420 d9bc"])
         let op = PaiChangeFormat.binding(kind: .card, record: try record(#"{"kind":"op","agent":"a","connector":"github","op":"merge","args":{"pr":12,"repo":"x\n\u202ey"},"reason":"ship"}"#))
         XCTAssertEqual(op.lines.map(\.label), ["Connector", "Op", "pr", "repo", "Why"])
         XCTAssertEqual(op.lines[3].value, "x\\n\\u{202E}y")
@@ -240,7 +251,9 @@ final class PaiDeviceKeyTests: XCTestCase {
         let long = try record(Self.root.replacingOccurrences(of: "Pin the paired iPhone keys", with: "Pin the paired iPhone keys in root, the secrets holder and the kill switch"))
         let removal = try record(Self.root.replacingOccurrences(of: "Pin the paired iPhone keys", with: #"Remove Old iPhone from approvers: remove \"Old iPhone\" (1dc8)"#))
         XCTAssertEqual(PaiChangeFormat.title(kind: .root, record: removal), "Remove Old iPhone from approvers")
-        XCTAssertEqual(PaiChangeFormat.title(kind: .root, record: long), "Confirm iPhones")
+        XCTAssertEqual(PaiChangeFormat.title(kind: .root, record: long), "Confirm devices")
+        let watch = try record(Self.root.replacingOccurrences(of: "Pin the paired iPhone keys", with: #"Confirm new Apple Watch: add \"Apple Watch\" (1dc8 b376 8a8f 6ddd 5e89)"#))
+        XCTAssertEqual(PaiChangeFormat.title(kind: .root, record: watch), "Confirm new Apple Watch")
         XCTAssertEqual(PaiChangeFormat.title(kind: .card, record: try record(Self.unlock)), "Unlock commands for 15 min on Mac and box")
         let script = try record(Self.root.replacingOccurrences(of: "device-pins", with: "root-batch-28"))
         XCTAssertNil(PaiChangeFormat.title(kind: .root, record: script))
@@ -263,11 +276,14 @@ final class PaiDeviceKeyTests: XCTestCase {
     }
 
     func testPinBlockSplitsFromItsTemplate() throws {
-        let line = "\(PaiDeviceKey.keyId(spki: spki)) \(spki.base64EncodedString()) 1765800000000"
+        let line = "\(PaiDeviceKey.keyId(spki: spki)) iphone \(spki.base64EncodedString()) 1765800000000"
         let split = try XCTUnwrap(PaiPins.split(pinScript([line])))
-        XCTAssertEqual(split.keys, [PaiPins.Key(id: PaiDeviceKey.keyId(spki: spki), spki: spki, createdAt: 1_765_800_000_000)])
+        XCTAssertEqual(split.keys, [PaiPins.Key(id: PaiDeviceKey.keyId(spki: spki), kind: .iphone, spki: spki, createdAt: 1_765_800_000_000)])
         XCTAssertEqual(split.template, pinScript([]))
-        XCTAssertNil(PaiPins.split(pinScript(["AAAA \(spki.base64EncodedString()) 1"])), "an id that is not its key's")
+        let watch = try XCTUnwrap(PaiPins.split(pinScript([line.replacingOccurrences(of: " iphone ", with: " watch ")])))
+        XCTAssertEqual(watch.keys.map(\.kind), [.watch])
+        XCTAssertNil(PaiPins.split(pinScript([line.replacingOccurrences(of: " iphone ", with: " ipad ")])), "an unknown kind")
+        XCTAssertNil(PaiPins.split(pinScript(["AAAA iphone \(spki.base64EncodedString()) 1"])), "an id that is not its key's")
         XCTAssertNil(PaiPins.split(pinScript([line + " extra"])))
         XCTAssertNil(PaiPins.split(Data((String(decoding: pinScript([line]), as: UTF8.self) + PaiPins.blockStart + "\n").utf8)), "two blocks")
         XCTAssertNil(PaiPins.keys(in: pinScript([line])), "not pai's template")
@@ -275,7 +291,8 @@ final class PaiDeviceKeyTests: XCTestCase {
 
     func testPaisPinScriptPinsItsKey() throws {
         let script = Data(paiPinsSample.utf8)
-        XCTAssertEqual(try XCTUnwrap(PaiPins.keys(in: script)), [PaiPins.Key(id: PaiDeviceKey.keyId(spki: spki), spki: spki, createdAt: 1_765_800_000_000)])
+        XCTAssertEqual(try XCTUnwrap(PaiPins.keys(in: script)), [PaiPins.Key(id: PaiDeviceKey.keyId(spki: spki), kind: .iphone, spki: spki, createdAt: 1_765_800_000_000)])
+        XCTAssertNil(PaiPins.keys(in: Data(paiPinsSample.replacingOccurrences(of: " iphone ", with: " watch ").utf8)), "no iPhone key")
         let other = P256.Signing.PrivateKey().publicKey.derRepresentation
         let swapped = paiPinsSample.replacingOccurrences(of: spki.base64EncodedString(), with: other.base64EncodedString())
         XCTAssertNil(PaiPins.keys(in: Data(swapped.utf8)), "a key line whose id is not its key's")

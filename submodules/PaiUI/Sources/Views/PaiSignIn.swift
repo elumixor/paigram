@@ -30,10 +30,6 @@ final class PaiAuthModel: ObservableObject {
             self.error = error.localizedDescription
         }
     }
-
-    func signOut() {
-        PaiAuth.signOut()
-    }
 }
 
 /// pai's screens show their content once the phone is signed in; until then, the way to sign in.
@@ -74,20 +70,6 @@ struct PaiSignInGate<Content: View>: View {
                     ToolbarItem(placement: .topBarLeading) { Button(action: close) { Image(systemName: "chevron.left") } }
                 }
             }
-        }
-    }
-}
-
-/// The last section of pai's settings: unlink this phone.
-@available(iOS 16.0, *)
-struct PaiSignOutSection: View {
-    @StateObject private var auth = PaiAuthModel()
-
-    var body: some View {
-        Section {
-            Button(role: .destructive) { auth.signOut() } label: { Text("Sign out of pai") }
-        } footer: {
-            Text("Revokes this phone's key on the box.")
         }
     }
 }

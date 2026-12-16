@@ -1,474 +1,333 @@
 import AccountContext
-import AsyncDisplayKit
+import Combine
+import CoreLocation
 import Display
 import Foundation
+import ItemListUI
 import PaiCallRecording
-import SwiftUI
+import PaiGlance
+import PaiPlaces
+import PaiSleep
+import PresentationDataUtils
+import SwiftSignalKit
 import TelegramPresentationData
 import UIKit
 
-/// pai's settings, a row of pai's profile: the daemon it talks to, what runs, the limits and what the sessions cost,
-/// and signing out. What the sessions are given (tools, skills, instructions, memories) are rows of the profile itself
-/// (`PaiProfile.swift`), which open `ContextListView` below.
+/// Settings › pai, on Telegram's item list: the box it talks to and what runs, the limits and what the sessions cost,
+/// the device keys (`PaiDevices.swift`: each paired iPhone, Apple Watch and Mac and whether it approves, Pair this
+/// iPhone, Add Apple Watch, a tap confirming a new device), Unlock and Lock now, the kill switch's Resume, the calls,
+/// places and sleep switches, and signing out. Signed out, only the way to sign in. Kept current on every appear and by
+/// what the stores it reads publish. What the sessions are given (tools, skills, instructions, memories) are rows of
+/// pai's profile (`PaiProfile.swift`).
 @available(iOS 16.0, *)
-public final class PaiSettingsController: PaiHostedController {
-    public override init(context: AccountContext) {
-        super.init(context: context)
-        let close: () -> Void = { [weak self] in self?.dismiss() }
-        self.host(PaiSignInGate(close: close) {
-            SettingsView(store: PaiHost.store, settings: PaiSettingsStore(), close: close)
-        })
-    }
-
-    required init(coder aDecoder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+public func paiSettingsController(context: AccountContext) -> ViewController {
+    MainActor.assumeIsolated { PaiSettingsScreen(context: context).makeController() }
 }
 
-/// The daemon's context, usage and health, loaded together when the screen opens.
 @available(iOS 16.0, *)
-final class PaiSettingsStore: ObservableObject {
-    @Published private(set) var context: PaiContext?
-    @Published private(set) var usage: PaiUsage?
-    @Published private(set) var health: PaiHealth?
-    @Published private(set) var error: String?
-    @Published private(set) var isLoading = false
-    private let client = PaiClient()
+@MainActor
+private final class PaiSettingsScreen {
+    private let context: AccountContext
+    private let store = PaiHost.store
+    private let settings = PaiSettingsStore()
+    private let devices = PaiDeviceModel()
+    private let places = PaiPlacesMonitor.shared
+    private let sleep = PaiSleepMonitor.shared
+    /// Bumped whenever something the rows read changed.
+    private let changed = ValuePromise<Int>(0, ignoreRepeated: false)
+    private var version = 0
+    private var subscriptions: Set<AnyCancellable> = []
+    private weak var controller: ItemListController?
 
-    func items(_ kind: String) -> [PaiContextItem] { (context?.items ?? []).filter { $0.kind == kind } }
-    func item(_ id: String) -> PaiContextItem? { context?.items.first { $0.id == id } }
+    private static let unlockWindows: [(String, Int)] = [("15 minutes", 15), ("1 hour", 60), ("4 hours", 240)]
 
-    @MainActor func save(_ item: PaiContextItem, text: String) async throws {
-        let saved = try await client.saveContext(name: item.name, text: text)
-        guard var context else { return }
-        context = PaiContext(items: context.items.map { $0.id == saved.id ? saved : $0 }, sessions: context.sessions)
+    init(context: AccountContext) {
         self.context = context
+        let publishers: [AnyPublisher<Void, Never>] = [
+            store.objectWillChange.map { _ in }.eraseToAnyPublisher(),
+            settings.objectWillChange.map { _ in }.eraseToAnyPublisher(),
+            devices.objectWillChange.map { _ in }.eraseToAnyPublisher(),
+            places.objectWillChange.map { _ in }.eraseToAnyPublisher(),
+            sleep.objectWillChange.map { _ in }.eraseToAnyPublisher(),
+            NotificationCenter.default.publisher(for: PaiAuth.didChange).map { _ in }.eraseToAnyPublisher(),
+        ]
+        // objectWillChange fires before the change: the rows are read on the next turn of the main queue.
+        Publishers.MergeMany(publishers)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.update() }
+            .store(in: &subscriptions)
     }
 
-    @MainActor func load() async {
-        isLoading = context == nil
-        defer { isLoading = false }
-        // Each on its own: one call failing must not hide what the others brought back.
-        let client = self.client
-        async let health = attempt { try await client.health() }
-        async let context = attempt { try await client.context() }
-        async let usage = attempt { try await client.usage() }
-        var failures: [Error] = []
-        switch await health {
-        case let .success(value): self.health = value
-        case let .failure(error): failures.append(error)
+    func makeController() -> ItemListController {
+        let arguments = PaiListArguments(tap: { [weak self] key in
+            MainActor.assumeIsolated { self?.tap(key) }
+        }, toggle: { [weak self] key, on in
+            MainActor.assumeIsolated { self?.toggle(key, on) }
+        })
+        let signal = combineLatest(context.sharedContext.presentationData, changed.get())
+        |> deliverOnMainQueue
+        |> map { [self] presentationData, _ in
+            MainActor.assumeIsolated { paiListState(presentationData, title: .text("pai"), rows: self.rows(), arguments: arguments) }
         }
-        switch await context {
-        case let .success(value): self.context = value
-        case let .failure(error): failures.append(error)
+        let controller = ItemListController(context: context, state: signal)
+        controller.didAppear = { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
         }
-        switch await usage {
-        case let .success(value):
-            self.usage = value
-            PaiChat.usage = value
-        case let .failure(error): failures.append(error)
-        }
-        error = failures.first { !($0 is CancellationError) }?.localizedDescription
-    }
-}
-
-private func attempt<T>(_ body: () async throws -> T) async -> Result<T, Error> {
-    do {
-        return .success(try await body())
-    } catch {
-        return .failure(error)
-    }
-}
-
-@available(iOS 16.0, *)
-struct SettingsView: View {
-    @ObservedObject var store: PaiStore
-    @ObservedObject var settings: PaiSettingsStore
-    /// The device rows' model, here so pull to refresh reloads it too.
-    @StateObject private var device = PaiDeviceModel()
-    let close: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            List {
-                header
-                statusSection
-                usageSection
-                PaiCallsSection()
-                PaiDeviceSection(model: device)
-                PaiPlacesSection()
-                PaiSleepSection()
-                PaiSignOutSection()
-            }
-            .listStyle(.insetGrouped)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button(action: close) { Image(systemName: "chevron.left") } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if let error = settings.error ?? store.connectionError { Image(systemName: "bolt.slash").foregroundStyle(.red).help(error) }
-                }
-            }
-            .refreshable {
-                async let devices: Void = device.load()
-                await settings.load()
-                await devices
-            }
-        }
-        .task {
-            store.start()
-            await settings.load()
-        }
+        self.controller = controller
+        return controller
     }
 
-    private var header: some View {
-        Section {
-            VStack(spacing: 10) {
-                ZStack {
-                    Circle().fill(LinearGradient(colors: [Color.accentColor, Color.accentColor.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Image(systemName: "sparkle").font(.system(size: 40, weight: .medium)).foregroundStyle(.white)
-                }
-                .frame(width: 96, height: 96)
-                Text("pai").font(.title2.weight(.semibold))
-                Text(subtitle).font(.footnote).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+    private func update() {
+        version += 1
+        changed.set(version)
+    }
+
+    private func refresh() {
+        guard PaiAuth.isSignedIn else { return }
+        store.start()
+        Task { await settings.load() }
+        devices.reload()
+    }
+
+    // MARK: Rows
+
+    private func rows() -> PaiListRows {
+        var rows = PaiListRows()
+        guard PaiAuth.isSignedIn else {
+            rows.section()
+            rows.row("pai", "Not signed in")
+            rows.button("Sign In to pai", key: "signin")
+            rows.footer("Links this phone to your Desk account. You can revoke it at any time.")
+            return rows
         }
+        status(&rows)
+        usage(&rows)
+        deviceRows(&rows)
+        commands(&rows)
+        switches(&rows)
+        rows.section()
+        rows.button("Sign Out of pai", .destructive, key: "signout")
+        return rows
     }
 
-    private var subtitle: String {
-        guard let health = settings.health else { return settings.error ?? (settings.isLoading ? "connecting…" : PaiSecrets.baseURL) }
-        return "\(health.version) · \(health.host.hostname)"
-    }
-
-    private var statusSection: some View {
-        Section {
-            SettingsRow(symbol: "person.2.fill", color: .green, title: "Threads", value: threadsValue)
-            if let health = settings.health {
-                SettingsRow(symbol: "clock.fill", color: .gray, title: "Uptime", value: Self.duration(health.uptime))
-            }
-        } header: {
-            Text("Status")
-        }
-    }
-
-    private var threadsValue: String {
+    private func status(_ rows: inout PaiListRows) {
+        rows.section("Status")
+        let box = settings.health.map { "\($0.version) · up \(paiDuration($0.uptime))" } ?? (settings.error == nil ? "Connecting…" : "Out of reach")
+        rows.row("Box", box)
         let running = store.running.count, waiting = store.waiting.count
-        var parts: [String] = []
-        if running > 0 { parts.append("\(running) running") }
-        if waiting > 0 { parts.append("\(waiting) waiting") }
-        return parts.isEmpty ? "idle" : parts.joined(separator: " · ")
+        let threads = [running > 0 ? "\(running) running" : nil, waiting > 0 ? "\(waiting) waiting" : nil].compactMap { $0 }
+        rows.row("Threads", threads.isEmpty ? "idle" : threads.joined(separator: " · "))
+        rows.footer(settings.error ?? store.connectionError)
     }
 
-    @ViewBuilder private var usageSection: some View {
-        if let usage = settings.usage {
-            Section {
-                if usage.windows.isEmpty {
-                    SettingsRow(symbol: "speedometer", color: .gray, title: "Limits", value: "—")
-                }
-                ForEach(usage.windows) { window in
-                    UsageRow(window: window)
-                }
-                if let line = usage.holdLine {
-                    Text(line).font(.footnote).foregroundStyle(.secondary)
-                }
-                if let cost = usage.costUsd {
-                    SettingsRow(symbol: "dollarsign.circle.fill", color: .mint, title: "Sessions cost", value: String(format: "$%.2f", cost))
-                }
-            } header: {
-                Text("Usage")
-            } footer: {
-                if let error = usage.error { Text(error) } else if let via = usage.via { Text("Limits read through \(via).") }
-            }
+    private func usage(_ rows: inout PaiListRows) {
+        guard let usage = settings.usage else { return }
+        rows.section("Usage")
+        for window in usage.windows {
+            let resets = window.resetDate.flatMap { $0.timeIntervalSinceNow > 0 ? " · resets in \(paiDuration($0.timeIntervalSinceNow))" : nil } ?? ""
+            rows.row(window.name, "\(Int(window.percent))%\(resets)")
+        }
+        if let cost = usage.costUsd {
+            rows.row("Sessions cost", String(format: "$%.2f", cost))
+        }
+        rows.footer([usage.holdLine, usage.error ?? usage.via.map { "Limits read through \($0)." }].compactMap { $0 }.joined(separator: "\n"))
+    }
+
+    private func deviceRows(_ rows: inout PaiListRows) {
+        let state = devices.state
+        rows.section("Devices")
+        if state.phoneRow == nil {
+            rows.button(state.busy ? "Pairing…" : "Pair This iPhone", state.busy ? .disabled : .generic, key: "pair")
+        }
+        for key in state.rows {
+            let mine = key.id == state.phoneRow?.id
+            let value = key.pinned.map { $0 ? "Approves" : "Not confirmed" } ?? "–"
+            rows.row(mine ? "This iPhone" : Self.name(key), value, icon: Self.icon(key.kind), key: "key:\(key.id)")
+        }
+        if state.phoneRow != nil, !state.hasWatchKey, state.watch == .available {
+            rows.button("Add Apple Watch", state.busy || !state.phoneApproves ? .disabled : .generic, key: "watch")
+        }
+        var notes: [String] = []
+        if let error = state.error { notes.append(error) }
+        if state.phoneRow == nil {
+            notes.append("Pairing makes this iPhone's key. It approves pai's cards with Face ID and never leaves the iPhone.")
+        } else if !state.phoneApproves {
+            notes.append(state.waitingWhy ?? "Confirm this iPhone on your other iPhone: a card waits there.")
+        } else if state.confirmable {
+            notes.append("Tap a new device to confirm it.")
+        }
+        if state.phoneRow != nil, !state.hasWatchKey, state.watch == .notInstalled {
+            notes.append("To add the Watch, install Paigram on it: Watch app › Available Apps.")
+        }
+        if let spki = state.spki, state.phoneRow != nil {
+            notes.append("This iPhone: \(PaiDeviceKey.fingerprint(spki: spki))")
+        }
+        rows.footer(notes.joined(separator: "\n"))
+    }
+
+    private func commands(_ rows: inout PaiListRows) {
+        let state = devices.state
+        guard state.phoneRow != nil || state.frozen else { return }
+        rows.section()
+        if let until = state.unlock?.untilDate, state.unlock?.unlocked == true {
+            rows.row("Unlocked", "until \(until.formatted(date: .omitted, time: .shortened))", icon: .unlock)
+            rows.button("Lock Now", state.busy ? .disabled : .generic, key: "lock")
+        } else if state.phoneRow != nil {
+            rows.row("Unlock", icon: .lock, key: "unlock")
+        }
+        if state.frozen {
+            rows.row("Kill switch", "Frozen", icon: .frozen)
+            rows.button("Resume All Work", state.busy ? .disabled : .generic, key: "resume")
         }
     }
 
-    static func duration(_ seconds: Double) -> String {
-        let s = Int(seconds)
-        if s < 3600 { return "\(s / 60)m" }
-        if s < 86400 { return "\(s / 3600)h \(s % 3600 / 60)m" }
-        return "\(s / 86400)d \(s % 86400 / 3600)h"
-    }
-}
+    private func switches(_ rows: inout PaiListRows) {
+        rows.section()
+        rows.toggle("Transcribe calls", on: CallRecordingSettings.isEnabled, icon: PaiListIcon(symbol: "waveform", color: 0xFF453A), key: "calls")
+        rows.footer("Records each Telegram call and posts the transcript to General.")
 
-/// The "Transcribe calls" switch: on (the default), every 1:1 Telegram call is recorded from the moment it connects
-/// and sent to pai, which posts its summary and transcript in the root agent's chat (the group chat).
-@available(iOS 16.0, *)
-struct PaiCallsSection: View {
-    @State private var transcribe = CallRecordingSettings.isEnabled
-
-    var body: some View {
-        Section {
-            Toggle(isOn: $transcribe) {
-                HStack(spacing: 12) {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 29, height: 29)
-                        .background(Color.red, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    Text("Transcribe calls")
-                }
-            }
-            .onChange(of: transcribe) { CallRecordingSettings.isEnabled = $0 }
-        } header: {
-            Text("Calls")
-        } footer: {
-            Text("Records every Telegram call and posts its transcript to General. Stop it during a call with the transcript button.")
+        rows.section()
+        rows.toggle("Tell pai where I am", on: places.isEnabled, icon: PaiListIcon(symbol: "mappin.and.ellipse", color: 0xFF9F0A), key: "places")
+        if places.isEnabled, placesNeedSettings {
+            rows.button("Allow Location Access", key: "location")
         }
-    }
-}
+        rows.footer(placesFooter)
 
-/// A row in Telegram's settings style: a coloured square icon, a title, a value on the right.
-@available(iOS 16.0, *)
-struct SettingsRow: View {
-    let symbol: String
-    let color: Color
-    let title: String
-    var value: String? = nil
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 29, height: 29)
-                .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            Text(title)
-            Spacer()
-            if let value { Text(value).foregroundStyle(.secondary).lineLimit(1) }
-        }
-    }
-}
-
-/// One limit window: a ring for how much of it is used (like the menu bar app's quota rings), the name,
-/// and when it resets.
-@available(iOS 16.0, *)
-struct UsageRow: View {
-    let window: PaiUsageWindow
-
-    private var resetDate: Date? { window.resetDate }
-
-    private var resets: String? {
-        guard let date = resetDate, date.timeIntervalSinceNow > 0 else { return nil }
-        return "resets in \(SettingsView.duration(date.timeIntervalSinceNow))"
-    }
-
-    /// How much of the window's own length is still left before it resets, for the ring's outer arc.
-    private var timeRemainingFraction: Double? {
-        guard let date = resetDate, window.length > 0 else { return nil }
-        return min(max(date.timeIntervalSinceNow / window.length, 0), 1)
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            UsageRing(percent: window.percent, timeRemainingFraction: timeRemainingFraction)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(window.name)
-                if let resets { Text(resets).font(.caption).foregroundStyle(.secondary) }
-            }
-            Spacer()
-        }
-        .padding(.vertical, 2)
-    }
-}
-
-/// Two concentric arcs, the way the menu bar app draws a quota: the thin outer one counts down the
-/// window's own time left, the thicker inner one is how much of it has been used.
-@available(iOS 16.0, *)
-private struct UsageRing: View {
-    let percent: Double
-    let timeRemainingFraction: Double?
-
-    private var usedFraction: Double { min(max(percent, 0), 100) / 100 }
-    private var color: Color { percent >= 90 ? .red : percent >= 70 ? .paiWaiting : .accentColor }
-
-    var body: some View {
-        ZStack {
-            if let timeRemainingFraction {
-                Circle().stroke(Color(.tertiarySystemFill), lineWidth: 2.5)
-                Circle()
-                    .trim(from: 0, to: timeRemainingFraction)
-                    .stroke(Color.secondary, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            Circle().stroke(Color(.tertiarySystemFill), lineWidth: 5).padding(5)
-            Circle()
-                .trim(from: 0, to: usedFraction)
-                .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .padding(5)
-            Text("\(Int(percent))%").font(.system(size: 11, weight: .semibold)).foregroundStyle(.primary)
-        }
-        .frame(width: 40, height: 40)
-    }
-}
-
-/// Everything of one kind: tools expanding in place with what each does, the rest opening on their text.
-@available(iOS 16.0, *)
-struct ContextListView: View {
-    let kind: String
-    let title: String
-    @ObservedObject var settings: PaiSettingsStore
-    @State private var expanded: Set<String> = []
-
-    private var items: [PaiContextItem] { settings.items(kind) }
-
-    var body: some View {
-        List {
-            if items.isEmpty {
-                ContentUnavailableCompat(symbol: "tray", title: "Nothing here", detail: kind == "tool" ? "No session has started yet; tools are known once one has." : "")
-            }
-            ForEach(items) { item in
-                if kind == "tool" {
-                    toolServer(item)
-                } else {
-                    NavigationLink(value: ContextItemRoute(id: item.id)) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.name).font(.body)
-                            if !item.description.isEmpty { Text(item.description).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
-                            Text(surfaces(item)).font(.caption2).foregroundStyle(.tertiary)
-                        }
-                    }
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func surfaces(_ item: PaiContextItem) -> String {
-        item.surfaces.isEmpty ? "not loaded anywhere" : item.surfaces.joined(separator: ", ")
-    }
-
-    private func toolServer(_ item: PaiContextItem) -> some View {
-        Section {
-            Button {
-                if expanded.contains(item.id) { expanded.remove(item.id) } else { expanded.insert(item.id) }
-            } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.name).font(.body).foregroundStyle(.primary)
-                        Text(item.description).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(expanded.contains(item.id) ? 90 : 0))
-                }
-            }
-            if expanded.contains(item.id) {
-                ForEach(item.tools ?? item.lines.map { PaiContextItem.Tool(name: $0, description: nil) }) { tool in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(tool.name).font(.paiMono)
-                        if let description = tool.description, !description.isEmpty {
-                            Text(description).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                        }
-                    }
-                    .padding(.vertical, 1)
-                }
-            }
-        }
-    }
-}
-
-@available(iOS 16.0, *)
-struct ContextItemRoute: Hashable {
-    let id: String
-}
-
-/// The text of one instruction, memory or skill, rendered; an editable one opens in an editor and saves back.
-@available(iOS 16.0, *)
-struct ContextDetailView: View {
-    let id: String
-    @ObservedObject var settings: PaiSettingsStore
-    @State private var editing = false
-    @State private var draft = ""
-    @State private var saving = false
-    @State private var error: String?
-    @FocusState private var focused: Bool
-
-    private var item: PaiContextItem? { settings.item(id) }
-
-    var body: some View {
-        Group {
-            if let item {
-                if editing {
-                    editor
-                } else {
-                    reader(item)
-                }
-            } else {
-                ContentUnavailableCompat(symbol: "doc", title: "Gone", detail: "This item is no longer listed.")
-            }
-        }
-        .navigationTitle(item?.name ?? "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if let item, item.editable {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if editing {
-                        HStack(spacing: 14) {
-                            Button("Cancel") { editing = false }
-                            Button(saving ? "Saving…" : "Save") { save(item) }.fontWeight(.semibold).disabled(saving)
-                        }
-                    } else {
-                        Button("Edit") {
-                            draft = item.body ?? ""
-                            editing = true
-                            focused = true
-                        }
-                    }
-                }
-            }
-        }
-        .navigationBarBackButtonHidden(editing)
-    }
-
-    private func reader(_ item: PaiContextItem) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if !item.description.isEmpty { Text(item.description).font(.footnote).foregroundStyle(.secondary) }
-                Text(item.source).font(.paiMonoSmall).foregroundStyle(.tertiary).textSelection(.enabled)
-                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-                Divider()
-                if (item.body ?? "").isEmpty {
-                    Text("(empty)").foregroundStyle(.tertiary)
-                } else {
-                    MarkdownView(text: item.body!)
-                }
-            }
-            .padding(16)
+        if sleep.isAvailable {
+            rows.section()
+            rows.toggle("Share sleep with Balance", on: sleep.isEnabled, icon: PaiListIcon(symbol: "bed.double.fill", color: 0x5E5CE6), key: "sleep")
+            rows.footer(sleepFooter)
         }
     }
 
-    private var editor: some View {
-        TextEditor(text: $draft)
-            .font(.paiMono)
-            .focused($focused)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .scrollContentBackground(.hidden)
-            .padding(.horizontal, 10)
-            .background(Color(.systemBackground))
-            .overlay(alignment: .bottom) {
-                if let error { Text(error).font(.footnote).foregroundStyle(.red).padding(8).frame(maxWidth: .infinity).background(.thinMaterial) }
-            }
+    private var placesNeedSettings: Bool {
+        [.denied, .restricted, .authorizedWhenInUse].contains(places.authorization)
     }
 
-    private func save(_ item: PaiContextItem) {
-        saving = true
-        error = nil
-        Task { @MainActor in
-            defer { saving = false }
+    private var placesFooter: String {
+        let base = "Tells pai when you arrive at or leave a saved place."
+        guard places.isEnabled else { return base }
+        switch places.authorization {
+        case .denied, .restricted: return base + " Location access is off for Paigram."
+        case .authorizedWhenInUse: return base + " Set location access to Always."
+        default:
+            if let error = places.lastError { return base + " " + error + "." }
+            return base + " Watching \(places.monitoredCount) place\(places.monitoredCount == 1 ? "" : "s")."
+        }
+    }
+
+    private var sleepFooter: String {
+        let base = "Sends each night's sleep from Health to your Balance calendar."
+        guard sleep.isEnabled else { return base }
+        if let error = sleep.lastError { return base + " " + error + "." }
+        guard let night = sleep.lastNight else { return base + " No nights yet? Allow Sleep for Paigram in Health › Sharing › Apps." }
+        return base + " Last: " + night.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) + "."
+    }
+
+    /// A Watch key is bound to its iPhone's device, so the device's name is the iPhone's: it reads as its kind.
+    private static func name(_ key: PaiDeviceKeyRow) -> String {
+        guard key.kind != "watch", let name = key.deviceName else { return kindName(key.kind) }
+        return PaiChangeFormat.escaped(name)
+    }
+
+    private static func kindName(_ kind: String) -> String { (PaiKeyKind(rawValue: kind) ?? .iphone).name }
+
+    private static func icon(_ kind: String) -> PaiListIcon {
+        switch kind {
+        case "watch": return .watch
+        case "mac": return .mac
+        default: return .iphone
+        }
+    }
+
+    // MARK: Actions
+
+    private func tap(_ key: String) {
+        switch key {
+        case "signin": signIn()
+        case "pair": devices.pair()
+        case "watch": devices.addWatch()
+        case "lock": devices.lock()
+        case "resume": devices.resume()
+        case "unlock": unlockSheet()
+        case "location":
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        case "signout": signOut()
+        default:
+            if key.hasPrefix("key:") { keySheet(String(key.dropFirst("key:".count))) }
+        }
+    }
+
+    private func toggle(_ key: String, _ on: Bool) {
+        switch key {
+        case "calls":
+            CallRecordingSettings.isEnabled = on
+            update()
+        case "places": places.setEnabled(on)
+        case "sleep": sleep.setEnabled(on)
+        default: break
+        }
+    }
+
+    private func signIn() {
+        Task {
             do {
-                try await settings.save(item, text: draft)
-                editing = false
+                try await PaiAuth.signIn()
+                refresh()
+            } catch is CancellationError {
             } catch {
-                self.error = error.localizedDescription
+                alert(error.localizedDescription)
             }
         }
+    }
+
+    private func signOut() {
+        present(textAlertController(context: context, title: "Sign Out of pai", text: "This revokes this phone's key on the box.", actions: [
+            TextAlertAction(type: .genericAction, title: "Cancel", action: {}),
+            TextAlertAction(type: .destructiveAction, title: "Sign Out", action: { PaiAuth.signOut() }),
+        ]))
+    }
+
+    private func unlockSheet() {
+        let sheet = ActionSheetController(presentationData: context.sharedContext.currentPresentationData.with { $0 })
+        let windows = Self.unlockWindows.map { title, minutes in
+            ActionSheetButtonItem(title: title, action: { [weak self, weak sheet] in
+                sheet?.dismissAnimated()
+                self?.devices.unlock(minutes: minutes)
+            })
+        }
+        sheet.setItemGroups([
+            ActionSheetItemGroup(items: [ActionSheetTextItem(title: "Run commands without a card for")] + windows),
+            cancelGroup(sheet),
+        ])
+        present(sheet)
+    }
+
+    /// A device's fingerprint to compare, and Confirm while it waits and this iPhone approves.
+    private func keySheet(_ id: String) {
+        let state = devices.state
+        guard let key = state.keys.first(where: { $0.id == id }) else { return }
+        let sheet = ActionSheetController(presentationData: context.sharedContext.currentPresentationData.with { $0 })
+        var items: [ActionSheetItem] = [ActionSheetTextItem(title: key.spki.map { PaiDeviceKey.fingerprint(spki: $0) } ?? "Not a P-256 key")]
+        if key.pinned == false, state.phoneApproves, key.id != state.phoneRow?.id {
+            items.append(ActionSheetButtonItem(title: "Confirm \(Self.kindName(key.kind))", action: { [weak self, weak sheet] in
+                sheet?.dismissAnimated()
+                self?.devices.confirm()
+            }))
+        }
+        sheet.setItemGroups([ActionSheetItemGroup(items: items), cancelGroup(sheet)])
+        present(sheet)
+    }
+
+    private func cancelGroup(_ sheet: ActionSheetController) -> ActionSheetItemGroup {
+        ActionSheetItemGroup(items: [ActionSheetButtonItem(title: "Cancel", color: .accent, font: .bold, action: { [weak sheet] in sheet?.dismissAnimated() })])
+    }
+
+    private func alert(_ text: String) {
+        present(textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: "OK", action: {})]))
+    }
+
+    private func present(_ controller: ViewController) {
+        self.controller?.present(controller, in: .window(.root))
     }
 }

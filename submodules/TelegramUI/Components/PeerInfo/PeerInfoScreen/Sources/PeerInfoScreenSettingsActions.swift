@@ -88,7 +88,7 @@ extension PeerInfoScreenNode {
             }
         case .paiSettings:
             if #available(iOS 16.0, *) {
-                push(PaiSettingsController(context: self.context))
+                push(paiSettingsController(context: self.context))
             }
         case .email:
             guard #available(iOS 16.0, *) else {

@@ -3,32 +3,33 @@ import Combine
 import Display
 import Foundation
 import PaiGlance
-import SwiftUI
 import UIKit
 
 /// Every run step that waits on his approval (a browser task's grant, a root script, a datovka send, pai's own checks,
-/// any change card), on one screen: its lines, its screenshot, Deny and Approve (the card's screen, `PaiApprove`). A
-/// browser task's box holds one grant card at a time, so it is one row. Opened from the group chat's header, a
-/// `paigram://approvals?change=<hash>` link (a change push's Approve, the Apple Watch's hand-off), which opens that
-/// card's screen too.
+/// any change card), on one screen of Telegram's item list (`PaiApprovalsController.swift`): per card its question,
+/// its state, the page's picture, Approve (the card's screen, `PaiApprove`) and Deny. A browser task's box holds one
+/// grant card at a time, so it is one card. Opened from the group chat's header, a `paigram://approvals?change=<hash>`
+/// link (a change push's Approve, the Apple Watch's hand-off), which opens that card's screen too.
 public enum PaiApprovals {
-    /// Opens the screen, scrolled to and flashing the card of change `focus` and with that card's screen over it, when
+    /// Opens the screen, scrolled to the card of change `focus` and with that card's screen over it, when
     /// given. One per navigation stack: an open one is popped back to and refocused. Main thread only.
     @available(iOS 16.0, *)
     public static func open(context: AccountContext, navigationController: NavigationController, focus: String? = nil) {
         MainActor.assumeIsolated {
             PaiHost.store.start()
-            if let existing = navigationController.viewControllers.lazy.compactMap({ $0 as? PaiApprovalsController }).last {
-                if navigationController.topViewController !== existing {
-                    navigationController.popToViewController(existing, animated: true)
+            if let existing = PaiApprovalsScreen.current, let controller = existing.controller,
+               navigationController.viewControllers.contains(where: { $0 === controller }) {
+                if navigationController.topViewController !== controller {
+                    navigationController.popToViewController(controller, animated: true)
                 }
                 existing.model.focus = focus
                 if let focus { existing.model.open(focus) }
             } else {
-                let controller = PaiApprovalsController(context: context, focus: focus, fixture: PaiApprovalsFixture.requested)
+                let screen = PaiApprovalsScreen(context: context, model: PaiApprovalsModel(store: PaiHost.store, focus: focus, fixture: PaiApprovalsFixture.requested))
+                let controller = screen.makeController()
                 // The card's screen rises once the list is on screen, not over the screen being left.
                 navigationController.pushViewController(controller, animated: true) {
-                    if let focus { MainActor.assumeIsolated { controller.model.open(focus) } }
+                    if let focus { MainActor.assumeIsolated { screen.model.open(focus) } }
                 }
             }
         }
@@ -47,29 +48,6 @@ public enum PaiApprovals {
     public static func link(focus hash: String?) -> String {
         "paigram://approvals" + (hash.map { "?change=\($0)" } ?? "")
     }
-}
-
-@available(iOS 16.0, *)
-final class PaiApprovalsController: PaiHostedController {
-    let model: PaiApprovalsModel
-
-    @MainActor
-    init(context: AccountContext, focus: String?, fixture: PaiApprovalsFixture?) {
-        let model = PaiApprovalsModel(store: PaiHost.store, focus: focus, fixture: fixture)
-        self.model = model
-        super.init(context: context)
-        self.navigationPresentation = .default
-        let back: () -> Void = { [weak self] in
-            _ = (self?.navigationController as? NavigationController)?.popViewController(animated: true)
-        }
-        self.host(PaiApprovalsView(model: model, back: back))
-    }
-
-    required init(coder aDecoder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var hostedBackground: UIColor { .systemGroupedBackground }
 }
 
 /// One card: the run's step waiting on the change `hash`.
@@ -119,13 +97,16 @@ final class PaiApprovalsModel: ObservableObject {
     @Published private(set) var busy: [String: Action] = [:]
     @Published private(set) var errors: [String: String] = [:]
     @Published private(set) var outcomes: [String: Outcome] = [:]
-    /// The change whose card to scroll to and flash.
+    /// The change whose card to scroll to.
     @Published var focus: String?
+    /// Moves on every few seconds, so a card that lapses reads Expired.
+    @Published private(set) var now = Date()
 
     private let store: PaiStore
     private let fixture: PaiApprovalsFixture?
     private var events: AnyCancellable?
     private var reloadTask: Task<Void, Never>?
+    private var clock: Task<Void, Never>?
     private static let cacheName = "approvals.\(PaiRun.cacheVersion)"
     /// How long an answered card stays, saying how it ended, before it goes.
     private static let linger: Duration = .milliseconds(2400)
@@ -149,6 +130,13 @@ final class PaiApprovalsModel: ObservableObject {
     var waitingCount: Int { (items ?? []).filter { $0.waits && outcomes[$0.id] == nil }.count }
 
     func start() async {
+        clock = clock ?? Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(10))
+                guard let self else { return }
+                self.now = Date()
+            }
+        }
         if let fixture {
             if !fixture.loading { show(fixture.rows, cached: fixture.offline ? Date().addingTimeInterval(-1260) : nil) }
             return
@@ -204,13 +192,17 @@ final class PaiApprovalsModel: ObservableObject {
 
     // MARK: Answers
 
-    /// Opens the card's screen, approved there (a fixture's at once).
+    /// Opens the card's screen, answered there (a fixture's approved at once).
     func approve(_ item: PaiApproval) {
-        answer(item, .approve, outcome: .approved) { [fixture] in
+        answer(item, .approve) { [fixture] in
             if let fixture {
                 try await fixture.answer()
-            } else if !(await PaiApprove.approve(item.hash)) {
-                throw CancellationError()
+                return .approved
+            }
+            switch await PaiApprove.approve(item.hash) {
+            case .approved: return .approved
+            case .denied: return .denied
+            case .closed: throw CancellationError()
             }
         }
     }
@@ -220,33 +212,33 @@ final class PaiApprovalsModel: ObservableObject {
         if let item = items?.first(where: { $0.hash == hash }) {
             approve(item)
         } else {
-            Task { await PaiApprove.approve(hash) }
+            Task { _ = await PaiApprove.approve(hash) }
         }
     }
 
     func deny(_ item: PaiApproval) {
-        answer(item, .deny, outcome: .denied) { [fixture] in
+        answer(item, .deny) { [fixture] in
             if let fixture { try await fixture.answer(refuses: false) } else { try await PaiApprove.deny(item.hash) }
+            return .denied
         }
     }
 
-    private func answer(_ item: PaiApproval, _ action: Action, outcome: Outcome, _ send: @escaping () async throws -> Void) {
+    private func answer(_ item: PaiApproval, _ action: Action, _ send: @escaping () async throws -> Outcome) {
         let key = item.id
         guard busy[key] == nil else { return }
         busy[key] = action
         errors[key] = nil
         Task {
-            let answered = await PaiAnswer.send(need: key, send)
+            var outcome = Outcome.denied
+            let answered = await PaiAnswer.send(need: key) { outcome = try await send() }
             busy[key] = nil
             switch answered {
             case .sent:
                 UINotificationFeedbackGenerator().notificationOccurred(outcome == .approved ? .success : .warning)
                 outcomes[key] = outcome
                 try? await Task.sleep(for: Self.linger)
-                withAnimation(.easeOut(duration: 0.3)) {
-                    items?.removeAll { $0.id == key }
-                    outcomes[key] = nil
-                }
+                items?.removeAll { $0.id == key }
+                outcomes[key] = nil
                 reload()
             case .closed:
                 break

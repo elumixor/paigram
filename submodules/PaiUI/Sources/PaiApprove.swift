@@ -1,38 +1,59 @@
+import AccountContext
 import CryptoKit
+import Display
 import Foundation
 import PaiGlance
 import TelegramCore
 
 /// The one approve flow on this iPhone (pai's docs/device-keys.md). Every card, whoever asked it (an agent's op, a
-/// browser task's grant, a root script, a datovka send, pai's own unlock, sensitive edit and Watch key), is approved by
-/// `approve(hash)`: it opens the card's screen (`PaiChangeController`), which runs the checks before Face ID (`review`:
+/// browser task's grant, a root script, a datovka send, pai's own unlock and sensitive edit), is approved by
+/// `approve(hash)`: it opens the card's screen (`PaiChangeScreen`), which runs the checks before Face ID (`review`:
 /// the record hashes to the card, the card waits, its kind is known, a grant is well formed, then the script and its
-/// keys, the datovka files or the Watch key it names), shows what the record says, and only on its Approve button taps
+/// keys or the datovka files), shows what the record says, and only on its Approve taps
 /// (`POST /changes/<hash>/tap`), asks Face ID and posts the assertion (`sign`). The tap follows the screen: reading a
 /// long script never outlasts the tap's two minutes. Denying needs no key. Also here: the unlock request, pairing this
-/// iPhone (a fresh sign-in's ticket, then the key and its proof) and the Watch (its key and proof relayed, then its
-/// `pai:key` card approved here), and the kill switch's Resume, which talks to the unit itself.
+/// iPhone (a fresh sign-in's ticket, then the key and its proof) and the Watch (its key and proof relayed, then the
+/// card that confirms it approved here), the confirm card of a new device, and the kill switch's Resume, which talks to
+/// the unit itself.
 @available(iOS 16.0, *)
 @MainActor
 public enum PaiApprove {
+    /// How a card's screen ended.
+    public enum Outcome {
+        case approved
+        case denied
+        /// He closed it, or it could not be shown: nothing went.
+        case closed
+    }
+
     private static let client = PaiClient()
     /// The cards whose screen is on view: their push shows no banner.
     private static var open: Set<String> = []
-    /// The Watch key this iPhone relayed in the pairing under way: its `pai:key` card must name exactly it.
-    private static var relayedWatchKey: String?
+    /// Where a card's screen opens: the signed-in account's screens (`attach`).
+    private static weak var context: AccountContext?
+    private static weak var navigationController: NavigationController?
 
     public static func isOpen(_ hash: String) -> Bool { open.contains(hash) }
 
     /// Posted on the main thread when a card's screen closes, approved or not: what shows keys or the unlock reloads.
     public static let cardClosed = Notification.Name("pai.approve.cardClosed")
 
+    /// The account and navigation a card's screen opens in, set when the account's screens are made. Main thread only.
+    public nonisolated static func attach(context: AccountContext, navigationController: NavigationController) {
+        MainActor.assumeIsolated {
+            Self.context = context
+            Self.navigationController = navigationController
+        }
+    }
+
     // MARK: Approving
 
-    /// Opens card `hash`'s screen; true once he approved it there, false when he closed it or it could not be shown.
+    /// Opens card `hash`'s screen and tells how it ended; closed at once when no account's screens are attached.
     @discardableResult
-    public static func approve(_ hash: String) async -> Bool {
-        await withCheckedContinuation { continuation in
-            PaiChangeController(hash: hash) { continuation.resume(returning: $0) }.show()
+    public static func approve(_ hash: String) async -> Outcome {
+        guard let context, let navigationController else { return .closed }
+        return await withCheckedContinuation { continuation in
+            PaiChangeScreen.show(hash: hash, context: context, navigationController: navigationController) { continuation.resume(returning: $0) }
         }
     }
 
@@ -64,12 +85,9 @@ public enum PaiApprove {
         let kind = try PaiChangeCheck.check(requested: hash, hash: change.hash, status: change.status, record: record)
         let extra: PaiReview.Extra
         switch kind {
-        case .grant: extra = .none
+        case .grant, .card: extra = .none
         case .root: extra = try await script(hash, record: record, vet: change.vet)
         case .datovka: extra = .files(try await files(hash, args: record["args"]))
-        case .card:
-            if PaiChangeCheck.paiOp(record) == "key" { try checkWatchKey(record) }
-            extra = .none
         }
         return PaiReview(change: change, kind: kind, record: record, binding: PaiChangeFormat.binding(kind: kind, record: record), extra: extra)
     }
@@ -85,18 +103,20 @@ public enum PaiApprove {
         _ = try await client.call(JSONValue.self, PaiChangePath.approve(hash), method: "POST", body: ["assertion": assertion.json])
     }
 
-    /// A root card's kept script, hashing to the card's sha256: pai's pin script as its keys (each this iPhone, one that
-    /// approves already, or a new one), any other as its text.
+    /// A root card's kept script, hashing to the card's sha256: pai's pin script as its keys (each this iPhone, or a
+    /// device named by the box, approving already or new), any other as its text.
     private static func script(_ hash: String, record: PaiCanonical.Value, vet: PaiChange.Vet?) async throws -> PaiReview.Extra {
         let data = try await client.data(PaiChangePath.script(hash))
         guard sha256(data) == record["args"]?["sha256"]?.string else { throw PaiApproveError("The script is not the one the card names.") }
         if record["args"]?["name"]?.string == PaiPins.name {
-            guard let keys = PaiPins.keys(in: data) else { throw PaiApproveError("This is not pai's iPhone confirmation: do not approve it.") }
+            guard let keys = PaiPins.keys(in: data) else { throw PaiApproveError("This is not pai's device confirmation: do not approve it.") }
             let mine = try PaiDeviceKeyStore.phone.publicKey()
-            // Which approve already is the box's word, shown only as a label: what is signed is the script's keys.
-            let approving = Set(((try? await Self.keys()) ?? []).filter { $0.pinned == true }.map(\.id))
+            // The name and which approve already are the box's words, shown only as labels: what is signed is the
+            // script's keys and their kinds.
+            let rows = Dictionary(((try? await Self.keys()) ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             return .pins(keys.map {
-                PaiReview.Pin(id: $0.id, fingerprint: PaiDeviceKey.fingerprint(spki: $0.spki), thisIPhone: $0.spki == mine, approves: approving.contains($0.id))
+                let row = rows[$0.id]
+                return PaiReview.Pin(id: $0.id, fingerprint: PaiDeviceKey.fingerprint(spki: $0.spki), thisIPhone: $0.spki == mine, approves: row?.pinned == true, kind: $0.kind, name: row?.deviceName)
             })
         }
         guard let text = String(data: data, encoding: .utf8) else { throw PaiApproveError("The script is not text.") }
@@ -121,12 +141,6 @@ public enum PaiApprove {
         return files
     }
 
-    private static func checkWatchKey(_ record: PaiCanonical.Value) throws {
-        guard let key = record["args"]?["publicKey"]?.string, key == relayedWatchKey else {
-            throw PaiApproveError("Not from your Watch: this card names a key this iPhone did not relay.")
-        }
-    }
-
     private static func filesDirectory(_ hash: String) -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("pai-datovka/\(hash)", isDirectory: true)
     }
@@ -144,7 +158,7 @@ public enum PaiApprove {
     static func unlockState() async throws -> PaiUnlockState { try await client.call(PaiUnlockState.self, "/unlock") }
 
     /// Asks for `minutes` of unlocked commands: the box raises a `pai:unlock` card, approved here at once.
-    static func requestUnlock(minutes: Int) async throws -> Bool {
+    static func requestUnlock(minutes: Int) async throws -> Outcome {
         let posted = try await client.call(PaiPosted.self, "/unlock", method: "POST", body: ["minutes": minutes])
         return await approve(posted.hash)
     }
@@ -155,12 +169,12 @@ public enum PaiApprove {
 
     static func keys() async throws -> [PaiDeviceKeyRow] { try await client.call([PaiDeviceKeyRow].self, "/device-keys") }
 
-    /// Asks the box for the card that confirms the paired iPhones on the approving one (`POST /device-keys/pins`, the
-    /// same card while it waits): true when one waits, false when every paired iPhone approves already; throws the box's
-    /// refusal (`nothing-pinned`: no iPhone approves to confirm it).
-    static func confirmIPhones() async throws -> Bool {
+    /// Asks the box for the card that confirms new devices on an approving iPhone (`POST /device-keys/pins`, the same
+    /// card while it waits): its hash, nil when every paired key approves already; throws the box's refusal
+    /// (`nothing-pinned`: no iPhone approves to confirm it).
+    static func confirmDevices() async throws -> String? {
         let answer = try await client.call(JSONValue.self, "/device-keys/pins", method: "POST", body: [String: String]())
-        return answer["pinned"]?.bool != true
+        return answer["pinned"]?.bool == true ? nil : answer["hash"]?.string
     }
 
     // MARK: Pairing
@@ -185,14 +199,13 @@ public enum PaiApprove {
         ])
     }
 
-    /// Pairs the paired Apple Watch's key: the Watch makes it and its proof, this iPhone relays both, and the `pai:key`
-    /// card that follows is approved here, checked against the key relayed. True once approved.
-    static func pairWatch() async throws -> Bool {
+    /// Pairs the paired Apple Watch's key: the Watch makes it and its proof, this iPhone relays both; the box pairs it
+    /// and answers the card that confirms it (none when the holder lists it already), approved here.
+    static func pairWatch() async throws -> Outcome {
         let watch = try await PaiGlanceSync.shared.watchKey()
-        let posted = try await client.call(PaiPosted.self, "/device-keys", method: "POST", body: ["publicKey": watch.publicKey, "kind": "watch", "proof": watch.proof.json])
-        relayedWatchKey = watch.publicKey
-        defer { relayedWatchKey = nil }
-        return await approve(posted.hash)
+        let answer = try await client.call(JSONValue.self, "/device-keys", method: "POST", body: ["publicKey": watch.publicKey, "kind": "watch", "proof": watch.proof.json])
+        guard let hash = answer["hash"]?.string else { return .approved }
+        return await approve(hash)
     }
 
     // MARK: Kill switch
@@ -259,6 +272,10 @@ struct PaiReview {
         let thisIPhone: Bool
         /// The box says it approves already (not new in this card).
         let approves: Bool
+        /// Its kind, as the script pins it.
+        let kind: PaiKeyKind
+        /// The box's name for its device.
+        let name: String?
     }
 
     struct File: Identifiable, Equatable {

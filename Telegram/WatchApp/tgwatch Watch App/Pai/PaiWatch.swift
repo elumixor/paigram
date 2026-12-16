@@ -264,7 +264,8 @@ final class PaiWatch: NSObject, WCSessionDelegate {
         guard case let PaiGlanceError.refused(reason, code) = error else { return error is PaiDeviceKeyStore.KeyError ? error.localizedDescription : "Can't reach pai" }
         switch code.flatMap(PaiSignCode.init) {
         case .noKey?: return addHint
-        case .notPinned?: return phoneOnly
+        // The box says which: not confirmed on the iPhone yet, or a card only the iPhone signs.
+        case .notPinned?: return reason
         case let known?: return known.words(box: reason)
         case nil: return reason
         }

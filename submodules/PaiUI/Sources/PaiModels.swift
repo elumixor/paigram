@@ -115,7 +115,7 @@ public struct PaiPosted: Decodable, Equatable {
 /// from the box.
 public struct PaiDeviceKeyRow: Decodable, Equatable, Identifiable {
     public let id: String
-    /// "iphone" or "watch".
+    /// "iphone", "watch" or "mac".
     public let kind: String
     /// The device token it is bound to.
     public let device: String
@@ -123,7 +123,7 @@ public struct PaiDeviceKeyRow: Decodable, Equatable, Identifiable {
     public let createdAt: Double
     /// SPKI DER, base64url.
     public let publicKey: String
-    /// The secrets holder lists it; nil when the holder did not answer. A Watch key is never pinned.
+    /// The secrets holder lists it (it approves); nil when the holder did not answer.
     public let pinned: Bool?
 
     public var spki: Data? { Base64URL.decode(publicKey).flatMap { PaiDeviceKey.isKey(spki: $0) ? $0 : nil } }

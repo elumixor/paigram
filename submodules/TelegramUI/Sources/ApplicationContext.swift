@@ -254,6 +254,10 @@ final class AuthorizedApplicationContext {
         if self.rootController.rootTabController == nil {
             self.rootController.addRootControllers(showCallsTab: self.showCallsTab)
         }
+        // Paigram: a pai card's screen opens over this account's screens, wherever its Approve was tapped.
+        if #available(iOS 16.0, *) {
+            PaiApprove.attach(context: context, navigationController: self.rootController)
+        }
         #if targetEnvironment(simulator)
         // Paigram: `SIMCTL_CHILD_PAI_OPEN_URL=paigram://… xcrun simctl launch` opens a link at launch, without the
         // "Open in Paigram?" prompt `simctl openurl` raises (screenshots of one screen).
@@ -967,7 +971,7 @@ final class AuthorizedApplicationContext {
             // Paigram: the kill switch's push, into pai's settings, where Resume is (`paigram://killswitch`).
             if url.scheme == "paigram" && url.host == "killswitch" {
                 if #available(iOS 16.0, *) {
-                    self.rootController.pushViewController(PaiSettingsController(context: self.context))
+                    self.rootController.pushViewController(paiSettingsController(context: self.context))
                 }
                 return
             }

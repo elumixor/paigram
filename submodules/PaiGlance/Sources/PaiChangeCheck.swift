@@ -71,9 +71,15 @@ public enum PaiChangeCheck {
         record["kind"] == .string("op") && record["connector"] == .string("pai") ? record["op"]?.string : nil
     }
 
-    /// The Watch signs only kind `card`, and never a `pai:key` card (a Watch key is paired by a pinned iPhone key).
+    /// A key of `key` kind may sign a card of `kind` (pai's `kindSigns`): an iPhone key every kind, a Watch or Mac key only
+    /// `card` and `grant`.
+    public static func keySigns(_ key: PaiKeyKind, _ kind: PaiSignKind) -> Bool {
+        key == .iphone || kind == .card || kind == .grant
+    }
+
+    /// The Watch signs a record of kind `card` or `grant` only.
     public static func watchSigns(_ record: PaiCanonical.Value) -> Bool {
-        signKind(record) == .card && paiOp(record) != "key"
+        signKind(record).map { keySigns(.watch, $0) } ?? false
     }
 
     /// The 32 bytes the assertion signs, rebuilt from the record and the tap.
@@ -142,6 +148,20 @@ public enum PaiSignKind: String, Equatable {
     case card, grant, datovka, root
 }
 
+/// A device key's kind (pai's `KEY_KINDS`): the iPhone's and the Watch's (Paigram), the Mac's (Vela).
+public enum PaiKeyKind: String, Equatable, CaseIterable {
+    case iphone, watch, mac
+
+    /// How a card names the device.
+    public var name: String {
+        switch self {
+        case .iphone: return "iPhone"
+        case .watch: return "Apple Watch"
+        case .mac: return "Mac"
+        }
+    }
+}
+
 /// `POST /changes/<hash>/tap`: the row's nonce (`card`) or a fresh holder nonce (`grant`, `datovka`), `issuedAt` (epoch
 /// seconds, `root`), and when this tap lapses (ms).
 public struct PaiTap: Decodable, Equatable {
@@ -176,7 +196,7 @@ public enum PaiSignCode: String {
     public func words(box message: String) -> String {
         switch self {
         case .noKey: return "This device holds no paired key: pair it in Paigram › Settings › pai."
-        case .notPinned: return "This device does not approve this card: a new iPhone approves once your other iPhone confirms it, an Apple Watch only pai's own checks."
+        case .notPinned: return "This device does not approve this card: a new device approves once your iPhone confirms it; an Apple Watch or Mac approves only agents' cards and browser tasks."
         case .holder: return "The secrets holder did not answer: try again."
         case .lapsed: return "That took too long: tap Approve again."
         case .forged: return "This card fails pai's seals: do not approve it."
@@ -366,8 +386,8 @@ public enum PaiChangeFormat {
     }
 
     /// The card screen's title as the box words the card, when it is one short line: the record's reason for pai's own
-    /// cards; for the device-pins card the reason up to its first ": " ("Confirm new iPhone: add …", else "Confirm
-    /// iPhones"); a grant's kind ("Browser task", "Extend browser task"); nil for every other card (the screen says
+    /// cards; for the device-pins card the reason up to its first ": " ("Confirm new Apple Watch: add …", else "Confirm
+    /// devices"); a grant's kind ("Browser task", "Extend browser task"); nil for every other card (the screen says
     /// "Approve").
     public static func title(kind: PaiSignKind, record: PaiCanonical.Value) -> String? {
         if kind == .grant { return PaiGrantFormat.title(record) }
@@ -376,7 +396,7 @@ public enum PaiChangeFormat {
         let reason = record["reason"]?.string ?? ""
         let head = (pins ? reason.components(separatedBy: ": ").first ?? "" : reason).trimmingCharacters(in: .whitespaces)
         if !head.isEmpty, head.count <= titleLimit { return escaped(head) }
-        return pins ? "Confirm iPhones" : nil
+        return pins ? "Confirm devices" : nil
     }
 
     /// The longest reason a title takes whole.
@@ -424,7 +444,7 @@ public enum PaiChangeFormat {
         }
     }
 
-    /// pai's own cards (`pai:unlock`, `pai:sensitive`, `pai:key`).
+    /// pai's own cards (`pai:unlock`, `pai:sensitive`).
     private static func paiCard(_ record: PaiCanonical.Value, args: PaiCanonical.Value?, arg: (String) -> String) -> PaiBinding? {
         switch PaiChangeCheck.paiOp(record) {
         case "unlock":
@@ -440,12 +460,6 @@ public enum PaiChangeFormat {
                 PaiBindingLine(label: "Kind", value: arg("kind")),
                 PaiBindingLine(label: "Value", value: arg("value")),
             ])
-        case "key":
-            let spki = args?["publicKey"]?.string.flatMap(Base64URL.decode).flatMap { PaiDeviceKey.isKey(spki: $0) ? $0 : nil }
-            return PaiBinding(headline: "Pair an Apple Watch", lines: [
-                PaiBindingLine(label: "Pair", value: "Apple Watch"),
-                PaiBindingLine(label: "Fingerprint", value: spki.map { PaiDeviceKey.fingerprint(spki: $0) } ?? "not a P-256 key"),
-            ])
         default:
             return nil
         }
@@ -454,28 +468,30 @@ public enum PaiChangeFormat {
 
 // MARK: - The pin script
 
-/// `device-pins`, the root script pai generates to pin the paired iPhone keys in root, the secrets holder and the kill
-/// switch (`protocol/device-pins.ts` `pinScript`): a fixed template and one key block. The device checks that the script
-/// less its block's lines is pai's template (`templateSHA256`, the literal pai's test holds too) and shows each key of
-/// the block, so a card never pins a key he did not see.
+/// `device-pins`, the root script pai generates to pin the paired keys (`protocol/device-pins.ts` `pinScript`): every
+/// kind in the secrets holder, the iPhone keys in root and the kill switch; a fixed template and one key block. The
+/// device checks that the script less its block's lines is pai's template (`templateSHA256`, the literal pai's test
+/// holds too) and shows each key of the block with its kind, so a card never pins a key he did not see.
 public enum PaiPins {
     public static let name = "device-pins"
     /// sha256 of the template: `pinScript` of any keys, less the key lines (pai's `PIN_TEMPLATE_SHA256`).
-    public static let templateSHA256 = "e286651b1163fa4a0721b0559f4f7cffac8aefbc6add19986df9b60bf5d35894"
+    public static let templateSHA256 = "2414b10895109164de138caa025935e7224581a7369618a82b9539a2984a1659"
 
     static let blockStart = "KEYS=$(/usr/bin/cat <<'DEVICE_KEYS'"
     static let blockEnd = "DEVICE_KEYS"
 
-    /// One line of the block: `<id> <SPKI DER, standard base64> <createdAt ms>`.
+    /// One line of the block: `<id> <iphone|watch|mac> <SPKI DER, standard base64> <createdAt ms>`.
     public struct Key: Equatable {
         public let id: String
+        public let kind: PaiKeyKind
         public let spki: Data
         public let createdAt: Int64
     }
 
-    /// The keys a device-pins script pins; nil unless the rest of it is pai's template and every line is one key.
+    /// The keys a device-pins script pins; nil unless the rest of it is pai's template, every line is one key and one is
+    /// an iPhone's.
     public static func keys(in script: Data) -> [Key]? {
-        guard let (template, keys) = split(script), !keys.isEmpty,
+        guard let (template, keys) = split(script), keys.contains(where: { $0.kind == .iphone }),
               PaiChangeCheck.hex(SHA256.hash(data: template)) == templateSHA256 else { return nil }
         return keys
     }
@@ -490,9 +506,9 @@ public enum PaiPins {
         var keys: [Key] = []
         for line in lines[(start + 1)..<end] {
             let fields = line.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-            guard fields.count == 3, let spki = Data(base64Encoded: fields[1]), PaiDeviceKey.isKey(spki: spki),
-                  PaiDeviceKey.keyId(spki: spki) == fields[0], let createdAt = Int64(fields[2]), createdAt > 0 else { return nil }
-            keys.append(Key(id: fields[0], spki: spki, createdAt: createdAt))
+            guard fields.count == 4, let kind = PaiKeyKind(rawValue: fields[1]), let spki = Data(base64Encoded: fields[2]), PaiDeviceKey.isKey(spki: spki),
+                  PaiDeviceKey.keyId(spki: spki) == fields[0], let createdAt = Int64(fields[3]), createdAt > 0 else { return nil }
+            keys.append(Key(id: fields[0], kind: kind, spki: spki, createdAt: createdAt))
         }
         let template = (lines[...start] + lines[end...]).joined(separator: "\n")
         return (Data(template.utf8), keys)

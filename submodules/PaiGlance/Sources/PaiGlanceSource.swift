@@ -246,10 +246,13 @@ public final class PaiGlanceLiveSource: PaiGlanceSource {
         )
     }
 
+    /// A need as the glance keeps it; a run's approval step (`change: true` and its card's `hash`) as `change:<hash>`, which
+    /// the watch opens as the card itself.
     static func need(_ raw: [String: Any]) -> PaiGlance.Need? {
         guard let id = raw["id"] as? String, let question = raw["question"] as? String else { return nil }
+        let change = (raw["change"] as? Bool == true ? raw["hash"] as? String : nil).flatMap { PaiChangeCheck.isHash($0) ? $0 : nil }
         return PaiGlance.Need(
-            id: id,
+            id: change.map { "change:\($0)" } ?? id,
             agent: raw["agent"] as? String,
             from: raw["from"] as? String ?? (raw["agent"] as? String).map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "pai",
             question: question,
@@ -362,7 +365,7 @@ public final class PaiGlanceLiveSource: PaiGlanceSource {
         return nil
     }
 
-    // MARK: - Change cards (the watch signs pai's own checks with its key)
+    // MARK: - Change cards (the watch signs agents' cards and browser task grants with its key)
 
     /// A change card (`GET /changes/<hash>`), with the record its hash is over.
     public func change(hash: String, completion: @escaping (Result<PaiGlance.Change, Error>) -> Void) {
@@ -455,7 +458,7 @@ extension PaiGlance {
         public var kind: PaiSignKind? { record.flatMap(PaiChangeCheck.signKind) }
         /// What the screen shows, built from the record; nil for a record no verifier takes.
         public var binding: PaiBinding? { record.flatMap { record in kind.map { PaiChangeFormat.binding(kind: $0, record: record) } } }
-        /// A card this watch's key may sign: kind `card`, not a `pai:key` card. Every other kind is the iPhone's.
+        /// A card this watch's key may sign: kind `card` or `grant`. Every other kind is the iPhone's.
         public var watchSigns: Bool { record.map(PaiChangeCheck.watchSigns) ?? false }
     }
 }

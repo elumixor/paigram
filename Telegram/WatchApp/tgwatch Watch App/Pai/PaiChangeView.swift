@@ -3,8 +3,8 @@ import UserNotifications
 import WatchKit
 
 /// A change card on the wrist (pai's docs/device-keys.md): its lines built from its record alone (`PaiChangeFormat`),
-/// never from the box's words. A card this watch's key may sign (kind `card`, no Watch key's own card: `watchSigns`) is
-/// approved on this screen's Approve with the watch's device key (`PaiWatch.approve`), never from a notification's
+/// never from the box's words. A card this watch's key may sign (kind `card` or a browser task's grant: `watchSigns`)
+/// is approved on this screen's Approve with the watch's device key (`PaiWatch.approve`), never from a notification's
 /// button; any other card says "Approve on your iPhone" and hands it there. Deny needs no key.
 struct PaiChangeView: View {
     /// Who asks, from the glance's need; nil when a notification opened it (the card's agent stands in).
@@ -38,6 +38,7 @@ struct PaiChangeView: View {
     @ViewBuilder private func card(_ change: PaiGlance.Change) -> some View {
         if let binding = change.binding {
             Text(binding.headline).font(.headline)
+            if let quote = binding.quote { Text(quote).font(.footnote) }
             ForEach(Array(binding.lines.enumerated()), id: \.offset) { _, line in
                 VStack(alignment: .leading, spacing: 1) {
                     Text(line.label).font(.caption2).foregroundStyle(.secondary)
