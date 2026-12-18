@@ -1,0 +1,22 @@
+name: Telegram upstream review
+on:
+  schedule:
+    - cron: '21 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+      - name: Discover changes and stage small call and notification fixes
+        run: |
+          git config user.name "Paigram integration"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          scripts/telegram-upstream.sh --prepare | tee "$RUNNER_TEMP/changes"
+          echo '### Telegram call and notification changes' >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' "$RUNNER_TEMP/changes" >> "$GITHUB_STEP_SUMMARY"

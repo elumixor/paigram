@@ -1,3 +1,4 @@
+import PaiUI
 import Foundation
 import UIKit
 import Display
@@ -75,6 +76,17 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     
     public var rootTabController: TabBarController?
     
+    private var workspace: ViewController?
+
+    func openDesk(_ url: URL) -> Bool {
+        guard #available(iOS 16.0, *), let desk = workspace as? PaiWorkspace, let tabs = rootTabController,
+              let index = tabs.controllers.firstIndex(where: { $0 === desk }) else { return false }
+        popToRoot(animated: false)
+        tabs.selectedIndex = index
+        desk.open(url)
+        return true
+    }
+
     public var contactsController: ContactsController?
     public var callListController: CallListController?
     public var chatListController: ChatListController?
@@ -213,6 +225,11 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         contactsController.switchToChatsController = {  [weak self] in
             self?.openChatsController(activateSearch: false)
         }
+        if #available(iOS 16.0, *) {
+            let desk = PaiWorkspace(context: context, navigation: self)
+            self.workspace = desk
+            controllers.append(desk)
+        }
         controllers.append(contactsController)
         
         if showCallsTab {
@@ -239,7 +256,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         accountSettingsController.parentController = self
         controllers.append(accountSettingsController)
                 
-        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : (controllers.count - 2))
+        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : (self.workspace == nil ? controllers.count - 2 : 0))
         
         self.contactsController = contactsController
         self.callListController = callListController
@@ -254,6 +271,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             return
         }
         var controllers: [ViewController] = []
+        if let workspace { controllers.append(workspace) }
         controllers.append(self.contactsController!)
         if showCallsTab {
             controllers.append(self.callListController!)

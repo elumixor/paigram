@@ -10,6 +10,7 @@ import PaiGlance
 /// home-screen widget shows), the usage alerts, and the watch, which gets the box's address and token plus the
 /// latest glance through WatchConnectivity and answers questions through the phone when the box is out of reach.
 public final class PaiGlanceSync: NSObject, WCSessionDelegate {
+    static let updated = Notification.Name("pai.glance.updated")
     public static let shared = PaiGlanceSync()
 
     private var started = false
@@ -69,6 +70,7 @@ public final class PaiGlanceSync: NSObject, WCSessionDelegate {
                 let crossings = store?.crossings(in: glance) ?? []
                 DispatchQueue.main.async {
                     self.fetching = false
+                    NotificationCenter.default.post(name: Self.updated, object: nil)
                     PaiPerf.first("glance.saved")
                     PaiUsageAlerts.post(crossings)
                     if previous.map({ !Self.sameContent($0, glance) }) ?? true {

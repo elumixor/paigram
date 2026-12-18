@@ -23,6 +23,10 @@ import ChatMessageNotificationItem
 import FaceScanScreen
 
 public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {
+    if case let .peer(peer) = params.chatLocation, peer.id.isEmail || peer.id.isWhatsApp,
+       let root = params.navigationController as? TelegramRootController,
+       let url = URL(string: peer.id.isEmail ? "paigram://messages?channel=email" : "paigram://messages?channel=whatsapp"),
+       root.openDesk(url) { return }
     // The Pai row opens the group chat; an agent's peer is only its profile: its chat is the group chat filtered to it.
     if case let .peer(peer) = params.chatLocation, peer.id.isPaiGroup || PaiAgentList.slug(peerId: peer.id) != nil {
         if #available(iOS 16.0, *) {

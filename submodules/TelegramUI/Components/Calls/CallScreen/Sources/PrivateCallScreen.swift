@@ -1333,11 +1333,8 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         if currentAreControlsHidden {
             titleY = -8.0 - titleSize.height - statusSize.height
         } else if havePrimaryVideo {
-            if case .active = params.state.lifecycleState {
-                titleY = params.insets.top + 2.0 + 54.0
-            } else {
-                titleY = params.insets.top + 2.0
-            }
+            // Back occupies the top row even before connection (Telegram afba31865fb).
+            titleY = params.insets.top + 2.0 + 54.0
         } else {
             titleY = collapsedAvatarFrame.maxY + 39.0
         }

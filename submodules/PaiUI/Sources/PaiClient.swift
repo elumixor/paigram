@@ -42,7 +42,11 @@ public final class PaiClient {
             throw PaiClientError(message: "Server address is not a valid URL")
         }
         components.path = (components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path) + path
-        if !query.isEmpty { components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
+        if !query.isEmpty {
+            components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+            // URLSearchParams treats a raw plus in an email address or thread key as a space.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         guard let url = components.url else { throw PaiClientError(message: "Server address is not a valid URL") }
         return url
     }

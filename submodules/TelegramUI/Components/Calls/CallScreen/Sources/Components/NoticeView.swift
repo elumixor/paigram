@@ -13,6 +13,8 @@ final class NoticeView: OverlayMaskContainerView {
     var action: (() -> Void)? {
         didSet {
             self.isUserInteractionEnabled = self.action != nil
+            self.isAccessibilityElement = self.action != nil
+            self.accessibilityTraits = .button
         }
     }
     
@@ -75,9 +77,10 @@ final class NoticeView: OverlayMaskContainerView {
     }
     
     func update(icon: String, text: String, constrainedWidth: CGFloat, transition: ComponentTransition) -> CGSize {
+        self.accessibilityLabel = text
         let sideInset: CGFloat = 12.0
         let verticalInset: CGFloat = 6.0
-        let iconSpacing: CGFloat = -3.0
+        let iconSpacing: CGFloat = self.action == nil ? 3.0 : 7.0
         
         if self.iconView.image == nil {
             self.iconView.image = (UIImage(bundleImageName: icon) ?? UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 11.0, weight: .semibold)))?.withRenderingMode(.alwaysTemplate)
@@ -85,7 +88,7 @@ final class NoticeView: OverlayMaskContainerView {
         }
         let iconSize = self.iconView.image?.size ?? CGSize(width: 12.0, height: 12.0)
         
-        let textSize = self.textView.update(string: text, fontSize: 15.0, fontWeight: 0.0, color: .white, constrainedWidth: constrainedWidth - sideInset * 2.0, transition: .immediate)
+        let textSize = self.textView.update(string: text, fontSize: 15.0, fontWeight: 0.0, color: .white, constrainedWidth: max(1, constrainedWidth - sideInset * 2.0 - iconSize.width - iconSpacing), transition: .immediate)
         let size = CGSize(width: iconSize.width + iconSpacing + textSize.width + sideInset * 2.0, height: textSize.height + verticalInset * 2.0)
         
         transition.setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: size))
@@ -93,7 +96,7 @@ final class NoticeView: OverlayMaskContainerView {
         
         transition.setFrame(view: self.textContainer, frame: CGRect(origin: CGPoint(), size: size))
         
-        transition.setFrame(view: self.iconView, frame: CGRect(origin: CGPoint(x: floorToScreenPixels((size.height - iconSize.height) * 0.5) + 4.0, y: verticalInset + floorToScreenPixels((textSize.height - iconSize.height) * 0.5)), size: iconSize))
+        transition.setFrame(view: self.iconView, frame: CGRect(origin: CGPoint(x: sideInset, y: verticalInset + floorToScreenPixels((textSize.height - iconSize.height) * 0.5)), size: iconSize))
         
         transition.setFrame(view: self.textView, frame: CGRect(origin: CGPoint(x: sideInset + iconSize.width + iconSpacing, y: verticalInset), size: textSize))
         

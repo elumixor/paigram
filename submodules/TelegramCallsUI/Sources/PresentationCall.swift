@@ -1152,7 +1152,7 @@ public final class PresentationCallImpl: PresentationCall {
                                                 } else if participant.peer?.id == self.peerId {
                                                     remoteVideoDescription = participant.requestedVideoChannel(minQuality: .thumbnail, maxQuality: .full)
                                                     if remoteVideoDescription != nil {
-                                                        remoteVideoState = .active
+                                                        remoteVideoState = participant.videoDescription?.isPaused == true ? .paused : .active
                                                         remoteVideoEndpointId = remoteVideoDescription?.endpointId
                                                     }
                                                     remoteAudioState = participant.muteState == nil ? .active : .muted

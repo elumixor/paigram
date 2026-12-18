@@ -36,6 +36,10 @@ public enum PaiPush {
     /// before a feature takes it up.
     public static func register(pushToken: Data) {
         self.pushToken = pushToken
+        send(pushToken, nativeTelegram: true)
+    }
+
+    private static func send(_ pushToken: Data, nativeTelegram: Bool) {
         guard let token = PaiAuth.token, let url = URL(string: PaiSecrets.baseURL + "/push/devices") else {
             return
         }
@@ -44,7 +48,7 @@ public enum PaiPush {
             "token": pushToken.map { String(format: "%02x", $0) }.joined(),
             "bundleId": Bundle.main.bundleIdentifier ?? "",
             "env": environment,
-            "features": ["messages"]
+            "features": nativeTelegram ? ["messages", "nativeTelegram"] : ["messages"]
         ]
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -55,7 +59,15 @@ public enum PaiPush {
             if let error {
                 Logger.shared.log("PaiPush", "push registration failed: \(error)")
             } else if let status = (response as? HTTPURLResponse)?.statusCode, status >= 300 {
-                Logger.shared.log("PaiPush", "push registration failed: \(status)")
+                if status == 400 && nativeTelegram {
+                    // A phone can update before the daemon knows the new capability.
+                    DispatchQueue.main.async {
+                        guard self.pushToken == pushToken, PaiAuth.token == token else { return }
+                        send(pushToken, nativeTelegram: false)
+                    }
+                } else {
+                    Logger.shared.log("PaiPush", "push registration failed: \(status)")
+                }
             }
         }).resume()
     }

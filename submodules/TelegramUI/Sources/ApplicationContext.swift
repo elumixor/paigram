@@ -259,6 +259,12 @@ final class AuthorizedApplicationContext {
             PaiApprove.attach(context: context, navigationController: self.rootController)
         }
         #if targetEnvironment(simulator)
+        if let mode = ProcessInfo.processInfo.environment["DESK_CALL"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self, let window = self.rootController.view.window else { return }
+                PaiCallPreview.show(in: window, strings: self.context.sharedContext.currentPresentationData.with { $0 }.strings, video: mode == "video")
+            }
+        }
         // Paigram: `SIMCTL_CHILD_PAI_OPEN_URL=paigram://… xcrun simctl launch` opens a link at launch, without the
         // "Open in Paigram?" prompt `simctl openurl` raises (screenshots of one screen).
         if let link = ProcessInfo.processInfo.environment["PAI_OPEN_URL"], let url = URL(string: link) {
@@ -960,6 +966,9 @@ final class AuthorizedApplicationContext {
     
     func openUrl(_ url: URL, external: Bool = false) {
         if self.rootController.rootTabController != nil {
+            if DeskThread.url(url) != nil || (url.scheme == "paigram" && ["requests", "agents", "messages"].contains(url.host ?? "")) {
+                if self.rootController.openDesk(url) { return }
+            }
             // Paigram: the Approvals screen, with one card's screen over it (`paigram://approvals?change=<hash>`: a change
             // push's Approve or tap, the watch's hand-off).
             if url.scheme == "paigram" && url.host == "approvals" {

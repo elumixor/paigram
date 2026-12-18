@@ -1,5 +1,6 @@
 import Foundation
 import Intents
+import UIKit
 import PaiGlance
 import UserNotifications
 
@@ -147,9 +148,13 @@ enum PaiNotification {
             .flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0 + "/pai.json")) }
             .flatMap { try? JSONDecoder().decode(BoxConfig.self, from: $0) }
         let base = config?.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let senderURL = (info["avatar"] as? String).flatMap { path in base.flatMap { URL(string: $0 + path) } }
-        let groupURL = (info["groupAvatar"] as? String).flatMap { path in base.flatMap { URL(string: $0 + path) } }
-        let pictureURL = (info["image"] as? String).flatMap { path in base.flatMap { URL(string: $0 + path) } }
+        func pictureAddress(_ key: String) -> URL? {
+            guard let base, let path = info[key] as? String, path.hasPrefix("/"), !path.hasPrefix("//") else { return nil }
+            return URL(string: base + path)
+        }
+        let senderURL = pictureAddress("avatar")
+        let groupURL = pictureAddress("groupAvatar")
+        let pictureURL = pictureAddress("image")
 
         let group = DispatchGroup()
         var senderImage: INImage?
@@ -175,17 +180,33 @@ enum PaiNotification {
                 var request = URLRequest(url: url, timeoutInterval: 5.0)
                 request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
                 URLSession.shared.dataTask(with: request) { data, response, _ in
-                    if let data, !data.isEmpty, (response as? HTTPURLResponse)?.statusCode == 200 {
-                        DispatchQueue.main.async { assign(INImage(imageData: data)) }
+                    if #available(iOS 15.0, *), let data, (response as? HTTPURLResponse)?.statusCode == 200, let photo = UIImage(data: data),
+                       let thumb = photo.preparingThumbnail(of: CGSize(width: 192, height: 192))?.pngData() {
+                        DispatchQueue.main.async { assign(INImage(imageData: thumb)) }
                     }
                     DispatchQueue.main.async { group.leave() }
                 }.resume()
             }
         }
         group.notify(queue: .main) {
-            let content = communication(mutable, info: info, thread: thread, senderImage: senderImage, groupImage: groupImage)
+            let sender = senderImage ?? initials(info["name"] as? String ?? content.title)
+            let content = communication(mutable, info: info, thread: thread, senderImage: sender, groupImage: groupImage)
             completion(withPicture(content, picture))
         }
+    }
+
+    private static func initials(_ name: String) -> INImage? {
+        let letters = name.split(whereSeparator: { $0.isWhitespace }).prefix(2).compactMap(\.first)
+        guard !letters.isEmpty else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 144, height: 144), format: format).pngData { context in
+            UIColor(red: 0.15, green: 0.38, blue: 0.65, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 144, height: 144))
+            let text = NSAttributedString(string: String(letters).uppercased(), attributes: [.font: UIFont.systemFont(ofSize: 56, weight: .semibold), .foregroundColor: UIColor.white])
+            text.draw(at: CGPoint(x: (144 - text.size().width) / 2, y: (144 - text.size().height) / 2))
+        }
+        return INImage(imageData: png)
     }
 
     private static func communication(_ content: UNMutableNotificationContent, info: [String: Any], thread: String, senderImage: INImage?, groupImage: INImage?) -> UNNotificationContent {

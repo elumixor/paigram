@@ -45,7 +45,9 @@ public enum PaiAuth {
         CallRecordingLog.sink = { Logger.shared.log("PaiCallRecording", $0) }
         CallRecordingLog.log("uploader configured, signed in: \(token != nil)")
         if let token {
-            PaiBox.configure(baseURL: PaiSecrets.baseURL, token: token)
+            // The unified inbox uses Messages. Keep the retired Gmail and WhatsApp pollers offline.
+            if #available(iOS 16.0, *) { PaiBox.clear() }
+            else { PaiBox.configure(baseURL: PaiSecrets.baseURL, token: token) }
             CallRecordingUploader.shared.configure(baseURL: PaiSecrets.baseURL, token: token, onUnauthorized: { PaiAuth.rejected(token) })
         } else {
             PaiBox.clear()

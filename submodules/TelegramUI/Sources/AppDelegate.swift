@@ -2947,7 +2947,9 @@ private func paiMessageURL(_ value: Any?) -> String? {
                 // `paiKillswitch` / `paiMessage` and no url when they skipped the notification service.
                 let userInfo = response.notification.request.content.userInfo
                 let paiChangeHash = (userInfo["paiChange"] as? [String: Any])?["hash"] as? String
-                if let dataUrl = userInfo["url"] as? String ?? paiChangeHash.map({ "paigram://approvals?change=\($0)" }) ?? (userInfo["paiKillswitch"] != nil ? "paigram://killswitch" : nil) ?? (userInfo["paiUsage"] != nil ? "paigram://usage" : nil) ?? paiMessageURL(userInfo["paiMessage"]) {
+                let nativeTarget = paiChangeHash.map({ "paigram://approvals?change=\($0)" }) ?? (userInfo["paiKillswitch"] != nil ? "paigram://killswitch" : nil) ?? (userInfo["paiUsage"] != nil ? "paigram://usage" : nil) ?? paiMessageURL(userInfo["paiMessage"])
+                let requestTarget = userInfo["paiNeed"] != nil || userInfo["paiRun"] != nil ? "paigram://requests" : nil
+                if let dataUrl = nativeTarget ?? requestTarget ?? (userInfo["url"] as? String) {
                     if let url = URL(string: dataUrl) {
                         self.openUrlWhenReady(accountId: accountId, url: url, external: true)
                     }
@@ -3139,6 +3141,15 @@ private func paiMessageURL(_ value: Any?) -> String? {
             }
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
             completionHandler([])
+            return
+        }
+        let info = notification.request.content.userInfo
+        if let value = info["url"] as? String, let url = URL(string: value), DeskThread.url(url) != nil {
+            completionHandler([.banner, .list, .sound])
+            return
+        }
+        if info["paiNeed"] != nil {
+            completionHandler([.banner, .list, .sound])
             return
         }
         // New mail or a WhatsApp message while the app is open shows up in its chat, not as a banner.
