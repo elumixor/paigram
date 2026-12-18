@@ -5,6 +5,7 @@ import TelegramCore
 /// over its APNs token on every launch (`AppDelegate`), and it goes again on a sign-in to pai (`EmailChats.configure`).
 public enum PaiPush {
     private static var pushToken: Data?
+    private static var registration = UUID()
 
     /// Signed in to pai: the token the app already has goes to the box now.
     static func signedIn() {
@@ -36,10 +37,11 @@ public enum PaiPush {
     /// before a feature takes it up.
     public static func register(pushToken: Data) {
         self.pushToken = pushToken
-        send(pushToken, nativeTelegram: true)
+        registration = UUID()
+        send(pushToken, nativeTelegram: true, attempt: 0, id: registration)
     }
 
-    private static func send(_ pushToken: Data, nativeTelegram: Bool) {
+    private static func send(_ pushToken: Data, nativeTelegram: Bool, attempt: Int, id: UUID) {
         guard let token = PaiAuth.token, let url = URL(string: PaiSecrets.baseURL + "/push/devices") else {
             return
         }
@@ -50,24 +52,23 @@ public enum PaiPush {
             "env": environment,
             "features": nativeTelegram ? ["messages", "nativeTelegram"] : ["messages"]
         ]
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         URLSession.shared.dataTask(with: request, completionHandler: { _, response, error in
-            if let error {
-                Logger.shared.log("PaiPush", "push registration failed: \(error)")
-            } else if let status = (response as? HTTPURLResponse)?.statusCode, status >= 300 {
-                if status == 400 && nativeTelegram {
-                    // A phone can update before the daemon knows the new capability.
-                    DispatchQueue.main.async {
-                        guard self.pushToken == pushToken, PaiAuth.token == token else { return }
-                        send(pushToken, nativeTelegram: false)
-                    }
-                } else {
-                    Logger.shared.log("PaiPush", "push registration failed: \(status)")
-                }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard error != nil || !(200..<300).contains(status) else { return }
+            let fallback = status == 400 && nativeTelegram
+            let transient = error != nil || status == 408 || status == 429 || status >= 500
+            Logger.shared.log("PaiPush", "registration failed (HTTP \(status), network \((error as NSError?)?.code ?? 0))")
+            guard fallback || (transient && attempt < 3) else { return }
+            let delay: TimeInterval = fallback ? 0 : [3.0, 15.0, 60.0][attempt]
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard registration == id, self.pushToken == pushToken, PaiAuth.token == token else { return }
+                // A phone can update before the daemon knows the new capability.
+                send(pushToken, nativeTelegram: nativeTelegram && !fallback, attempt: fallback ? attempt : attempt + 1, id: id)
             }
         }).resume()
     }
