@@ -62,6 +62,35 @@ private enum DeskAPI {
 }
 
 @available(iOS 16.0, *)
+private struct ChannelMark: View {
+    let name: String
+    let size: CGFloat
+
+    private var style: (Color, String) {
+        switch name {
+        case "telegram": return (.cyan, "paperplane.fill")
+        case "email": return (.red, "envelope.fill")
+        case "whatsapp": return (.green, "phone.fill")
+        case "viber": return (.purple, "phone.bubble.fill")
+        case "linkedin": return (Color(red: 0.03, green: 0.4, blue: 0.76), "")
+        case "datovka": return (.indigo, "building.columns.fill")
+        default: return (.blue, "square.grid.2x2.fill")
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Circle().fill(style.0.gradient)
+            if name == "linkedin" {
+                Text("in").font(.system(size: size * 0.62, weight: .heavy))
+            } else {
+                Image(systemName: style.1).font(.system(size: size * 0.47, weight: .semibold))
+            }
+        }.frame(width: size, height: size).foregroundStyle(.white).accessibilityHidden(true)
+    }
+}
+
+@available(iOS 16.0, *)
 private struct DeskPortrait: View {
     let row: InboxPage.Row
     @State private var image: UIImage?
@@ -84,6 +113,9 @@ struct DeskMessages: View {
     @State private var loadedChannel = ""
     @State private var history: History?
     @State private var search = ""
+    @State private var unread = false
+    @State private var searching = false
+    @FocusState private var focused: Bool
     @State private var failed = false
     @State private var revision = UUID()
     @State private var generation = UUID()
@@ -120,17 +152,33 @@ struct DeskMessages: View {
                     Button("Reply") { full(DeskThread.destination(key)) }
                 }.padding(.horizontal).frame(minHeight: 46)
             } else {
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Filter recent conversations", text: $search)
-                    Button { full(DeskThread.home) } label: { Image(systemName: "square.and.pencil").padding(6) }.accessibilityLabel("Open full Messages")
-                }.padding(.horizontal, 12).frame(minHeight: 42).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal, 12)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        chip("", "All")
-                        ForEach(page?.channels ?? [], id: \.name) { item in chip(item.name, item.title) }
-                    }.padding(.horizontal, 12).padding(.vertical, 9)
-                }.fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 0) {
+                    if searching {
+                        TextField("Filter recent conversations", text: $search)
+                            .focused($focused).padding(.leading, 14)
+                            .submitLabel(.search)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 4) {
+                                chip("", "All")
+                                ForEach(page?.channels ?? [], id: \.name) { item in chip(item.name, item.title) }
+                            }.padding(.horizontal, 8)
+                        }.fixedSize(horizontal: false, vertical: true)
+                    }
+                    Menu {
+                        Button { searching = true; focused = true } label: { Label("Search", systemImage: "magnifyingglass") }
+                        Button { unread.toggle() } label: { Label(unread ? "Show all" : "Unread only", systemImage: "envelope.badge") }
+                        Button { full(DeskThread.home) } label: { Label("Full Messages", systemImage: "square.and.pencil") }
+                    } label: {
+                        Image(systemName: searching ? "xmark.circle.fill" : unread ? "envelope.badge" : "magnifyingglass")
+                            .font(.body.bold()).frame(width: 44, height: 44)
+                    } primaryAction: {
+                        if unread && !searching { unread = false; return }
+                        searching.toggle()
+                        if !searching { search = "" }
+                        focused = searching
+                    }.accessibilityLabel("Search and filters")
+                }.frame(height: 56).padding(.trailing, 6)
             }
             Divider()
             if failed {
@@ -157,11 +205,17 @@ struct DeskMessages: View {
     }
 
     private func chip(_ id: String, _ title: String) -> some View {
-        Button { channel = id } label: {
-            Text(title).font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 8)
-                .foregroundColor(channel == id ? .white : .primary)
-                .background(channel == id ? Color.accentColor : Color(uiColor: .secondarySystemBackground), in: Capsule())
-        }.accessibilityAddTraits(channel == id ? .isSelected : [])
+        let active = channel == id
+        return Menu {
+            Button { channel = id; unread = false } label: { Label(title, systemImage: "bubble.left.and.bubble.right") }
+            Button { channel = id; unread = true } label: { Label("Unread only", systemImage: "envelope.badge") }
+            Button { full(DeskThread.home) } label: { Label("Full Messages", systemImage: "square.and.pencil") }
+        } label: {
+            ChannelMark(name: id, size: 34)
+                .padding(3).overlay(Circle().stroke(active ? Color.accentColor : .clear, lineWidth: 2))
+                .frame(width: 44, height: 48).contentShape(Rectangle())
+        } primaryAction: { channel = id; unread = false }
+        .accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private static func stamp(_ milliseconds: Double) -> String {
@@ -178,20 +232,23 @@ struct DeskMessages: View {
     }
 
     private func rows(_ page: InboxPage) -> some View {
-        let visible = page.threads.filter { search.isEmpty || ($0.title + " " + $0.preview).localizedCaseInsensitiveContains(search) }
+        let visible = page.threads.filter { (!unread || $0.unread > 0) && (search.isEmpty || ($0.title + " " + $0.preview).localizedCaseInsensitiveContains(search)) }
         return List {
             if visible.isEmpty { Text("No matching conversations").foregroundStyle(.secondary) }
             ForEach(visible, id: \.key) { row in
                 Button { key = row.key } label: {
                     HStack(spacing: 12) {
-                        DeskPortrait(row: row)
+                        DeskPortrait(row: row).overlay(alignment: .bottomTrailing) {
+                            ChannelMark(name: row.channel, size: 20)
+                                .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
+                                .offset(x: 2, y: 1)
+                        }
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
                                 Text(row.title).font(.headline).lineLimit(1)
                                 Spacer()
                                 Text(Self.stamp(row.last)).font(.caption).foregroundStyle(.secondary).fixedSize()
                             }
-                            Text(page.channels.first { $0.name == row.channel }?.title ?? row.channel).font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
                             HStack {
                                 Text(Self.preview(row.preview)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                                 Spacer(minLength: 0)
@@ -202,6 +259,12 @@ struct DeskMessages: View {
                         }
                     }.padding(.vertical, 3).contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                .accessibilityHint(page.channels.first { $0.name == row.channel }?.title ?? row.channel)
+                .contextMenu {
+                    Button { key = row.key } label: { Label("Open", systemImage: "bubble.left") }
+                    Button { full(DeskThread.destination(row.key)) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                    Button { channel = row.channel } label: { Label(page.channels.first { $0.name == row.channel }?.title ?? row.channel, systemImage: "line.3.horizontal.decrease.circle") }
+                }
             }
         }.listStyle(.plain).refreshable { await reload() }
     }

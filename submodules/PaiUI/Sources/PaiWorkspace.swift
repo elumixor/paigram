@@ -12,7 +12,7 @@ public final class PaiWorkspace: PaiHostedController {
     public init(context: AccountContext, navigation: NavigationController) {
         super.init(context: context)
         self.navigationPresentation = .default
-        self.tabBarItem = UITabBarItem(title: "Desk", image: UIImage(systemName: "square.grid.2x2"), selectedImage: UIImage(systemName: "square.grid.2x2.fill"))
+        self.tabBarItem = UITabBarItem(title: "Inbox", image: UIImage(systemName: "tray"), selectedImage: UIImage(systemName: "tray.fill"))
         self.host(WorkspaceView(model: model, chat: { [weak navigation] agents, spot in
             guard let navigation else { return }
             PaiGroupChat.open(context: context, navigationController: navigation, agents: agents, spot: spot)
@@ -104,17 +104,21 @@ private struct WorkspaceView: View {
     @State private var agents = [PaiAgent]()
     @State private var needs = [PaiNeed]()
     @State private var team = [PaiGlance.Member]()
-    @State private var plans = false
+    @State private var expanded = Set<String>()
+    @State private var collapsed = Set<String>()
+    @State private var requestFilter: String?
+    @State private var expandedRequests = Set<String>()
     @State private var signedIn = PaiAuth.isSignedIn
     @State private var filter = ""
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Workspace", selection: $model.section) {
-                Text("Messages").tag(WorkspaceModel.Section.messages)
-                Text("Agents").tag(WorkspaceModel.Section.agents)
-                Text(needs.isEmpty ? "Requests" : "Requests · \(needs.count)").tag(WorkspaceModel.Section.requests)
-            }.pickerStyle(.segmented).padding(10)
+            HStack(spacing: 4) {
+                section(.messages, "Messages", "bubble.left.and.bubble.right.fill")
+                section(.agents, "Agents", "person.2.fill")
+                section(.requests, "Requests", "checklist")
+            }.padding(4).background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+                .padding(.horizontal, 12).padding(.vertical, 6)
             if model.section == .messages {
                 if signedIn && !model.full {
                     DeskMessages(key: $model.key, channel: $model.channel) { target in
@@ -153,6 +157,31 @@ private struct WorkspaceView: View {
         .onChange(of: model.section) { _ in sync() }
     }
 
+    private func section(_ value: WorkspaceModel.Section, _ title: String, _ symbol: String) -> some View {
+        let active = model.section == value
+        return Button {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                if active && value == .messages { model.key = nil; model.full = false }
+                if value == .requests { requestFilter = nil }
+                model.section = value
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: symbol)
+                if active { Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7) }
+                if value == .requests && !needs.isEmpty {
+                    Text(String(needs.count)).font(.caption.bold()).foregroundStyle(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 2).background(Color.orange, in: Capsule())
+                }
+            }.foregroundColor(active ? .white : .secondary)
+            .frame(minWidth: 54, maxWidth: active ? .infinity : nil, minHeight: 44)
+            .background(active ? Color.accentColor : Color.clear, in: Capsule())
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(title)
+        .accessibilityValue(value == .requests ? String(needs.count) : "")
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
     private func sync() {
         signedIn = PaiAuth.isSignedIn
         agents = signedIn ? PaiChat.treeOrder().filter { !$0.isClosed } : []
@@ -175,44 +204,45 @@ private struct WorkspaceView: View {
         return CGFloat(seen.count - 1) * 14
     }
 
+    private func visible(_ agent: PaiAgent) -> Bool {
+        if !filter.isEmpty { return agent.name.localizedCaseInsensitiveContains(filter) }
+        var parent = agent.parent
+        var seen = Set([agent.slug])
+        while let slug = parent, seen.insert(slug).inserted {
+            if collapsed.contains(slug) { return false }
+            parent = agents.first { $0.slug == slug }?.parent
+        }
+        return true
+    }
+
+    private func togglePlan(_ slug: String) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if !expanded.insert(slug).inserted { expanded.remove(slug) }
+        }
+    }
+
+    private func requests(_ slug: String?) {
+        requestFilter = slug
+        model.section = .requests
+    }
+
     private var agentList: some View {
         List {
             HStack {
-                Button("Team chat") { chat([], nil) }
-                Spacer()
-                Picker("View", selection: $plans) {
-                    Text("Tree").tag(false)
-                    Text("Plans").tag(true)
-                }.pickerStyle(.segmented).frame(maxWidth: 170)
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Find an agent", text: $filter)
+                Button { chat([], nil) } label: {
+                    Image(systemName: "bubble.left.and.bubble.right").frame(width: 44, height: 44)
+                }.accessibilityLabel("Team chat")
+                Menu {
+                    Button { expanded = Set(agents.map(\.slug)); collapsed = [] } label: { Label("Expand all plans", systemImage: "list.bullet.indent") }
+                    Button { expanded = [] } label: { Label("Fold plans", systemImage: "list.bullet") }
+                    Button { collapsed = [] } label: { Label("Show full tree", systemImage: "point.3.connected.trianglepath.dotted") }
+                } label: { Image(systemName: "ellipsis.circle").frame(width: 40, height: 44) }.accessibilityLabel("Team options")
             }.buttonStyle(.borderless)
-            TextField("Find an agent", text: $filter)
             if agents.isEmpty { Text("No agents loaded. Pull to refresh.").foregroundStyle(.secondary) }
-            ForEach(agents.filter { filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) }) { agent in
-                let member = team.first { $0.slug == agent.slug }
-                let pending = needs.filter { $0.agent == agent.slug }.count
-                VStack(alignment: .leading, spacing: 10) {
-                    Button { chat([agent.slug], nil) } label: {
-                        HStack {
-                            AgentFace(who: .of(agent), size: 40)
-                            VStack(alignment: .leading) {
-                                Text(agent.name).font(.headline)
-                                Text([agent.role, agent.status].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if pending > 0 { Text("\(pending)").font(.caption.bold()).foregroundStyle(.orange).accessibilityLabel("\(pending) requests") }
-                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    if plans {
-                        if let goal = member?.doing ?? agent.goal { Text(goal).font(.subheadline) }
-                        if let steps = member?.steps, !steps.isEmpty {
-                            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                                Label(step.text, systemImage: step.state == "done" ? "checkmark.circle.fill" : step.state == "now" ? "circle.inset.filled" : "circle")
-                                    .font(.subheadline).foregroundColor(step.state == "now" ? .accentColor : .secondary)
-                            }
-                        } else { Text("No saved steps").font(.caption).foregroundStyle(.secondary) }
-                    }
-                }.padding(.leading, plans || !filter.isEmpty ? 0 : depth(agent))
+            ForEach(agents.filter(visible)) { agent in
+                agentRow(agent)
             }
         }.listStyle(.plain).refreshable {
             PaiHost.store.refreshAgents()
@@ -220,36 +250,143 @@ private struct WorkspaceView: View {
         }
     }
 
-    private var requestList: some View {
-        List {
-            if needs.contains(where: { $0.isApproval }) {
-                Button("Review approvals", action: approvals)
+    private func agentRow(_ agent: PaiAgent) -> some View {
+        let slug = agent.slug
+        let member = team.first { $0.slug == slug }
+        let pending = needs.filter { $0.agent == slug }.count
+        let open = expanded.contains(slug)
+        let branch = agents.contains { $0.parent == slug && $0.slug != slug }
+        let steps = member?.steps ?? []
+        let done = steps.filter { $0.state == "done" }.count
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                if branch && filter.isEmpty {
+                    Button {
+                        withAnimation { if !collapsed.insert(slug).inserted { collapsed.remove(slug) } }
+                    } label: {
+                        Image(systemName: collapsed.contains(slug) ? "chevron.right" : "chevron.down")
+                            .font(.caption.bold()).frame(width: 26, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel(collapsed.contains(slug) ? "Show team" : "Hide team")
+                } else if !agent.isPai && filter.isEmpty {
+                    Image(systemName: "arrow.turn.down.right").font(.caption).foregroundStyle(.tertiary).frame(width: 18)
+                }
+                Button { chat([slug], nil) } label: {
+                    HStack(spacing: 10) {
+                        AgentFace(who: .of(agent), size: 46).overlay(alignment: .bottomTrailing) {
+                            Circle().fill(agent.isReportedBusy ? Color.green : Color.gray)
+                                .frame(width: 12, height: 12).overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(agent.name).font(.headline)
+                            Text(agent.role ?? agent.goal ?? "").lineLimit(1).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }.contentShape(Rectangle())
+                }.accessibilityValue(agent.status ?? "")
+                if pending > 0 {
+                    Button { requests(slug) } label: {
+                        Text("\(pending)").font(.caption.bold()).foregroundStyle(.orange).frame(width: 26, height: 26)
+                            .background(Color.orange.opacity(0.17), in: Circle()).frame(height: 44)
+                    }.accessibilityLabel("\(pending) requests from \(agent.name)")
+                }
+                Button { togglePlan(slug) } label: {
+                    ZStack {
+                        Circle().stroke(Color.secondary.opacity(0.2), lineWidth: 3)
+                        if !steps.isEmpty {
+                            Circle().trim(from: 0, to: CGFloat(done) / CGFloat(steps.count))
+                                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+                        }
+                        Image(systemName: open ? "chevron.up" : "list.bullet").font(.caption.bold())
+                    }.frame(width: 32, height: 32).frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel(open ? "Hide plan" : "Show plan")
+            }.buttonStyle(.plain)
+            .contextMenu {
+                Button { chat([slug], nil) } label: { Label("Message \(agent.name)", systemImage: "bubble.left") }
+                Button { togglePlan(slug) } label: { Label(open ? "Hide plan" : "Show plan", systemImage: "list.bullet") }
+                if pending > 0 { Button { requests(slug) } label: { Label("Requests (\(pending))", systemImage: "checklist") } }
+                if branch {
+                    Button { if !collapsed.insert(slug).inserted { collapsed.remove(slug) } } label: {
+                        Label(collapsed.contains(slug) ? "Show team" : "Hide team", systemImage: "person.2")
+                    }
+                }
             }
-            if needs.isEmpty { Text(PaiChat.needsKnown ? "No pending requests" : "Waiting for Pai…") }
-            ForEach(needs) { need in
+            if open {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let goal = member?.doing ?? agent.goal { Text(goal).font(.subheadline.bold()) }
+                    if steps.isEmpty { Text("No saved steps").font(.caption).foregroundStyle(.secondary) }
+                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                        Label(step.text, systemImage: step.state == "done" ? "checkmark.circle.fill" : step.state == "now" ? "circle.inset.filled" : "circle")
+                            .font(.subheadline).foregroundColor(step.state == "now" ? .accentColor : .secondary)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+            }
+        }.padding(.leading, filter.isEmpty ? depth(agent) : 0)
+    }
+
+    private func openRequest(_ need: PaiNeed) {
+        if need.isApproval { approvals(); return }
+        let spot = need.askId.map(PaiLink.Spot.ask) ?? need.draftId.map(PaiLink.Spot.draft) ?? need.messageId.map(PaiLink.Spot.message)
+        chat(need.agent.map { [$0] } ?? [], spot)
+    }
+
+    private var requestList: some View {
+        let visible = needs.filter { requestFilter == nil || $0.agent == requestFilter }
+        return List {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    Button { requests(nil) } label: {
+                        Image(systemName: "square.grid.2x2.fill").frame(width: 42, height: 42)
+                            .background(Color.accentColor.opacity(0.15), in: Circle())
+                    }.accessibilityLabel("All requests")
+                    ForEach(agents.filter { agent in needs.contains { $0.agent == agent.slug } }) { agent in
+                        Button { requests(requestFilter == agent.slug ? nil : agent.slug) } label: {
+                            AgentFace(who: .of(agent), size: 42).padding(3).overlay(Circle().stroke(requestFilter == agent.slug ? Color.accentColor : .clear, lineWidth: 2))
+                        }.accessibilityLabel(agent.name)
+                    }
+                }.padding(.vertical, 2)
+            }.buttonStyle(.borderless)
+            if needs.contains(where: { $0.isApproval }) {
+                Button(action: approvals) { Label("Review approvals", systemImage: "key.fill") }
+            }
+            if visible.isEmpty { Text(PaiChat.needsKnown ? "No pending requests" : "Waiting for Pai…") }
+            ForEach(visible) { need in
                 if need.kind == "question" && !need.hasRow {
                     DeskAnswer(need: need)
                 } else {
-                    Button {
-                        if need.isApproval { approvals(); return }
-                        let spot = need.askId.map(PaiLink.Spot.ask) ?? need.draftId.map(PaiLink.Spot.draft) ?? need.messageId.map(PaiLink.Spot.message)
-                        chat(need.agent.map { [$0] } ?? [], spot)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                if let slug = need.agent { AgentFace(who: .of(slug), size: 32) }
-                                Text(need.from).font(.headline)
-                                Spacer()
-                                Text(need.kind.capitalized).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Text(need.question).foregroundColor(.primary).lineLimit(4)
-                            Label(need.isApproval ? "Review" : "Open request", systemImage: "arrow.right.circle").font(.caption)
+                    let expanded = expandedRequests.contains(need.id)
+                    HStack(alignment: .top) {
+                        Button { openRequest(need) } label: {
+                            HStack(alignment: .top, spacing: 12) {
+                                if let slug = need.agent { AgentFace(who: .of(slug), size: 38) }
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(need.from).font(.headline)
+                                        Image(systemName: need.isApproval ? "key.fill" : need.draftId != nil ? "doc.text" : need.question.hasPrefix("$") ? "terminal" : "questionmark.bubble")
+                                            .foregroundStyle(.orange).font(.caption)
+                                    }
+                                    Text(need.question).lineLimit(expanded ? nil : 2).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                            }.contentShape(Rectangle())
+                        }
+                        Button {
+                            withAnimation { if !expandedRequests.insert(need.id).inserted { expandedRequests.remove(need.id) } }
+                        } label: { Image(systemName: expanded ? "chevron.up" : "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                        .accessibilityLabel(expanded ? "Collapse" : "Read full request")
+                    }.buttonStyle(.plain).padding(.vertical, 5)
+                    .contextMenu {
+                        Button { openRequest(need) } label: { Label("Open request", systemImage: "arrow.up.right") }
+                        if let slug = need.agent {
+                            Button { requests(slug) } label: { Label("Only \(need.from)", systemImage: "line.3.horizontal.decrease.circle") }
+                            Button { chat([slug], nil) } label: { Label("Message \(need.from)", systemImage: "bubble.left") }
                         }
                     }
                 }
             }
         }.listStyle(.plain).refreshable { PaiHost.store.refreshNeeds() }
     }
+
 }
 
 @available(iOS 16.0, *)
