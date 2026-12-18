@@ -269,6 +269,22 @@ struct DeskMessages: View {
         }.listStyle(.plain).refreshable { await reload() }
     }
 
+    @ViewBuilder private func messageBody(_ message: History.Message) -> some View {
+        if message.subject.isEmpty {
+            Text(message.text).textSelection(.enabled)
+        } else {
+            let readable = message.text
+                .replacingOccurrences(of: #"\[([^\]]+)\]\(https?://[^)\s]+\)"#, with: "$1", options: .regularExpression)
+                .replacingOccurrences(of: #"https?://([^/\s]+)/[^\s]{70,}"#, with: "$1/…", options: .regularExpression)
+            Text(readable).textSelection(.enabled)
+            if readable != message.text {
+                DisclosureGroup("Original text") {
+                    Text(message.text).font(.footnote).textSelection(.enabled)
+                }.font(.caption)
+            }
+        }
+    }
+
     private func transcript(_ history: History) -> some View {
         ScrollViewReader { reader in
             ScrollView {
@@ -279,7 +295,7 @@ struct DeskMessages: View {
                         VStack(alignment: .leading, spacing: 4) {
                             if !own { Text(message.fromName).font(.caption.bold()).foregroundStyle(Color.accentColor) }
                             if !message.subject.isEmpty { Text(message.subject).font(.headline) }
-                            Text(message.text).textSelection(.enabled)
+                            messageBody(message)
                             ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
                                 Label(part.kind.capitalized, systemImage: "paperclip").font(.caption)
                             }
@@ -289,7 +305,7 @@ struct DeskMessages: View {
                     }
                 }.padding(12)
             }.refreshable { await reload() }
-            .onAppear { if let last = history.messages.last { reader.scrollTo(last.id, anchor: .bottom) } }
+            .onAppear { if let last = history.messages.last { reader.scrollTo(last.id, anchor: last.subject.isEmpty ? .bottom : .top) } }
         }
     }
 }
