@@ -4,19 +4,23 @@ import SwiftSignalKit
 import TelegramCore
 
 /// The app's half of the agents' identities (TelegramCore holds the rest): the agents pai lists become peers with
-/// their portraits, for their profiles, and the group chat becomes the Pai row of the chat list (`PaiGroupEntry`).
+/// their portraits for use in agent profiles.
 /// Attaching also starts pai's event stream (`PaiHost.store`), which keeps the agent list fresh, at launch and on every
 /// sign-in.
 public enum PaiAgentPeers {
     private static var engine: TelegramEngine?
     private static let updateDisposable = MetaDisposable()
-    private static let rowDisposable = MetaDisposable()
     private static var observers: [NSObjectProtocol] = []
     private static var loadingAvatars = Set<String>()
 
     /// The account whose agents these are.
     public static func attach(engine: TelegramEngine?) {
         self.engine = engine
+        // Migrate each account on attachment. This only drops the local summary in the
+        // Box namespace. Team history and drafts live in Pai. Finish even on account switch.
+        if let engine {
+            let _ = engine.paiAgents.updateGroupRow(nil).startStandalone()
+        }
         if self.observers.isEmpty {
             self.observers = [
                 NotificationCenter.default.addObserver(forName: PaiChat.agentsChanged, object: nil, queue: .main, using: { _ in
@@ -24,10 +28,6 @@ public enum PaiAgentPeers {
                 }),
                 NotificationCenter.default.addObserver(forName: PaiAuth.didChange, object: nil, queue: .main, using: { _ in
                     self.follow()
-                    self.pushRow()
-                }),
-                NotificationCenter.default.addObserver(forName: PaiGroupEntry.changed, object: nil, queue: .main, using: { _ in
-                    self.pushRow()
                 }),
             ]
         }
@@ -55,20 +55,10 @@ public enum PaiAgentPeers {
         let agents = PaiChat.agents.map { agent -> PaiAgentInfo in
             PaiAgentInfo(slug: agent.slug, name: agent.name, role: agent.role, avatar: self.stored(agent.avatar, engine: engine), parent: agent.parent, closed: agent.isClosed || agent.status == "done")
         }
-        self.pushRow()
         guard !agents.isEmpty else {
             return
         }
         self.updateDisposable.set(engine.paiAgents.update(agents: agents).start())
-    }
-
-    /// The Pai row of the chat list, with pai's own portrait.
-    private static func pushRow() {
-        guard let engine = self.engine else {
-            return
-        }
-        let row = PaiGroupEntry.row(avatar: self.stored(PaiChat.agent(PaiChat.rootSlug)?.avatar, engine: engine))
-        self.rowDisposable.set(engine.paiAgents.updateGroupRow(row).start())
     }
 
     /// A portrait's address once it is stored for a peer; until then the peer shows its initials while it downloads.

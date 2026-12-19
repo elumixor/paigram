@@ -8,7 +8,7 @@ import TelegramCore
 import UIKit
 import WallpaperBackgroundNode
 
-/// The group chat with every agent: pushed from the chat list's Pai row, an agent's profile, a widget, a push or a pai
+/// The group chat with every agent: pushed from Agents, an agent's profile, a widget, a push or a pai
 /// link. One per navigation stack.
 public enum PaiGroupChat {
     /// The group chat on screen, asked whether it shows an agent's rows. Main thread only.

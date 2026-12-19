@@ -695,7 +695,8 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
         if let peerId = peerId, state.pendingRemovalItemIds.contains(ChatListNodeState.ItemId(peerId: peerId, threadId: threadId)) {
             continue loop
         }
-        // Paigram: the retired pai bot's chat gave its place to the Pai row (`paiGroupPeerId`).
+        // Suppress stale local previews while the account migration is running.
+        if entry.renderedPeer.peerId.isPaiGroup { continue loop }
         if case let .user(user)? = entry.renderedPeer.peer, user.addressName == retiredPaiBotUsername {
             continue loop
         }

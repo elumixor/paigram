@@ -4,7 +4,7 @@ import UIKit
 
 /// His group-chat messages on their way, kept for the app's lifetime (`PaiStore.outbox`), so a send outlives the screen
 /// it was written on: drawn at once in every group chat, gone once his row arrives (the box's answer or the stream);
-/// refused, it keeps its words and attachments for Retry, and the Pai row says it was not sent (`PaiGroupEntry.unsent`).
+/// refused, it keeps its words and attachments for Retry.
 /// A send goes on in the background for as long as iOS gives it.
 @available(iOS 16.0, *)
 @MainActor
@@ -19,9 +19,7 @@ final class PaiOutbox {
         var failed: String?
     }
 
-    @Published private(set) var messages: [Message] = [] {
-        didSet { PaiGroupEntry.unsent = messages.filter { $0.failed != nil }.count }
-    }
+    @Published private(set) var messages: [Message] = []
     /// His row as the box answered a send, for the group chats on screen to show before the stream brings it.
     let delivered = PassthroughSubject<PaiLogMessage, Never>()
     private let client: PaiClient

@@ -2119,8 +2119,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 strongSelf.presentInGlobalOverlay(contextController)
             } else {
                 let contextContentSource: ContextContentSource
-                // Paigram: the Pai row's chat is no Telegram chat to preview: its menu shows over the row itself.
-                if peer.id.namespace == Namespaces.Peer.SecretChat || peer.id.isPaiGroup, let node = node.subnodes?.first as? ContextExtractedContentContainingNode {
+                if peer.id.namespace == Namespaces.Peer.SecretChat, let node = node.subnodes?.first as? ContextExtractedContentContainingNode {
                     contextContentSource = .extracted(ChatListHeaderBarContextExtractedContentSource(controller: strongSelf, sourceNode: node, sourceView: nil, keepInPlace: false))
                 } else {
                     var subject: ChatControllerSubject?

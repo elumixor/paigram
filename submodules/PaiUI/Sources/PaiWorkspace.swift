@@ -182,6 +182,7 @@ private struct WorkspaceView: View {
     let chat: ([String], PaiLink.Spot?) -> Void
     let approvals: () -> Void
     let settings: () -> Void
+    @State private var failedSends = 0
     @State private var agents = [PaiAgent]()
     @State private var needs = [PaiNeed]()
     @State private var team = [PaiGlance.Member]()
@@ -240,6 +241,9 @@ private struct WorkspaceView: View {
         }
         .padding(.bottom, insets.bottom)
         .onAppear { sync(); readPlans() }
+        .onReceive(PaiHost.store.outbox.$messages) { messages in
+            failedSends = messages.filter { $0.failed != nil }.count
+        }
         .onReceive(NotificationCenter.default.publisher(for: PaiChat.agentsChanged)) { _ in sync() }
         .onReceive(NotificationCenter.default.publisher(for: PaiChat.needsChanged)) { _ in sync() }
         .onReceive(NotificationCenter.default.publisher(for: PaiGlanceSync.updated)) { _ in readPlans() }
@@ -307,7 +311,14 @@ private struct WorkspaceView: View {
                 TextField("Find an agent", text: $filter).focused($agentFocused)
                 Button { chat([], nil) } label: {
                     Image(systemName: "bubble.left.and.bubble.right").frame(width: 44, height: 44)
+                        .overlay(alignment: .topTrailing) {
+                            if failedSends > 0 {
+                                Image(systemName: "exclamationmark.circle.fill").font(.caption.bold())
+                                    .foregroundStyle(.white, .red).padding(2)
+                            }
+                        }
                 }.accessibilityLabel("Team chat")
+                 .accessibilityValue(failedSends == 0 ? "" : "\(failedSends) unsent")
                 Menu {
                     Button { expanded = Set(agents.map(\.slug)); collapsed = [] } label: { Label("Expand all plans", systemImage: "list.bullet.indent") }
                     Button { expanded = [] } label: { Label("Fold plans", systemImage: "list.bullet") }

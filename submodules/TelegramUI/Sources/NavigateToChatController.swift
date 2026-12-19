@@ -27,10 +27,16 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
        let root = params.navigationController as? TelegramRootController,
        let url = URL(string: peer.id.isEmail ? "paigram://messages?channel=email" : "paigram://messages?channel=whatsapp"),
        root.openDesk(url) { return }
-    // The Pai row opens the group chat; an agent's peer is only its profile: its chat is the group chat filtered to it.
-    if case let .peer(peer) = params.chatLocation, peer.id.isPaiGroup || PaiAgentList.slug(peerId: peer.id) != nil {
+    // A stale local shortcut can survive in recents after the Pai row is retired.
+    if case let .peer(peer) = params.chatLocation, peer.id.isPaiGroup {
+        if let root = params.navigationController as? TelegramRootController, let url = URL(string: "paigram://agents") {
+            _ = root.openDesk(url)
+        }
+        return
+    }
+    if case let .peer(peer) = params.chatLocation, let slug = PaiAgentList.slug(peerId: peer.id) {
         if #available(iOS 16.0, *) {
-            PaiGroupChat.open(context: params.context, navigationController: params.navigationController, agents: PaiAgentList.slug(peerId: peer.id).map { [$0] } ?? [])
+            PaiGroupChat.open(context: params.context, navigationController: params.navigationController, agents: [slug])
         }
         return
     }

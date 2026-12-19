@@ -11,7 +11,7 @@ public enum PaiHost {
 }
 
 /// pai's live state, kept current from the one global event stream: the threads (counted in settings), the agents,
-/// what waits on him, the drafts, the usage, the group chat's last row (`PaiGroupEntry.line`) and his group messages on
+/// what waits on him, the drafts, the usage and his group messages on
 /// their way (`outbox`), which outlive the screen they were sent from. Each connection's
 /// `hello` fetches all of it afresh, so nothing missed while the stream was down stays stale. Every event is handed
 /// on through `events`, so a screen that follows more (the group chat) needs no second stream.
@@ -114,9 +114,6 @@ public final class PaiStore: ObservableObject {
         refreshNeeds()
         refreshDrafts()
         Task { [client] in
-            if let newest = try? await client.groupMessages(agents: [], limit: 1).last { PaiGroupEntry.line = newest }
-        }
-        Task { [client] in
             if let usage = try? await client.usage() {
                 PaiPerf.mark("load.usage")
                 PaiChat.usage = usage
@@ -163,7 +160,6 @@ public final class PaiStore: ObservableObject {
         // finished anywhere — by him, by an agent, in conversation — has to take its card away.
         if event.kind == "message.new" || event.kind == "session.question" || event.kind == "session.answer" || event.kind.hasPrefix("ask.") || event.kind.hasPrefix("task.") { refreshNeeds() }
         if event.kind == "message.new", let row = try? event.payload.decode(PaiLogMessage.self), row.from == "user" || row.to == "user" {
-            PaiGroupEntry.line = row
             outbox.arrived(row)
         }
         if Self.refreshingKinds.contains(event.kind) { refresh() }
