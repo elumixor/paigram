@@ -107,6 +107,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     @available(iOS 16.0, *)
     public func installWorkspace(_ workspace: PaiWorkspace) {
         scopeController = workspace
+        workspace.openTelegram = { [weak self] in self?.selectTab(id: .all) }
         workspace.changed = { [weak self] in
             guard let self, self.isNodeLoaded, let layout = self.validLayout else { return }
             self.updateLayout(layout: layout, transition: .immediate)
@@ -451,7 +452,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }
         self.scrollToTopWithTabBar = { [weak self] in
             if #available(iOS 16.0, *), let self, self.showingScope, let workspace = self.paiWorkspace {
-                if workspace.showingDetail { workspace.goBack() } else { self.showTelegram() }
+                if workspace.showingDetail { workspace.goBack() } else { workspace.returnToTop() }
                 return
             }
             guard let strongSelf = self else {
@@ -2936,7 +2937,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         if #available(iOS 16.0, *), showingScope, let workspace = paiWorkspace {
             var buttons: [AnyComponentWithIdentity<NavigationButtonComponentEnvironment>] = []
             let detail = workspace.showingDetail
-            if !["agents", "requests"].contains(workspace.selected) {
+            if workspace.canCompose {
                 buttons.append(AnyComponentWithIdentity(id: "scopeCompose", component: AnyComponent(NavigationButtonComponent(
                     content: .icon(imageName: "Chat List/ComposeIcon"), pressed: { [weak workspace] _ in workspace?.compose() }
                 ))))

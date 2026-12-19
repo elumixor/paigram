@@ -329,6 +329,8 @@ public final class HorizontalTabsComponent: Component {
             
             self.selectedScrollView = UIView()
             self.selectedScrollView.clipsToBounds = true
+            // The lens duplicates the regular tabs solely for drawing the selected tint.
+            self.selectedScrollView.accessibilityElementsHidden = true
             
             super.init(frame: frame)
             
@@ -1065,6 +1067,12 @@ private final class ItemComponent: Component {
             }
         }
         
+        override func accessibilityActivate() -> Bool {
+            guard isAccessibilityElement, let component, component.editing == nil else { return super.accessibilityActivate() }
+            component.tab.action()
+            return true
+        }
+
         @objc private func deleteButtonPressed() {
             self.component?.tab.deleteAction?()
         }
@@ -1253,6 +1261,15 @@ private final class ItemComponent: Component {
                 titleView.bounds = CGRect(origin: CGPoint(), size: titleFrame.size)
             }
             
+            // Give custom icon tabs the whole control as their accessibility frame.
+            if let customView = self.customContent?.view, customView.isAccessibilityElement, let label = customView.accessibilityLabel {
+                self.isAccessibilityElement = true
+                self.accessibilityLabel = label
+                self.accessibilityTraits = customView.accessibilityTraits
+                self.accessibilityValue = component.tab.badge?.title
+            } else {
+                self.isAccessibilityElement = false
+            }
             if let customView = self.customContent?.view, let customContentSize {
                 let customFrame = CGRect(origin: CGPoint(x: sideInset, y: floorToScreenPixels((size.height - customContentSize.height) * 0.5)), size: customContentSize)
                 if customView.superview == nil {

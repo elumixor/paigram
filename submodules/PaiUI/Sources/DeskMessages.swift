@@ -108,6 +108,7 @@ private struct DeskPortrait: View {
 struct DeskMessages: View {
     @Binding var key: String?
     @Binding var channel: String
+    let openTelegram: () -> Void
     @Binding var unread: Bool
     @Binding var searching: Bool
     let subject: (String) -> Void
@@ -229,11 +230,15 @@ struct DeskMessages: View {
                         }
                     }.padding(.vertical, 3).contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                .id(row.key == visible.first?.key ? "scope-start" : row.key)
                 .accessibilityHint(page.channels.first { $0.name == row.channel }?.title ?? row.channel)
                 .contextMenu {
                     Button { key = row.key } label: { Label("Open", systemImage: "bubble.left") }
                     Button { full(DeskThread.destination(row.key)) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                    Button { channel = row.channel; unread = false } label: { Label(page.channels.first { $0.name == row.channel }?.title ?? row.channel, systemImage: "line.3.horizontal.decrease.circle") }
+                    Button {
+                        if row.channel == "telegram" { openTelegram() }
+                        else { channel = row.channel; unread = false }
+                    } label: { Label(page.channels.first { $0.name == row.channel }?.title ?? row.channel, systemImage: "line.3.horizontal.decrease.circle") }
                 }
             }
         }.listStyle(.plain).refreshable { await reload() }

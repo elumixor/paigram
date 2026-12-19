@@ -11,7 +11,12 @@ public final class PaiWorkspace: PaiHostedController {
     public var changed: (() -> Void)?
     public var selected: String { model.selected }
     public var showingDetail: Bool { model.section == .messages && (model.key != nil || model.full) }
-    public var unreadOnly: Bool { model.unread }
+    public var canCompose: Bool { !model.full && PaiAuth.isSignedIn && model.section == .messages }
+    public var openTelegram: (() -> Void)? {
+        get { model.openTelegram }
+        set { model.openTelegram = newValue }
+    }
+    public func returnToTop() { model.scrollRequest = UUID() }
     public var channels: [(String, String)] { model.channels }
     public var scopeTitle: String {
         if model.section == .agents { return "Agents" }
@@ -43,6 +48,7 @@ public final class PaiWorkspace: PaiHostedController {
         model.searching.toggle()
     }
     public func compose() {
+        guard canCompose else { return }
         model.full = true
         model.load(model.key.map(DeskThread.destination) ?? DeskThread.home)
         changed?()
@@ -96,6 +102,8 @@ private final class WorkspaceModel: NSObject, ObservableObject, WKNavigationDele
     @Published var searching = false
     @Published var requestFilter: String?
     var notify: (() -> Void)?
+    var openTelegram: (() -> Void)?
+    @Published var scrollRequest = UUID()
     var channels = [("telegram","Telegram"), ("email","Email"), ("whatsapp","WhatsApp"), ("viber","Viber"), ("linkedin","LinkedIn"), ("datovka","Datovka")]
     var selected: String { section == .agents ? "agents" : section == .requests ? "requests" : channel }
     @Published var full = false
@@ -165,10 +173,18 @@ private struct WorkspaceView: View {
     @FocusState private var requestFocused: Bool
 
     var body: some View {
+        ScrollViewReader { reader in
+            content.onChange(of: model.scrollRequest) { _ in
+                withAnimation { reader.scrollTo("scope-start", anchor: .top) }
+            }
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             if model.section == .messages {
                 if signedIn && !model.full {
-                    DeskMessages(key: $model.key, channel: $model.channel, unread: $model.unread, searching: $model.searching, subject: { title in
+                    DeskMessages(key: $model.key, channel: $model.channel, openTelegram: { model.openTelegram?() }, unread: $model.unread, searching: $model.searching, subject: { title in
                         model.subject = title
                         model.notify?()
                     }, catalog: { channels in
@@ -275,7 +291,7 @@ private struct WorkspaceView: View {
                     Button { expanded = [] } label: { Label("Fold plans", systemImage: "list.bullet") }
                     Button { collapsed = [] } label: { Label("Show full tree", systemImage: "point.3.connected.trianglepath.dotted") }
                 } label: { Image(systemName: "ellipsis.circle").frame(width: 40, height: 44) }.accessibilityLabel("Team options")
-            }.buttonStyle(.borderless)
+            }.buttonStyle(.borderless).id("scope-start")
             if agents.isEmpty { Text("No agents loaded. Pull to refresh.").foregroundStyle(.secondary) }
             ForEach(agents.filter(visible)) { agent in
                 agentRow(agent)
@@ -289,7 +305,7 @@ private struct WorkspaceView: View {
     private func agentRow(_ agent: PaiAgent) -> some View {
         let slug = agent.slug
         let member = team.first { $0.slug == slug }
-        let pending = needs.filter { $0.agent == slug }.count
+        let pending = needs.filter { requestOwner($0) == slug }.count
         let open = expanded.contains(slug)
         let branch = agents.contains { $0.parent == slug && $0.slug != slug }
         let steps = member?.steps ?? []
@@ -361,9 +377,16 @@ private struct WorkspaceView: View {
         }.padding(.leading, filter.isEmpty ? depth(agent) : 0)
     }
 
+    // Older requests can carry a display name only. Match an unambiguous name for
+    // presentation, but never infer a routing or action target from it.
+    private func requestOwner(_ need: PaiNeed) -> String? {
+        if let slug = need.agent { return slug }
+        let matches = agents.filter { $0.name == need.from }
+        return matches.count == 1 ? matches.first?.slug : nil
+    }
+
     private func requestFace(_ need: PaiNeed) -> AgentFace.Who {
-        if let slug = need.agent { return .of(slug) }
-        if let sender = agents.first(where: { $0.name == need.from }) { return .of(sender) }
+        if let slug = requestOwner(need) { return .of(slug) }
         return .init(slug: need.from, name: need.from, avatar: nil)
     }
 
@@ -371,9 +394,9 @@ private struct WorkspaceView: View {
         guard text.hasPrefix("$") else { return text }
         let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         return lines.first { line in
-            line.count >= 6 && !line.hasPrefix("$") && !line.hasPrefix("set -") &&
+            line.count >= 6 && !line.contains("set -") && line.range(of: #"^[a-zA-Z_]+=|^[0-9a-f]{24}"#, options: .regularExpression) == nil && !line.hasPrefix("$") && !line.hasPrefix("set -") &&
                 !line.hasPrefix("umask ") && !line.hasPrefix("trap ") && !line.hasPrefix("tmp=") &&
-                !line.hasPrefix("echo ") && !line.hasPrefix("import ") && !line.hasPrefix("from ") && !line.contains("<<") && line.range(of: #"^[0-9a-f]{24}"#, options: .regularExpression) == nil
+                !line.hasPrefix("echo ") && !line.hasPrefix("import ") && !line.hasPrefix("from ") && !line.contains("<<")
         } ?? text
     }
 
@@ -385,7 +408,7 @@ private struct WorkspaceView: View {
 
     private var requestList: some View {
         let visible = needs.filter {
-            (model.requestFilter == nil || $0.agent == model.requestFilter) &&
+            (model.requestFilter == nil || requestOwner($0) == model.requestFilter) &&
             (requestSearch.isEmpty || ($0.from + " " + $0.question).localizedCaseInsensitiveContains(requestSearch))
         }
         return List {
@@ -399,14 +422,14 @@ private struct WorkspaceView: View {
                         Image(systemName: "square.grid.2x2.fill").frame(width: 42, height: 42)
                             .background(Color.accentColor.opacity(0.15), in: Circle())
                     }.accessibilityLabel("All requests")
-                    ForEach(agents.filter { agent in needs.contains { $0.agent == agent.slug } }) { agent in
+                    ForEach(agents.filter { agent in needs.contains { requestOwner($0) == agent.slug } }) { agent in
                         Button { requests(model.requestFilter == agent.slug ? nil : agent.slug) } label: {
                             AgentFace(who: .of(agent), size: 42).padding(3).overlay(Circle().stroke(model.requestFilter == agent.slug ? Color.accentColor : .clear, lineWidth: 2))
                         }.accessibilityLabel(agent.name).accessibilityAddTraits(model.requestFilter == agent.slug ? .isSelected : [])
                     }
                 }.padding(.vertical, 2)
-            }.buttonStyle(.borderless)
-            if needs.contains(where: { $0.isApproval }) {
+            }.buttonStyle(.borderless).id("scope-start")
+            if visible.contains(where: { $0.isApproval }) {
                 Button(action: approvals) { Label("Review approvals", systemImage: "key.fill") }
             }
             if visible.isEmpty { Text(!requestSearch.isEmpty ? "No matching requests" : PaiChat.needsKnown ? "No pending requests" : "Waiting for Pai…") }
@@ -440,8 +463,10 @@ private struct WorkspaceView: View {
                     }.buttonStyle(.plain).padding(.vertical, 5)
                     .contextMenu {
                         Button { openRequest(need) } label: { Label("Open request", systemImage: "arrow.up.right") }
-                        if let slug = need.agent {
+                        if let slug = requestOwner(need) {
                             Button { requests(slug) } label: { Label("Only \(need.from)", systemImage: "line.3.horizontal.decrease.circle") }
+                        }
+                        if let slug = need.agent {
                             Button { chat([slug], nil) } label: { Label("Message \(need.from)", systemImage: "bubble.left") }
                         }
                     }
