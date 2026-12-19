@@ -1710,12 +1710,12 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 strings: self.presentationData.strings,
                 statusBarHeight: layout.statusBarHeight ?? 0.0,
                 sideInset: layout.safeInsets.left,
-                search: external ? nil : ChatListNavigationBar.Search(isEnabled: true),
+                search: ChatListNavigationBar.Search(isEnabled: true),
                 activeSearch: self.isSearchDisplayControllerActive,
                 primaryContent: headerContent?.primaryContent,
                 secondaryContent: headerContent?.secondaryContent,
                 secondaryTransition: self.inlineStackContainerTransitionFraction,
-                storySubscriptions: external ? nil : effectiveStorySubscriptions,
+                storySubscriptions: external ? EngineStorySubscriptions(accountItem: nil, items: [], hasMoreToken: nil) : effectiveStorySubscriptions,
                 storiesIncludeHidden: self.location == .chatList(groupId: .archive),
                 uploadProgress: self.controller?.storyUploadProgress ?? [:],
                 headerPanels: navigationHeaderPanels,
@@ -1771,15 +1771,17 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             if #available(iOS 16.0, *), let workspace = self.controller?.paiWorkspace {
                 self.mainContainerNode.isHidden = external
                 if external {
+                    // Preserve the Telegram list's scroll origin under the hidden search field.
+                    let top = navigationBarSize.height - ChatListNavigationBar.searchScrollHeight
                     var child = layout
                     child.statusBarHeight = nil
                     child.intrinsicInsets.top = 0
                     child.safeInsets.top = 0
-                    child.size.height = max(0, layout.size.height - navigationBarSize.height)
+                    child.size.height = max(0, layout.size.height - top)
                     if workspace.view.superview == nil {
                         self.view.insertSubview(workspace.view, belowSubview: navigationBarComponentView)
                     }
-                    workspace.view.frame = CGRect(origin: CGPoint(x: 0, y: navigationBarSize.height), size: child.size)
+                    workspace.view.frame = CGRect(origin: CGPoint(x: 0, y: top), size: child.size)
                     workspace.containerLayoutUpdated(child, transition: .immediate)
                 } else if workspace.isNodeLoaded, workspace.view.superview != nil {
                     workspace.view.endEditing(true)
@@ -1826,7 +1828,9 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         
         var offset = resultingOffset
-        if self.isSearchDisplayControllerActive != nil || self.controller?.showingScope == true {
+        if self.controller?.showingScope == true {
+            offset = ChatListNavigationBar.searchScrollHeight
+        } else if self.isSearchDisplayControllerActive != nil {
             offset = 0.0
         }
         

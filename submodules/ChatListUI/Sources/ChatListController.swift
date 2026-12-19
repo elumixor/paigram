@@ -130,18 +130,18 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         var items: [ContextMenuItem] = []
         func option(_ title: String, _ symbol: String, action: @escaping (PaiWorkspace) -> Void) {
             items.append(.action(ContextMenuActionItem(text: title, textColor: .primary, badge: nil, icon: { theme in
-                UIImage(systemName: symbol)?.withTintColor(theme.contextMenu.primaryColor, renderingMode: .alwaysOriginal)
+                generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/" + symbol), color: theme.contextMenu.primaryColor)
             }, action: { [weak workspace] _, finish in
                 finish(.default)
                 if let workspace { action(workspace) }
             })))
         }
-        option(title, "bubble.left.and.bubble.right") { $0.select(id) }
+        option(title, "MessageBubble") { $0.select(id) }
         if id == "agents" || id == "requests" {
-            option(id == "agents" ? "Requests" : "Agents", id == "agents" ? "checklist" : "person.2") { $0.select(id == "agents" ? "requests" : "agents") }
+            option(id == "agents" ? "Requests" : "Agents", id == "agents" ? "List" : "Groups") { $0.select(id == "agents" ? "requests" : "agents") }
         } else {
-            option("Unread only", "envelope.badge") { $0.select(id, unread: true) }
-            option("Full Messages", "square.and.pencil") { $0.select(id); $0.compose() }
+            option("Unread only", "MarkAsUnread") { $0.select(id, unread: true) }
+            option("Full Messages", "Edit") { $0.select(id); $0.compose() }
         }
         let controller = makeContextController(presentationData: presentationData, source: .reference(ChatListHeaderBarContextReferenceContentSource(controller: self, sourceView: source)), items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: gesture)
         context.sharedContext.mainWindow?.presentInGlobalOverlay(controller)
@@ -450,6 +450,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             }
         }
         self.scrollToTopWithTabBar = { [weak self] in
+            if #available(iOS 16.0, *), let self, self.showingScope, let workspace = self.paiWorkspace {
+                if workspace.showingDetail { workspace.goBack() } else { self.showTelegram() }
+                return
+            }
             guard let strongSelf = self else {
                 return
             }
@@ -802,7 +806,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 }
                 
                 if let navigationBarView = strongSelf.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View, let headerPanelsView = navigationBarView.headerPanels as? HeaderPanelContainerComponent.View, let tabsView = headerPanelsView.tabs as? HorizontalTabsComponent.View {
-                    tabsView.updateTabSwitchFraction(fraction: fraction, isDragging: strongSelf.chatListDisplayNode.mainContainerNode.isSwitchingCurrentItemFilterByDragging, transition: ComponentTransition(transition))
+                    // A Telegram folder swipe skips local scopes. Do not animate the lens over an unrelated channel.
+                    let adjacent = strongSelf.scopeController == nil || (filter != .all && strongSelf.tabContainerData?.0.firstIndex(where: { $0.id == filter }) != 1)
+                    tabsView.updateTabSwitchFraction(fraction: adjacent ? fraction : 0, isDragging: strongSelf.chatListDisplayNode.mainContainerNode.isSwitchingCurrentItemFilterByDragging, transition: ComponentTransition(transition))
                 }
             }
             self.reloadFilters()
@@ -2357,7 +2363,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         if chatListTitle.activity {
             return
         }
-        if self.displayedStoriesTooltip {
+        if self.scopeController != nil || self.displayedStoriesTooltip {
             return
         }
         
@@ -2931,11 +2937,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             var buttons: [AnyComponentWithIdentity<NavigationButtonComponentEnvironment>] = []
             let detail = workspace.showingDetail
             if !["agents", "requests"].contains(workspace.selected) {
-                if !detail {
-                    buttons.append(AnyComponentWithIdentity(id: "scopeSearch", component: AnyComponent(NavigationButtonComponent(
-                        content: .icon(imageName: "Navigation/Search"), pressed: { [weak workspace] _ in workspace?.search() }
-                    ))))
-                }
                 buttons.append(AnyComponentWithIdentity(id: "scopeCompose", component: AnyComponent(NavigationButtonComponent(
                     content: .icon(imageName: "Chat List/ComposeIcon"), pressed: { [weak workspace] _ in workspace?.compose() }
                 ))))
@@ -6491,6 +6492,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     }
 
     override public func tabBarActivateSearch() {
+        if #available(iOS 16.0, *), showingScope, let workspace = paiWorkspace {
+            workspace.search()
+            return
+        }
         self.activateSearchInternal(isFromTabBar: true, filter: .chats, query: nil)
     }
 

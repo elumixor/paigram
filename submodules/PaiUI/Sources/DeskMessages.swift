@@ -110,6 +110,7 @@ struct DeskMessages: View {
     @Binding var channel: String
     @Binding var unread: Bool
     @Binding var searching: Bool
+    let subject: (String) -> Void
     let catalog: ([(String, String)]) -> Void
     let full: (URL) -> Void
     @State private var page: InboxPage?
@@ -130,6 +131,9 @@ struct DeskMessages: View {
                 let fresh = try await DeskAPI.fetch(History.self, query: ["t": key])
                 guard !Task.isCancelled, generation == request, self.key == key else { return }
                 history = fresh
+                if let message = fresh.messages.last {
+                    subject(message.subject.isEmpty ? message.threadTitle : message.fromName)
+                }
             } else {
                 let filter = channel
                 let fresh = try await DeskAPI.fetch(InboxPage.self, query: filter.isEmpty ? [:] : ["channel": filter])
@@ -203,9 +207,11 @@ struct DeskMessages: View {
                 Button { key = row.key } label: {
                     HStack(spacing: 12) {
                         DeskPortrait(row: row).overlay(alignment: .bottomTrailing) {
-                            ChannelMark(name: row.channel, size: 20)
-                                .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
-                                .offset(x: 2, y: 1)
+                            if channel.isEmpty {
+                                ChannelMark(name: row.channel, size: 20)
+                                    .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
+                                    .offset(x: 2, y: 1)
+                            }
                         }
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
@@ -215,7 +221,7 @@ struct DeskMessages: View {
                             }
                             HStack {
                                 Text(Self.preview(row.preview)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                                Spacer(minLength: 0)
+                                Spacer(minLength: 8)
                                 if row.unread > 0 {
                                     Text(row.unread > 99 ? "99+" : String(row.unread)).font(.caption.bold()).foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 3).background(Color.accentColor, in: Capsule())
                                 }

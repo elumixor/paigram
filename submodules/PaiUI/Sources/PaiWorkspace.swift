@@ -17,7 +17,7 @@ public final class PaiWorkspace: PaiHostedController {
         if model.section == .agents { return "Agents" }
         if model.section == .requests { return "Requests" }
         if model.full { return "Messages" }
-        if model.key != nil { return "Conversation" }
+        if model.key != nil { return model.subject.isEmpty ? "Conversation" : model.subject }
         let title = channels.first { $0.0 == model.channel }?.1 ?? "All chats"
         return model.unread ? title + " · Unread" : title
     }
@@ -38,7 +38,10 @@ public final class PaiWorkspace: PaiHostedController {
         changed?()
     }
 
-    public func search() { model.searching.toggle() }
+    public func search() {
+        if showingDetail { model.key = nil; model.full = false }
+        model.searching.toggle()
+    }
     public func compose() {
         model.full = true
         model.load(model.key.map(DeskThread.destination) ?? DeskThread.home)
@@ -86,13 +89,14 @@ public final class PaiWorkspace: PaiHostedController {
 private final class WorkspaceModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
     enum Section { case messages, agents, requests }
     @Published var section = Section.messages
-    @Published var key: String?
+    @Published var key: String? { didSet { if oldValue != key { subject = "" } } }
+    var subject = ""
     @Published var channel = "telegram"
     @Published var unread = false
     @Published var searching = false
     @Published var requestFilter: String?
     var notify: (() -> Void)?
-    var channels = [("telegram","Telegram"), ("email","Email"), ("whatsapp","WhatsApp"), ("linkedin","LinkedIn"), ("viber","Viber"), ("datovka","Datovka")]
+    var channels = [("telegram","Telegram"), ("email","Email"), ("whatsapp","WhatsApp"), ("viber","Viber"), ("linkedin","LinkedIn"), ("datovka","Datovka")]
     var selected: String { section == .agents ? "agents" : section == .requests ? "requests" : channel }
     @Published var full = false
     @Published var loading = false
@@ -156,12 +160,18 @@ private struct WorkspaceView: View {
     @State private var expandedRequests = Set<String>()
     @State private var signedIn = PaiAuth.isSignedIn
     @State private var filter = ""
+    @State private var requestSearch = ""
+    @FocusState private var agentFocused: Bool
+    @FocusState private var requestFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             if model.section == .messages {
                 if signedIn && !model.full {
-                    DeskMessages(key: $model.key, channel: $model.channel, unread: $model.unread, searching: $model.searching, catalog: { channels in
+                    DeskMessages(key: $model.key, channel: $model.channel, unread: $model.unread, searching: $model.searching, subject: { title in
+                        model.subject = title
+                        model.notify?()
+                    }, catalog: { channels in
                         model.channels = channels
                         model.notify?()
                     }) { target in
@@ -196,7 +206,11 @@ private struct WorkspaceView: View {
         .onReceive(NotificationCenter.default.publisher(for: PaiChat.needsChanged)) { _ in sync() }
         .onReceive(NotificationCenter.default.publisher(for: PaiGlanceSync.updated)) { _ in readPlans() }
         .onReceive(NotificationCenter.default.publisher(for: PaiAuth.didChange)) { _ in sync() }
-        .onChange(of: model.section) { _ in sync() }
+        .onChange(of: model.section) { _ in sync(); model.searching = false }
+        .onChange(of: model.searching) { active in
+            agentFocused = active && model.section == .agents
+            if !active { requestSearch = "" }
+        }
 
         .onChange(of: model.selected) { _ in model.notify?() }
         .onChange(of: model.key) { _ in model.notify?() }
@@ -252,7 +266,7 @@ private struct WorkspaceView: View {
         List {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Find an agent", text: $filter)
+                TextField("Find an agent", text: $filter).focused($agentFocused)
                 Button { chat([], nil) } label: {
                     Image(systemName: "bubble.left.and.bubble.right").frame(width: 44, height: 44)
                 }.accessibilityLabel("Team chat")
@@ -346,10 +360,20 @@ private struct WorkspaceView: View {
         }.padding(.leading, filter.isEmpty ? depth(agent) : 0)
     }
 
+    private func requestFace(_ need: PaiNeed) -> AgentFace.Who {
+        if let slug = need.agent { return .of(slug) }
+        if let sender = agents.first(where: { $0.name == need.from }) { return .of(sender) }
+        return .init(slug: need.from, name: need.from, avatar: nil)
+    }
+
     private func requestPreview(_ text: String) -> String {
         guard text.hasPrefix("$") else { return text }
         let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        return lines.first { !$0.isEmpty && $0 != "$" && !$0.hasPrefix("set -") && !$0.hasPrefix("$ set -") && !$0.hasPrefix("umask ") } ?? text
+        return lines.first { line in
+            line.count >= 6 && !line.hasPrefix("$") && !line.hasPrefix("set -") &&
+                !line.hasPrefix("umask ") && !line.hasPrefix("trap ") && !line.hasPrefix("tmp=") &&
+                !line.hasPrefix("echo ") && !line.contains("<<") && line.range(of: #"^[0-9a-f]{24}"#, options: .regularExpression) == nil
+        } ?? text
     }
 
     private func openRequest(_ need: PaiNeed) {
@@ -359,8 +383,15 @@ private struct WorkspaceView: View {
     }
 
     private var requestList: some View {
-        let visible = needs.filter { model.requestFilter == nil || $0.agent == model.requestFilter }
+        let visible = needs.filter {
+            (model.requestFilter == nil || $0.agent == model.requestFilter) &&
+            (requestSearch.isEmpty || ($0.from + " " + $0.question).localizedCaseInsensitiveContains(requestSearch))
+        }
         return List {
+            if model.searching {
+                TextField("Find a request", text: $requestSearch).focused($requestFocused)
+                    .onAppear { requestFocused = true }
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
                     Button { requests(nil) } label: {
@@ -377,7 +408,7 @@ private struct WorkspaceView: View {
             if needs.contains(where: { $0.isApproval }) {
                 Button(action: approvals) { Label("Review approvals", systemImage: "key.fill") }
             }
-            if visible.isEmpty { Text(PaiChat.needsKnown ? "No pending requests" : "Waiting for Pai…") }
+            if visible.isEmpty { Text(!requestSearch.isEmpty ? "No matching requests" : PaiChat.needsKnown ? "No pending requests" : "Waiting for Pai…") }
             ForEach(visible) { need in
                 if need.kind == "question" && !need.hasRow {
                     DeskAnswer(need: need)
@@ -386,14 +417,17 @@ private struct WorkspaceView: View {
                     HStack(alignment: .top) {
                         Button { openRequest(need) } label: {
                             HStack(alignment: .top, spacing: 12) {
-                                if let slug = need.agent { AgentFace(who: .of(slug), size: 38) }
+                                AgentFace(who: requestFace(need), size: 38)
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
                                         Text(need.from).font(.headline)
                                         Image(systemName: need.isApproval ? "key.fill" : need.draftId != nil ? "doc.text" : need.question.hasPrefix("$") ? "terminal" : "questionmark.bubble")
                                             .foregroundStyle(.orange).font(.caption)
+                                        Spacer()
+                                        Text(Date(timeIntervalSince1970: need.createdAt / 1000), style: .relative)
+                                            .foregroundStyle(.secondary).font(.caption).lineLimit(1)
                                     }
-                                    Text(expanded ? need.question : requestPreview(need.question)).lineLimit(expanded ? nil : 2).font(.subheadline).foregroundStyle(.secondary)
+                                    Text(verbatim: expanded ? need.question : requestPreview(need.question)).lineLimit(expanded ? nil : 2).font(.subheadline).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
                             }.contentShape(Rectangle())
