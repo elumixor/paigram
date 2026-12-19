@@ -13,7 +13,6 @@ struct PaiGroupRunCard: View {
 
     @StateObject private var presser: PaiRunPresser
     @State private var unfolded = false
-    @Environment(\.paiLook) private var look
 
     private static let stateText: [PaiRun.State: String] = [.running: "Running", .waiting: "Waiting for you", .done: "Done", .failed: "Failed", .cancelled: "Cancelled"]
 
@@ -54,10 +53,7 @@ struct PaiGroupRunCard: View {
                 }
             }
         }
-        .padding(12)
-        .frame(maxWidth: 340, alignment: .leading)
-        .paiCardSurface(look)
-        .overlay(RoundedRectangle(cornerRadius: look.mainRadius, style: .continuous).stroke(Color.paiWaiting.opacity(run.waitsOnYou ? 0.5 : 0), lineWidth: 1))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var head: some View {

@@ -11,6 +11,7 @@ struct PaiGroupChatView: View {
     @ObservedObject var chat: PaiGroupStore
     @EnvironmentObject private var insets: PaiInsets
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let team: Bool
     let back: () -> Void
     let openProfile: (String) -> Void
     let openApprovals: () -> Void
@@ -24,8 +25,7 @@ struct PaiGroupChatView: View {
         let items = PaiGroupItems.build(rows: chat.rows, pending: chat.pending, busy: chat.busy, newSince: chat.marksAtOpen)
         let atNewest = items.last.map { onScreen.contains($0.id) } ?? true
         VStack(spacing: 0) {
-            PaiGroupHeader(store: store, chat: chat, back: back, openProfile: openProfile, openApprovals: openApprovals)
-            PaiGroupFilters(store: store, chat: chat)
+            PaiGroupHeader(store: store, chat: chat, team: team, back: back, openProfile: openProfile, openApprovals: openApprovals)
             ScrollViewReader { proxy in
                 ZStack(alignment: .bottomTrailing) {
                     list(items)
@@ -57,7 +57,7 @@ struct PaiGroupChatView: View {
     }
 
     private var motion: Animation? {
-        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.72)
+        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.86)
     }
 
     private func list(_ items: [PaiGroupItems.Item]) -> some View {
@@ -78,7 +78,7 @@ struct PaiGroupChatView: View {
                     PaiGroupEmpty(agents: store.agents, error: chat.error, pending: chat.pendingOnly).flipped()
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 9)
             .padding(.vertical, 8)
         }
         .flipped()
@@ -121,7 +121,7 @@ struct PaiGroupChatView: View {
         guard item.isLive(arrived: chat.arrived) else { return .identity }
         guard !reduceMotion, !item.isMineRow else { return .opacity }
         let anchor: UnitPoint = item.isMine ? .bottomTrailing : .bottomLeading
-        return .asymmetric(insertion: .scale(scale: 0.6, anchor: anchor).combined(with: .opacity), removal: .opacity)
+        return .asymmetric(insertion: .scale(scale: 0.88, anchor: anchor).combined(with: .opacity), removal: .opacity)
     }
 
     private func newestButton(_ proxy: ScrollViewProxy, newest: String) -> some View {
@@ -134,6 +134,7 @@ struct PaiGroupChatView: View {
                 .paiGlass(in: Circle())
         }
         .buttonStyle(PaiPressStyle())
+        .accessibilityLabel("Jump to latest message")
     }
 
     /// A push opened the chat onto a row: page back to it, scroll there and flash it.

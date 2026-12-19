@@ -39,40 +39,19 @@ public enum PaiGroupChat {
     }
 }
 
-/// The group chat's screen over Telegram's own chat wallpaper (`WallpaperBackgroundNode`, the user's current one), its
-/// SwiftUI parts drawn in his theme (`PaiChatLook`).
+/// Shared by service histories and team chats so both follow live wallpaper and theme changes.
 @available(iOS 16.0, *)
-final class PaiGroupChatController: PaiHostedController {
-    let chat: PaiGroupStore
-    private let look: PaiChatLookHolder
+class PaiConversationController: PaiHostedController {
+    let look: PaiChatLookHolder
     private var wallpaperNode: WallpaperBackgroundNode?
 
-    @MainActor
-    init(context: AccountContext, agents: [String], spot: PaiLink.Spot?) {
-        let chat = PaiGroupStore(store: PaiHost.store, agents: agents, spot: spot)
-        self.chat = chat
-        self.look = PaiChatLookHolder(PaiChatLook(presentationData: context.sharedContext.currentPresentationData.with { $0 }))
+    override init(context: AccountContext) {
+        look = PaiChatLookHolder(PaiChatLook(presentationData: context.sharedContext.currentPresentationData.with { $0 }))
         super.init(context: context)
-        self.navigationPresentation = .default
-        let back: () -> Void = { [weak self] in
-            _ = (self?.navigationController as? NavigationController)?.popViewController(animated: true)
-        }
-        let profile: (String) -> Void = { [weak self] slug in self?.openProfile(slug) }
-        let approvals: () -> Void = { [weak self] in
-            guard let self, let navigation = self.navigationController as? NavigationController else { return }
-            PaiApprovals.open(context: self.context, navigationController: navigation)
-        }
-        let look = self.look
-        self.host(PaiSignInGate(close: back) {
-            PaiLookedChat(look: look) {
-                PaiGroupChatView(store: PaiHost.store, chat: chat, back: back, openProfile: profile, openApprovals: approvals)
-            }
-        }, placesOverKeyboard: true)
+        navigationPresentation = .default
     }
 
-    required init(coder aDecoder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    required init(coder: NSCoder) { fatalError() }
 
     override var hostedBackground: UIColor { .clear }
 
@@ -96,6 +75,39 @@ final class PaiGroupChatController: PaiHostedController {
         guard let wallpaperNode else { return }
         transition.updateFrame(node: wallpaperNode, frame: CGRect(origin: .zero, size: layout.size))
         wallpaperNode.updateLayout(size: layout.size, displayMode: .aspectFill, transition: transition)
+    }
+
+}
+
+/// The group chat's screen over Telegram's own chat wallpaper (`WallpaperBackgroundNode`, the user's current one), its
+/// SwiftUI parts drawn in his theme (`PaiChatLook`).
+@available(iOS 16.0, *)
+final class PaiGroupChatController: PaiConversationController {
+    let chat: PaiGroupStore
+
+    @MainActor
+    init(context: AccountContext, agents: [String], spot: PaiLink.Spot?) {
+        let chat = PaiGroupStore(store: PaiHost.store, agents: agents, spot: spot)
+        self.chat = chat
+        super.init(context: context)
+        let back: () -> Void = { [weak self] in
+            _ = (self?.navigationController as? NavigationController)?.popViewController(animated: true)
+        }
+        let profile: (String) -> Void = { [weak self] slug in self?.openProfile(slug) }
+        let approvals: () -> Void = { [weak self] in
+            guard let self, let navigation = self.navigationController as? NavigationController else { return }
+            PaiApprovals.open(context: self.context, navigationController: navigation)
+        }
+        let look = self.look
+        self.host(PaiSignInGate(close: back) {
+            PaiLookedChat(look: look) {
+                PaiGroupChatView(store: PaiHost.store, chat: chat, team: agents.isEmpty, back: back, openProfile: profile, openApprovals: approvals)
+            }
+        }, placesOverKeyboard: true)
+    }
+
+    required init(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -124,7 +136,7 @@ final class PaiGroupChatController: PaiHostedController {
 
 /// The chat with his current look handed down (`\.paiLook`), redrawn when it changes.
 @available(iOS 16.0, *)
-private struct PaiLookedChat<Content: View>: View {
+struct PaiLookedChat<Content: View>: View {
     @ObservedObject var look: PaiChatLookHolder
     @ViewBuilder let content: Content
 

@@ -18,8 +18,8 @@ struct PaiGroupComposer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.paiLook) private var look
 
-    private static let control: CGFloat = 40
-    private static let fieldShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+    private static let control: CGFloat = 44
+    private static let fieldShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
 
     private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !uploads.isEmpty }
 
@@ -43,7 +43,8 @@ struct PaiGroupComposer: View {
                 }
                 actionButton
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 16)
+            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: canSend)
         }
         .padding(.top, 6)
         .padding(.bottom, 8)
@@ -72,6 +73,7 @@ struct PaiGroupComposer: View {
             .font(.body)
             .foregroundStyle(look.fieldText)
             .padding(.horizontal, 14).padding(.vertical, 10)
+            .frame(minHeight: Self.control)
             .paiGlass(in: Self.fieldShape)
     }
 

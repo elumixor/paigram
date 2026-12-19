@@ -107,10 +107,18 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     @available(iOS 16.0, *)
     public func installWorkspace(_ workspace: PaiWorkspace) {
         scopeController = workspace
+        workspace.makeRow = { [weak self] in
+            guard let self else { return nil }
+            return WorkspaceChatListRow(context: self.context, list: self.chatListDisplayNode.mainContainerNode.currentItemNode)
+        }
         workspace.openTelegram = { [weak self] in self?.selectTab(id: .all) }
-        workspace.changed = { [weak self] in
-            guard let self, self.isNodeLoaded, let layout = self.validLayout else { return }
-            self.updateLayout(layout: layout, transition: .immediate)
+        var selected = workspace.selected
+        workspace.changed = { [weak self, weak workspace] in
+            guard let self, let workspace, self.isNodeLoaded, let layout = self.validLayout else { return }
+            let changedScope = selected != workspace.selected
+            selected = workspace.selected
+            self.updateLayout(layout: layout, transition: changedScope && !UIAccessibility.isReduceMotionEnabled
+                ? .animated(duration: 0.35, curve: .spring) : .immediate)
         }
     }
 

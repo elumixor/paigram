@@ -13,11 +13,11 @@ struct AgentFace: View {
 
     let who: Who
     let size: CGFloat
-    @State private var image: UIImage?
+    @State private var loaded: (url: String, image: UIImage)?
 
     var body: some View {
         ZStack {
-            if let image = image ?? who.avatar.flatMap(PaiAvatars.cached) {
+            if let image = who.avatar.flatMap(PaiAvatars.cached) ?? (loaded?.url == who.avatar ? loaded?.image : nil) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Image(uiImage: PaiAvatars.placeholder(name: who.name, slug: who.slug, size: size)).resizable()
@@ -27,9 +27,14 @@ struct AgentFace: View {
         .clipShape(Circle())
         .task(id: who.avatar) {
             guard let url = who.avatar, PaiAvatars.cached(url) == nil else { return }
-            image = await withCheckedContinuation { continuation in
-                let _ = PaiAvatars.image(url).start(next: { continuation.resume(returning: $0) })
+            if let stored = PaiAgentPeers.storedPortrait(url: url) {
+                loaded = (url, stored)
+                return
             }
+            let image = await withCheckedContinuation { continuation in
+                let _ = PaiAvatars.image(url).startStandalone(next: { continuation.resume(returning: $0) })
+            }
+            if !Task.isCancelled, let image { loaded = (url, image) }
         }
     }
 }

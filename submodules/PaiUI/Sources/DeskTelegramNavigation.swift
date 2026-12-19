@@ -10,11 +10,13 @@ import TelegramCore
 final class DeskTelegramNavigation: ObservableObject {
     private let context: AccountContext
     private weak var navigation: NavigationController?
+    private weak var presenter: ViewController?
     private let lookup = MetaDisposable()
     @Published var error: String?
     @Published private(set) var pending: String?
 
-    init(context: AccountContext, navigation: NavigationController) {
+    init(context: AccountContext, navigation: NavigationController, presenter: ViewController? = nil) {
+        self.presenter = presenter
         self.context = context
         self.navigation = navigation
     }
@@ -62,8 +64,9 @@ final class DeskTelegramNavigation: ObservableObject {
         }
         let id = PeerId(namespace: namespace, id: ._internalFromInt64Value(number))
         guard !id.isBridged, !id.isPaiGroup else { error = unavailable; return }
-        guard let top = navigation.topViewController as? TabBarController,
-              let chats = top.currentController as? ChatListController else { return }
+        guard let top = navigation.topViewController else { return }
+        let chats = (top as? TabBarController)?.currentController as? ChatListController
+        guard top === presenter || chats != nil else { return }
         let context = self.context
         pending = key
         let destination = context.sharedContext.activeAccountsWithInfo
@@ -82,7 +85,10 @@ final class DeskTelegramNavigation: ObservableObject {
         |> deliverOnMainQueue).start(next: { [weak self, weak navigation, weak top, weak chats] matches, peer in
             guard let self else { return }
             self.pending = nil
-            guard let navigation, let top, let chats, navigation.topViewController === top, top.currentController === chats else { return }
+            guard let navigation, let top, navigation.topViewController === top else { return }
+            if top !== self.presenter {
+                guard let chats, (top as? TabBarController)?.currentController === chats else { return }
+            }
             guard matches else {
                 self.error = "Switch to the Telegram account connected to Messages to open this chat."
                 return

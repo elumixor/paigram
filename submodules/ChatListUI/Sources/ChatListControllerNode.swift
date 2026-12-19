@@ -1148,6 +1148,9 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private var tapRecognizer: UITapGestureRecognizer?
     var navigationBar: NavigationBar?
     let navigationBarView = ComponentView<Empty>()
+    private var workspaceSearch: SearchBarNode?
+    private var visibleScope = "telegram"
+    private weak var departingList: UIView?
     weak var controller: ChatListControllerImpl?
     
     private var toolbar: ComponentView<Empty>?
@@ -1728,6 +1731,10 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                         return
                     }
                     
+                    if #available(iOS 16.0, *), controller.showingScope {
+                        controller.paiWorkspace?.search()
+                        return
+                    }
                     var isForum = false
                     if case .forum = controller.location {
                         isForum = true
@@ -1769,10 +1776,14 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             transition.setFrame(view: navigationBarComponentView, frame: CGRect(origin: CGPoint(), size: navigationBarSize))
             
             if #available(iOS 16.0, *), let workspace = self.controller?.paiWorkspace {
+                if visibleScope != workspace.selected {
+                    let previous = visibleScope
+                    visibleScope = workspace.selected
+                    animateScopeSwitch(from: previous, workspace: workspace, below: navigationBarComponentView)
+                }
                 self.mainContainerNode.isHidden = external
                 if external {
-                    // Preserve the Telegram list's scroll origin under the hidden search field.
-                    let top = navigationBarSize.height - ChatListNavigationBar.searchScrollHeight
+                    let top = navigationBarSize.height - (workspace.showsSearchPlaceholder ? 0 : ChatListNavigationBar.searchScrollHeight)
                     var child = layout
                     child.statusBarHeight = nil
                     child.intrinsicInsets.top = 0
@@ -1828,8 +1839,8 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         
         var offset = resultingOffset
-        if self.controller?.showingScope == true {
-            offset = ChatListNavigationBar.searchScrollHeight
+        if #available(iOS 16.0, *), self.controller?.showingScope == true {
+            offset = self.controller?.paiWorkspace?.showsSearchPlaceholder == true ? 0 : ChatListNavigationBar.searchScrollHeight
         } else if self.isSearchDisplayControllerActive != nil {
             offset = 0.0
         }
@@ -1848,6 +1859,10 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 disableStoriesAnimations: self.tempDisableStoriesAnimations,
                 crossfadeStoryPeers: false
             )))
+            if #available(iOS 16.0, *), let workspace = controller?.paiWorkspace,
+               let content = navigationBarComponentView.searchContentNode {
+                updateWorkspaceSearch(workspace, placeholder: content.placeholderNode)
+            }
         }
         
         let mainDelta: CGFloat
@@ -1859,6 +1874,64 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         transition.updateSublayerTransformOffset(layer: self.mainContainerNode.layer, offset: CGPoint(x: 0.0, y: -mainDelta))
     }
     
+    /// SwiftUI reuses one host for all services. Retain the outgoing pixels only for
+    /// the duration of the same horizontal spring used by switchToFilter.
+    @available(iOS 16.0, *)
+    private func animateScopeSwitch(from previous: String, workspace: PaiWorkspace, below header: UIView) {
+        departingList?.removeFromSuperview()
+        guard view.window != nil, !UIAccessibility.isReduceMotionEnabled else { return }
+        let order = ["", "telegram", "agents", "requests"] + workspace.channels.map { $0.0 }.filter { $0 != "telegram" }
+        guard let oldIndex = order.firstIndex(of: previous), let newIndex = order.firstIndex(of: workspace.selected) else { return }
+        let outgoing: UIView = previous == "telegram" ? mainContainerNode.view : workspace.view
+        let incoming: UIView = workspace.selected == "telegram" ? mainContainerNode.view : workspace.view
+        guard let snapshot = outgoing.snapshotView(afterScreenUpdates: false) else { return }
+        snapshot.frame = outgoing.frame
+        snapshot.isUserInteractionEnabled = false
+        snapshot.accessibilityElementsHidden = true
+        view.insertSubview(snapshot, belowSubview: header)
+        departingList = snapshot
+        let offset = CGPoint(x: (newIndex > oldIndex ? 1 : -1) * view.bounds.width, y: 0)
+        let slide = ContainedViewLayoutTransition.animated(duration: 0.35, curve: .spring)
+        slide.animatePositionAdditive(layer: incoming.layer, offset: offset)
+        slide.animatePositionAdditive(layer: snapshot.layer, offset: .zero, to: CGPoint(x: -offset.x, y: 0)) { [weak snapshot] _ in
+            snapshot?.removeFromSuperview()
+        }
+    }
+
+    /// Hand off the same glass placeholder to Telegram's active search field.
+    @available(iOS 16.0, *)
+    private func updateWorkspaceSearch(_ workspace: PaiWorkspace, placeholder: SearchBarPlaceholderNode) {
+        let animated = !UIAccessibility.isReduceMotionEnabled
+        guard workspace.searching, workspace.showsSearchPlaceholder, controller?.showingScope == true else {
+            if let bar = workspaceSearch {
+                workspaceSearch = nil
+                bar.textUpdated = nil
+                bar.deactivate(clear: false)
+                placeholder.isAccessibilityElement = true
+                bar.transitionOut(to: placeholder, transition: animated && controller?.showingScope == true
+                    ? .animated(duration: 0.3, curve: .spring) : .immediate) { bar.removeFromSupernode() }
+            }
+            return
+        }
+        guard let parent = placeholder.supernode else { return }
+        let theme = SearchBarNodeTheme(theme: presentationData.theme, hasBackground: false, hasSeparator: false)
+        let bar = workspaceSearch ?? SearchBarNode(theme: theme, presentationTheme: presentationData.theme,
+            strings: presentationData.strings, fieldStyle: .glass)
+        bar.updateThemeAndStrings(theme: theme, presentationTheme: presentationData.theme, strings: presentationData.strings)
+        bar.frame = CGRect(x: 0, y: placeholder.frame.minY, width: parent.bounds.width, height: 44)
+        bar.updateLayout(boundingSize: bar.bounds.size, leftInset: 0, rightInset: 0, transition: .immediate)
+        if workspaceSearch == nil {
+            workspaceSearch = bar
+            parent.addSubnode(bar)
+            placeholder.isAccessibilityElement = false
+            bar.textUpdated = { [weak workspace] query, _ in workspace?.query = query }
+            bar.cancel = { [weak workspace] in if workspace?.searching == true { workspace?.search() } }
+            bar.animateIn(from: placeholder, duration: animated ? 0.35 : 0, timingFunction: kCAMediaTimingFunctionSpring)
+            bar.activate()
+        }
+        if bar.text != workspace.query { bar.text = workspace.query }
+    }
+
     func requestNavigationBarLayout(transition: ComponentTransition) {
         guard let (layout, _, _, _, _) = self.containerLayout else {
             return

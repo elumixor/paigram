@@ -35,11 +35,11 @@ struct PaiBubble<Content: View>: View {
 }
 
 /// How far a bubble's words keep from its picture's edges: the body sits 2 points in, its tail side 6 more, and the
-/// words keep 10 from the body (8 above and below).
+/// words keep 10 from the body (6 above and below).
 private enum PaiBubbleInset {
     static let bodySide: CGFloat = 12
     static let tailSide: CGFloat = 18
-    static let vertical: CGFloat = 8
+    static let vertical: CGFloat = 6
 }
 
 /// When a message was said, in its bubble's corner.
@@ -85,8 +85,18 @@ struct PaiGroupAgentBubble: View {
                     Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(PaiAgentColor.name(row.from))
                 }
                 if let lead { PaiTurnLead(tools: lead) }
-                if !row.body.isEmpty { MarkdownView(text: row.body) }
-                PaiBubbleTime(date: row.date, color: look.incoming.secondary).frame(maxWidth: .infinity, alignment: .trailing)
+                ViewThatFits(in: .horizontal) {
+                    if !row.body.contains("\n"), !row.body.isEmpty, row.body.count < 80 {
+                        HStack(alignment: .lastTextBaseline, spacing: 6) {
+                            MarkdownView(text: row.body).fixedSize(horizontal: true, vertical: false)
+                            PaiBubbleTime(date: row.date, color: look.incoming.secondary)
+                        }
+                    }
+                    VStack(alignment: .trailing, spacing: 2) {
+                        if !row.body.isEmpty { MarkdownView(text: row.body) }
+                        PaiBubbleTime(date: row.date, color: look.incoming.secondary)
+                    }
+                }
             }
             .foregroundStyle(look.incoming.text)
             .tint(look.incoming.link)

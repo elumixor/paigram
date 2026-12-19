@@ -482,9 +482,6 @@ struct PaiCallEndedCard: View {
             }
             .buttonStyle(.borderless)
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .frame(maxWidth: 420)
         .frame(maxWidth: .infinity)
     }
 }

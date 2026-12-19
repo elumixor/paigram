@@ -1,6 +1,8 @@
+import AccountContext
+import Combine
+import Display
 import Foundation
 import SwiftUI
-import Combine
 
 private struct InboxPage: Decodable {
     struct Channel: Decodable { let name, title: String }
@@ -16,7 +18,14 @@ private struct InboxPage: Decodable {
     let threads: [Row]
 }
 
-private struct History: Decodable {
+struct History: Decodable {
+    /// A person can link multiple channels. Keep the chosen service fixed across refreshes.
+    func scoped(to service: String) -> History {
+        History(messages: messages.filter {
+            $0.channel != "telegram" && ($0.channel == nil || service.isEmpty || $0.channel == service)
+        }, telegram: telegram)
+    }
+
     struct Message: Decodable, Identifiable {
         struct Part: Decodable { let kind: String }
         let id, direction, threadTitle, fromName, text, subject: String
@@ -101,10 +110,11 @@ private struct ChannelMark: View {
 @available(iOS 16.0, *)
 private struct DeskPortrait: View {
     let row: InboxPage.Row
+    let size: CGFloat
     @State private var image: UIImage?
     var body: some View {
-        Image(uiImage: image ?? PaiAvatars.placeholder(name: row.title, slug: row.key, size: 52))
-            .resizable().scaledToFill().frame(width: 52, height: 52).clipShape(Circle())
+        Image(uiImage: image ?? PaiAvatars.placeholder(name: row.title, slug: row.key, size: size))
+            .resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
             .task(id: row.avatar) {
                 image = nil
                 if let ref = row.avatar, let loaded = await DeskAPI.portrait(ref), !Task.isCancelled { image = loaded }
@@ -122,27 +132,26 @@ struct DeskMessages: View {
     @Binding var channel: String
     let openTelegram: () -> Void
     @Binding var unread: Bool
-    @Binding var searching: Bool
-    let subject: (String) -> Void
+    @Binding var search: String
+    @EnvironmentObject private var style: WorkspaceStyle
+    let conversation: (DeskConversation) -> Void
     let catalog: ([(String, String)]) -> Void
     let full: (URL) -> Void
     @State private var page: InboxPage?
     @State private var loadedChannel = ""
-    @State private var history: History?
-    @State private var search = ""
-    @FocusState private var focused: Bool
     @State private var failed = false
     @State private var revision = UUID()
     @State private var generation = UUID()
 
     private func open(_ row: InboxPage.Row, replying: Bool = false) {
         let service = channel.isEmpty ? row.channel : channel
-        focused = false
         telegram.cancel()
         if service == "telegram", let target = row.telegram {
             telegram.open(target, key: row.key, reply: replying)
         } else if replying && service != "telegram" {
             full(DeskThread.destination(row.key))
+        } else if service != "telegram" {
+            conversation(DeskConversation(key: row.key, service: service, title: row.title))
         } else {
             // Older Pai deployments only include peer details on the history endpoint.
             event = nil
@@ -171,16 +180,11 @@ struct DeskMessages: View {
                     telegram.open(target, key: key, reply: reply, event: tapped)
                     return
                 }
-                // A refresh in a mixed person thread must never replace a conversation or
-                // render Telegram messages as static bubbles in another service's history.
-                if let service { source = service }
-                let messages = fresh.messages.filter {
-                    $0.channel != "telegram" && ($0.channel == nil || service == nil || $0.channel == service)
-                }
-                history = History(messages: messages, telegram: fresh.telegram)
-                if let message = messages.last {
-                    subject(message.subject.isEmpty ? message.threadTitle : message.fromName)
-                }
+                let scoped = fresh.scoped(to: service ?? "")
+                let last = scoped.messages.last
+                let title = last.map { $0.subject.isEmpty ? $0.threadTitle : $0.fromName } ?? "Conversation"
+                self.key = nil
+                conversation(DeskConversation(key: key, service: service ?? "", title: title, initial: scoped))
             } else {
                 let filter = channel
                 let fresh = try await DeskAPI.fetch(InboxPage.self, query: filter.isEmpty ? [:] : ["channel": filter])
@@ -196,17 +200,6 @@ struct DeskMessages: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if searching && key == nil {
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Filter recent conversations", text: $search)
-                        .focused($focused).submitLabel(.search)
-                    Button { searching = false } label: {
-                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
-                    }.accessibilityLabel("Close search")
-                }.padding(.leading, 14).padding(.trailing, 8)
-                .onAppear { focused = true }
-            }
             if failed {
                 Text("Messages is unavailable").font(.subheadline).padding(.top)
                 HStack {
@@ -218,9 +211,7 @@ struct DeskMessages: View {
                     }
                 }.buttonStyle(.bordered)
             }
-            if key != nil, let history {
-                transcript(history)
-            } else if key == nil, loadedChannel == channel, let page {
+            if key == nil, loadedChannel == channel, let page {
                 rows(page)
             } else {
                 Spacer()
@@ -233,19 +224,11 @@ struct DeskMessages: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text(telegram.error ?? "") }
         .onDisappear { telegram.cancel() }
-        .onChange(of: searching) { if !$0 { search = "" } }
-        .onChange(of: event) { _ in if key != nil { history = nil; revision = UUID() } }
-        .onChange(of: key) { _ in history = nil; revision = UUID() }
+        .onChange(of: event) { _ in if key != nil { revision = UUID() } }
+        .onChange(of: key) { _ in revision = UUID() }
         .onChange(of: channel) { _ in search = ""; revision = UUID() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in revision = UUID() }
         .onReceive(PaiHost.store.events.filter { $0.kind == "messages.message" }.debounce(for: .milliseconds(500), scheduler: RunLoop.main)) { _ in revision = UUID() }
-    }
-
-    private static func stamp(_ milliseconds: Double) -> String {
-        let date = Date(timeIntervalSince1970: milliseconds / 1000)
-        return Calendar.current.isDateInToday(date)
-            ? date.formatted(date: .omitted, time: .shortened)
-            : date.formatted(.dateTime.month(.abbreviated).day())
     }
 
     private static func preview(_ text: String) -> String {
@@ -261,32 +244,18 @@ struct DeskMessages: View {
                 Text(!search.isEmpty ? "No matching conversations" : unread ? "No unread conversations" : "No conversations yet").foregroundStyle(.secondary)
             }
             ForEach(visible, id: \.key) { row in
-                Button { open(row) } label: {
-                    HStack(spacing: 12) {
-                        DeskPortrait(row: row).overlay(alignment: .bottomTrailing) {
-                            if channel.isEmpty {
-                                ChannelMark(name: row.channel, size: 20)
-                                    .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
-                                    .offset(x: 2, y: 1)
-                            }
+                WorkspaceRow(summary: PaiRowSummary(key: row.key, title: row.title, preview: Self.preview(row.preview),
+                    milliseconds: row.last, count: row.unread), action: { open(row) }) { size in
+                    DeskPortrait(row: row, size: size).overlay(alignment: .bottomTrailing) {
+                        if channel.isEmpty {
+                            ChannelMark(name: row.channel, size: 22)
+                                .overlay(Circle().stroke(Color(uiColor: style.data.theme.chatList.itemBackgroundColor), lineWidth: 2))
                         }
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack {
-                                Text(row.title).font(.headline).lineLimit(1)
-                                Spacer()
-                                if telegram.pending == row.key { ProgressView().controlSize(.small) }
-                                Text(Self.stamp(row.last)).font(.caption).foregroundStyle(.secondary).fixedSize()
-                            }
-                            HStack {
-                                Text(Self.preview(row.preview)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                                Spacer(minLength: 8)
-                                if row.unread > 0 {
-                                    Text(row.unread > 99 ? "99+" : String(row.unread)).font(.caption.bold()).foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 3).background(Color.accentColor, in: Capsule())
-                                }
-                            }
-                        }
-                    }.padding(.vertical, 3).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                    }.overlay {
+                        if telegram.pending == row.key { ProgressView().padding(6).background(.regularMaterial, in: Circle()) }
+                    }
+                }
+                .workspaceCell()
                 .id(row.key == visible.first?.key ? "scope-start" : row.key)
                 .accessibilityHint(page.channels.first { $0.name == row.channel }?.title ?? row.channel)
                 .contextMenu {
@@ -303,7 +272,188 @@ struct DeskMessages: View {
                     } label: { Label(page.channels.first { $0.name == row.channel }?.title ?? row.channel, systemImage: "line.3.horizontal.decrease.circle") }
                 }
             }
-        }.listStyle(.plain).refreshable { await reload() }
+        }.workspaceList(style).refreshable { await reload() }
+    }
+
+}
+
+struct DeskConversation {
+    let key: String
+    let service: String
+    let title: String
+    var initial: History?
+}
+
+@available(iOS 16.0, *)
+final class DeskConversationController: PaiConversationController {
+    init(context: AccountContext, navigation: NavigationController, thread: DeskConversation, channelName: String, reply: @escaping () -> Void) {
+        super.init(context: context)
+        let telegram = DeskTelegramNavigation(context: context, navigation: navigation, presenter: self)
+        let back: () -> Void = { [weak self] in
+            _ = (self?.navigationController as? NavigationController)?.popViewController(animated: true)
+        }
+        let look = self.look
+        host(PaiSignInGate(close: back) {
+            PaiLookedChat(look: look) {
+                DeskTranscript(thread: thread, channelName: channelName, telegram: telegram, back: back, reply: reply)
+            }
+        }, placesOverKeyboard: true)
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+}
+
+@available(iOS 16.0, *)
+private struct DeskTranscript: View {
+    let thread: DeskConversation
+    let channelName: String
+    @ObservedObject var telegram: DeskTelegramNavigation
+    let back: () -> Void
+    let reply: () -> Void
+    @EnvironmentObject private var insets: PaiInsets
+    @Environment(\.paiLook) private var look
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var history: History?
+    @State private var failed = false
+    @State private var generation = UUID()
+    @State private var revision = UUID()
+    @State private var newestVisible = true
+    @State private var opened = false
+
+    private var title: String {
+        if let latest = (history ?? thread.initial)?.messages.last, !latest.subject.isEmpty, !latest.fromName.isEmpty,
+           latest.direction != "out" { return latest.fromName }
+        return thread.title
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PaiConversationHeader(back: back) {
+                VStack(spacing: 0) {
+                    Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                    Text(channelName).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } actions: {
+                ChannelMark(name: thread.service, size: 40).frame(width: 44, height: 44).paiGlass(in: Circle())
+            }
+            if failed {
+                Button { revision = UUID() } label: { PaiServicePill { Text("Couldn’t load messages · Retry") } }
+            }
+            if let history = history ?? thread.initial {
+                transcript(history)
+            } else {
+                Spacer()
+                if !failed { ProgressView() }
+                Spacer()
+            }
+            Button(action: reply) {
+                Label("Reply in Messages", systemImage: "arrowshape.turn.up.left.fill")
+                    .font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+                    .paiGlass(in: Capsule())
+            }
+            .buttonStyle(PaiPressStyle())
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+        .padding(.bottom, insets.bottom)
+        .task(id: revision) {
+            let needsInitialLoad = opened || thread.initial == nil
+            opened = true
+            if needsInitialLoad { await reload() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in revision = UUID() }
+        .onReceive(PaiHost.store.events.filter { $0.kind == "messages.message" }.debounce(for: .milliseconds(500), scheduler: RunLoop.main)) { _ in revision = UUID() }
+        .alert("Telegram", isPresented: Binding(get: { telegram.error != nil }, set: { if !$0 { telegram.error = nil } })) {
+            Button("OK") { telegram.cancel() }
+        } message: { Text(telegram.error ?? "") }
+        .onDisappear { telegram.cancel() }
+    }
+
+    @MainActor private func reload() async {
+        let request = UUID()
+        generation = request
+        failed = false
+        var query = ["t": thread.key]
+        if !thread.service.isEmpty { query["channel"] = thread.service }
+        do {
+            let fresh = try await DeskAPI.fetch(History.self, query: query)
+            guard !Task.isCancelled, generation == request else { return }
+            history = fresh.scoped(to: thread.service)
+        } catch {
+            if !Task.isCancelled && generation == request { failed = true }
+        }
+    }
+
+    private func transcript(_ history: History) -> some View {
+        let messages = history.messages
+        return ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(spacing: 3) {
+                    if let target = history.telegram {
+                        Button { telegram.open(target, key: thread.key, reply: false) } label: {
+                            PaiServicePill { Label("Open Telegram chat", systemImage: "paperplane") }
+                        }
+                    }
+                    if messages.isEmpty { PaiServicePill { Text("No messages") } }
+                    ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                        let previous = index > 0 ? messages[index - 1] : nil
+                        let next = index + 1 < messages.count ? messages[index + 1] : nil
+                        if previous?.day != message.day { PaiGroupDayLine(date: message.day) }
+                        bubble(message, place: .init(first: !message.joins(previous), last: !message.joins(next)))
+                            .id(message.id)
+                    }
+                    Color.clear.frame(height: 1)
+                        .onAppear { newestVisible = true }.onDisappear { newestVisible = false }
+                }.padding(.horizontal, 9).padding(.vertical, 6)
+            }
+            .refreshable { await reload() }
+            .onAppear {
+                if let last = messages.last { reader.scrollTo(last.id, anchor: last.subject.isEmpty ? .bottom : .top) }
+            }
+            .onChange(of: messages.last?.id) { latest in
+                guard newestVisible, let latest else { return }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.88)) {
+                    reader.scrollTo(latest, anchor: .bottom)
+                }
+            }
+        }
+    }
+
+    private func bubble(_ message: History.Message, place: PaiGroupItems.Place) -> some View {
+        let incoming = message.direction != "out"
+        let side = look.side(incoming: incoming)
+        return PaiBubble(incoming: incoming, place: place) {
+            VStack(alignment: .leading, spacing: 3) {
+                if incoming && place.first && message.fromName != title && !message.fromName.isEmpty {
+                    Text(message.fromName).font(.subheadline.weight(.semibold)).foregroundStyle(side.accent)
+                }
+                if !message.subject.isEmpty { Text(message.subject).font(.headline) }
+                if message.subject.isEmpty && message.parts.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .lastTextBaseline, spacing: 6) {
+                            messageBody(message)
+                            PaiBubbleTime(date: message.date, color: side.secondary)
+                        }
+                        VStack(alignment: .trailing, spacing: 2) {
+                            messageBody(message).frame(maxWidth: .infinity, alignment: .leading)
+                            PaiBubbleTime(date: message.date, color: side.secondary)
+                        }
+                    }
+                } else {
+                    messageBody(message)
+                    ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
+                        Label(part.kind.capitalized, systemImage: "paperclip").font(.subheadline).foregroundStyle(side.accent)
+                    }
+                    PaiBubbleTime(date: message.date, color: side.secondary).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }.foregroundStyle(side.text).tint(side.link)
+        }
+        .padding(incoming ? .trailing : .leading, 50)
+        .padding(.top, place.first ? 4 : 0)
+        .frame(maxWidth: .infinity, alignment: incoming ? .leading : .trailing)
+        .contextMenu {
+            Button { UIPasteboard.general.string = message.text } label: { Label("Copy", systemImage: "doc.on.doc") }
+            Button(action: reply) { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+        }
     }
 
     @ViewBuilder private func messageBody(_ message: History.Message) -> some View {
@@ -323,32 +473,15 @@ struct DeskMessages: View {
         }
     }
 
-    private func transcript(_ history: History) -> some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    if let target = history.telegram, let key {
-                        Button { telegram.open(target, key: key, reply: false) } label: {
-                            Label("Open Telegram chat", systemImage: "paperplane")
-                        }.buttonStyle(.bordered)
-                    }
-                    if history.messages.isEmpty { Text("No messages").foregroundStyle(.secondary) }
-                    ForEach(history.messages) { message in
-                        let own = message.direction == "out"
-                        VStack(alignment: .leading, spacing: 4) {
-                            if !own { Text(message.fromName).font(.caption.bold()).foregroundStyle(Color.accentColor) }
-                            if !message.subject.isEmpty { Text(message.subject).font(.headline) }
-                            messageBody(message)
-                            ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
-                                Label(part.kind.capitalized, systemImage: "paperclip").font(.caption)
-                            }
-                            Text(Date(timeIntervalSince1970: message.at / 1000), style: .time).font(.caption2).foregroundStyle(.secondary)
-                        }.padding(12).background(own ? Color.accentColor.opacity(0.17) : Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
-                        .padding(own ? .leading : .trailing, 36).frame(maxWidth: .infinity, alignment: own ? .trailing : .leading).id(message.id)
-                    }
-                }.padding(12)
-            }.refreshable { await reload() }
-            .onAppear { if let last = history.messages.last { reader.scrollTo(last.id, anchor: last.subject.isEmpty ? .bottom : .top) } }
-        }
+}
+
+extension History.Message {
+    var date: Date { Date(timeIntervalSince1970: at / 1000) }
+    var day: Date { Calendar.current.startOfDay(for: date) }
+
+    func joins(_ neighbor: Self?) -> Bool {
+        guard let neighbor, subject.isEmpty, neighbor.subject.isEmpty else { return false }
+        return channel == neighbor.channel && direction == neighbor.direction && fromName == neighbor.fromName &&
+            day == neighbor.day && abs(at - neighbor.at) < 300_000
     }
 }

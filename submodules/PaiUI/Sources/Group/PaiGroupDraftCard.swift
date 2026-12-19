@@ -21,7 +21,6 @@ struct PaiGroupDraftCard: View {
 
     private var live: PaiDraft? { store.drafts.first { $0.id == draftId } }
 
-    @Environment(\.paiLook) private var look
 
     var body: some View {
         if let draft = live {
@@ -78,9 +77,7 @@ struct PaiGroupDraftCard: View {
             }
             .disabled(working)
         }
-        .padding(12)
-        .frame(maxWidth: 340, alignment: .leading)
-        .paiCardSurface(look)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private func thread(_ messages: [PaiDraft.ThreadMessage]) -> some View {

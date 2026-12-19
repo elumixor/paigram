@@ -53,7 +53,6 @@ struct PaiGroupAskCard: View {
         }
     }
 
-    @Environment(\.paiLook) private var look
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -77,10 +76,7 @@ struct PaiGroupAskCard: View {
                     .background(Color.green.opacity(0.14), in: Capsule())
             }
         }
-        .padding(12)
-        .frame(maxWidth: 340, alignment: .leading)
-        .paiCardSurface(look)
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(isOpen ? Color.paiWaiting.opacity(0.5) : .clear, lineWidth: 1))
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onReceive(NotificationCenter.default.publisher(for: PaiChat.needsChanged)) { _ in
             needs = PaiChat.needs
             needsKnown = PaiChat.needsKnown
