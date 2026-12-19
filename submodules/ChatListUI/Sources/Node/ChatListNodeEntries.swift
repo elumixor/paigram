@@ -609,6 +609,10 @@ private let retiredPaiBotUsername = "pai_elumixor_bot"
 
 func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, savedMessagesPeer: EnginePeer?, foundPeers: [(EnginePeer, EnginePeer?)], hideArchivedFolderByDefault: Bool, displayArchiveIntro: Bool, mode: ChatListNodeMode, chatListLocation: ChatListControllerLocation, contacts: [ChatListContactPeer], accountPeerId: EnginePeer.Id, isMainTab: Bool) -> (entries: [ChatListNodeEntry], loading: Bool) {
     var groupItems = view.groupItems
+    // Cached box rows refer to retired endpoints. The live channels are in the root strip.
+    if #available(iOS 16.0, *), chatListLocation == .chatList(groupId: .root), case .chatList = mode {
+        groupItems.removeAll { $0.id == .email }
+    }
     if isMainTab && state.archiveStoryState != nil && !groupItems.contains(where: { $0.id == .archive }) {
         groupItems.append(EngineChatList.GroupItem(
             id: .archive,
@@ -671,6 +675,8 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
     var hasPinned = false
     
     loop: for entry in view.items {
+        if #available(iOS 16.0, *), chatListLocation == .chatList(groupId: .root), case .chatList = mode,
+           entry.renderedPeer.peerId.isWhatsApp || entry.renderedPeer.peerId.isEmail { continue }
         var peerId: EnginePeer.Id?
         var threadId: Int64?
         var activityItemId: ChatListNodePeerInputActivities.ItemId?

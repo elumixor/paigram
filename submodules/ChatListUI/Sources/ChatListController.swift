@@ -1,3 +1,4 @@
+import PaiUI
 import Foundation
 import UIKit
 import Postbox
@@ -93,6 +94,59 @@ private final class ContextControllerContentSourceImpl: ContextControllerContent
 }
 
 public class ChatListControllerImpl: TelegramBaseController, ChatListController {
+    // Keep the real Telegram controller as the only Chats tab. Pai supplies content
+    // beneath its navigation bar, never a second tab or server-side Telegram filter.
+    private var scopeController: ViewController?
+    @available(iOS 16.0, *)
+    public var paiWorkspace: PaiWorkspace? { scopeController as? PaiWorkspace }
+    var showingScope: Bool {
+        if #available(iOS 16.0, *), let workspace = paiWorkspace { return workspace.selected != "telegram" }
+        return false
+    }
+
+    @available(iOS 16.0, *)
+    public func installWorkspace(_ workspace: PaiWorkspace) {
+        scopeController = workspace
+        workspace.changed = { [weak self] in
+            guard let self, self.isNodeLoaded, let layout = self.validLayout else { return }
+            self.updateLayout(layout: layout, transition: .immediate)
+        }
+    }
+
+    public func prepareForScope() {
+        guard isNodeLoaded else { return }
+        if chatListDisplayNode.isEditing { donePressed() }
+        if secondaryContext != nil { setInlineChatList(location: nil, animated: false) }
+        if chatListDisplayNode.searchDisplayController != nil { deactivateSearch(animated: false) }
+    }
+
+    func showTelegram() {
+        if #available(iOS 16.0, *), showingScope { paiWorkspace?.select("telegram") }
+    }
+
+    @available(iOS 16.0, *)
+    func scopeMenu(id: String, title: String, source: ContextExtractedContentContainingView, gesture: ContextGesture?) {
+        guard let workspace = paiWorkspace else { return }
+        var items: [ContextMenuItem] = []
+        func option(_ title: String, _ symbol: String, action: @escaping (PaiWorkspace) -> Void) {
+            items.append(.action(ContextMenuActionItem(text: title, textColor: .primary, badge: nil, icon: { theme in
+                UIImage(systemName: symbol)?.withTintColor(theme.contextMenu.primaryColor, renderingMode: .alwaysOriginal)
+            }, action: { [weak workspace] _, finish in
+                finish(.default)
+                if let workspace { action(workspace) }
+            })))
+        }
+        option(title, "bubble.left.and.bubble.right") { $0.select(id) }
+        if id == "agents" || id == "requests" {
+            option(id == "agents" ? "Requests" : "Agents", id == "agents" ? "checklist" : "person.2") { $0.select(id == "agents" ? "requests" : "agents") }
+        } else {
+            option("Unread only", "envelope.badge") { $0.select(id, unread: true) }
+            option("Full Messages", "square.and.pencil") { $0.select(id); $0.compose() }
+        }
+        let controller = makeContextController(presentationData: presentationData, source: .reference(ChatListHeaderBarContextReferenceContentSource(controller: self, sourceView: source)), items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: gesture)
+        context.sharedContext.mainWindow?.presentInGlobalOverlay(controller)
+    }
+
     private var validLayout: ContainerViewLayout?
     
     public let context: AccountContext
@@ -330,7 +384,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             switch self.location {
             case let .chatList(groupId):
                 if groupId == .root {
-                    self.tabBarItem.title = "Telegram"
+                    self.tabBarItem.title = self.presentationData.strings.DialogList_Title
                     
                     let icon: UIImage?
                     if useSpecialTabBarIcons() {
@@ -933,7 +987,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     
     private func updateThemeAndStrings() {
         if case .chatList(.root) = self.location {
-            self.tabBarItem.title = "Telegram"
+            self.tabBarItem.title = self.presentationData.strings.DialogList_Title
             let backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.DialogList_Title, style: .plain, target: nil, action: nil)
             backBarButtonItem.accessibilityLabel = self.presentationData.strings.Common_Back
             self.navigationItem.backBarButtonItem = backBarButtonItem
@@ -1574,7 +1628,11 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             // Opens inside this controller, not pushed over it, so the tab bar stays.
             if groupId == .email {
                 self.chatListDisplayNode.mainContainerNode.currentItemNode.clearHighlightAnimated(true)
-                self.setInlineChatList(location: .chatList(groupId: groupId))
+                if #available(iOS 16.0, *), let workspace = self.paiWorkspace {
+                    workspace.select("email")
+                } else {
+                    self.setInlineChatList(location: .chatList(groupId: groupId))
+                }
                 return
             }
             
@@ -2869,6 +2927,25 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     }
     
     func updateHeaderContent() -> (primaryContent: ChatListHeaderComponent.Content?, secondaryContent: ChatListHeaderComponent.Content?) {
+        if #available(iOS 16.0, *), showingScope, let workspace = paiWorkspace {
+            var buttons: [AnyComponentWithIdentity<NavigationButtonComponentEnvironment>] = []
+            let detail = workspace.showingDetail
+            if !["agents", "requests"].contains(workspace.selected) {
+                if !detail {
+                    buttons.append(AnyComponentWithIdentity(id: "scopeSearch", component: AnyComponent(NavigationButtonComponent(
+                        content: .icon(imageName: "Navigation/Search"), pressed: { [weak workspace] _ in workspace?.search() }
+                    ))))
+                }
+                buttons.append(AnyComponentWithIdentity(id: "scopeCompose", component: AnyComponent(NavigationButtonComponent(
+                    content: .icon(imageName: "Chat List/ComposeIcon"), pressed: { [weak workspace] _ in workspace?.compose() }
+                ))))
+            }
+            return (ChatListHeaderComponent.Content(
+                title: workspace.scopeTitle, navigationBackTitle: nil, titleComponent: nil, chatListTitle: nil,
+                leftButton: nil, rightButtons: buttons,
+                backPressed: detail ? { [weak workspace] in workspace?.goBack() } : nil
+            ), nil)
+        }
         var primaryContent: ChatListHeaderComponent.Content?
         if let primaryContext = self.primaryContext {
             var displayBackButton: Bool = false
@@ -3530,6 +3607,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     }
     
     public func scrollToStories(peerId: EnginePeer.Id? = nil) {
+        showTelegram()
         self.chatListDisplayNode.scrollToStories(animated: false)
         
         if let peerId, let componentView = self.chatListHeaderView(), let storyPeerListView = componentView.storyPeerListView() {
@@ -4127,6 +4205,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     }
     
     func selectTab(id: ChatListFilterTabEntryId, switchToChatsIfNeeded: Bool = true) {
+        if switchToChatsIfNeeded { showTelegram() }
         if self.parent == nil, switchToChatsIfNeeded {
             if let navigationController = self.context.sharedContext.mainWindow?.viewController as? NavigationController {
                 for controller in navigationController.viewControllers {
@@ -4660,6 +4739,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     public private(set) var isSearchActive: Bool = false
     
     public func activateSearch(filter: ChatListSearchFilter, query: String? = nil) {
+        showTelegram()
         self.activateSearchInternal(isFromTabBar: false, filter: filter, query: query)
     }
     
@@ -4803,6 +4883,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     }
     
     public func activateCompose() {
+        showTelegram()
         self.composePressed()
     }
     

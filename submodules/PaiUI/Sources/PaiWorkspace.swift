@@ -8,11 +8,48 @@ import WebKit
 @available(iOS 16.0, *)
 public final class PaiWorkspace: PaiHostedController {
     private let model = WorkspaceModel()
+    public var changed: (() -> Void)?
+    public var selected: String { model.selected }
+    public var showingDetail: Bool { model.section == .messages && (model.key != nil || model.full) }
+    public var unreadOnly: Bool { model.unread }
+    public var channels: [(String, String)] { model.channels }
+    public var scopeTitle: String {
+        if model.section == .agents { return "Agents" }
+        if model.section == .requests { return "Requests" }
+        if model.full { return "Messages" }
+        if model.key != nil { return "Conversation" }
+        let title = channels.first { $0.0 == model.channel }?.1 ?? "All chats"
+        return model.unread ? title + " · Unread" : title
+    }
+
+    public func select(_ id: String, unread: Bool = false) {
+        model.key = nil
+        model.full = false
+        model.unread = unread
+        model.searching = false
+        model.requestFilter = nil
+        model.section = id == "agents" ? .agents : id == "requests" ? .requests : .messages
+        model.channel = model.section == .messages ? id : ""
+        changed?()
+    }
+
+    public func goBack() {
+        if model.full { model.full = false } else { model.key = nil }
+        changed?()
+    }
+
+    public func search() { model.searching.toggle() }
+    public func compose() {
+        model.full = true
+        model.load(model.key.map(DeskThread.destination) ?? DeskThread.home)
+        changed?()
+    }
 
     public init(context: AccountContext, navigation: NavigationController) {
         super.init(context: context)
         self.navigationPresentation = .default
-        self.tabBarItem = UITabBarItem(title: "Inbox", image: UIImage(systemName: "tray"), selectedImage: UIImage(systemName: "tray.fill"))
+        model.notify = { [weak self] in self?.changed?() }
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshBadge), name: PaiChat.needsChanged, object: nil)
         self.host(WorkspaceView(model: model, chat: { [weak navigation] agents, spot in
             guard let navigation else { return }
             PaiGroupChat.open(context: context, navigationController: navigation, agents: agents, spot: spot)
@@ -26,7 +63,11 @@ public final class PaiWorkspace: PaiHostedController {
 
     required public init(coder: NSCoder) { fatalError() }
 
+    @objc private func refreshBadge() { changed?() }
+
     public func open(_ url: URL) {
+        select("")
+        defer { changed?() }
         if url.scheme == "paigram", url.host == "requests" {
             model.section = .requests
         } else if url.scheme == "paigram", url.host == "agents" {
@@ -46,7 +87,13 @@ private final class WorkspaceModel: NSObject, ObservableObject, WKNavigationDele
     enum Section { case messages, agents, requests }
     @Published var section = Section.messages
     @Published var key: String?
-    @Published var channel = ""
+    @Published var channel = "telegram"
+    @Published var unread = false
+    @Published var searching = false
+    @Published var requestFilter: String?
+    var notify: (() -> Void)?
+    var channels = [("telegram","Telegram"), ("email","Email"), ("whatsapp","WhatsApp"), ("linkedin","LinkedIn"), ("viber","Viber"), ("datovka","Datovka")]
+    var selected: String { section == .agents ? "agents" : section == .requests ? "requests" : channel }
     @Published var full = false
     @Published var loading = false
     @Published var failed = false
@@ -106,27 +153,22 @@ private struct WorkspaceView: View {
     @State private var team = [PaiGlance.Member]()
     @State private var expanded = Set<String>()
     @State private var collapsed = Set<String>()
-    @State private var requestFilter: String?
     @State private var expandedRequests = Set<String>()
     @State private var signedIn = PaiAuth.isSignedIn
     @State private var filter = ""
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                section(.messages, "Messages", "bubble.left.and.bubble.right.fill")
-                section(.agents, "Agents", "person.2.fill")
-                section(.requests, "Requests", "checklist")
-            }.padding(4).background(Color(uiColor: .secondarySystemBackground), in: Capsule())
-                .padding(.horizontal, 12).padding(.vertical, 6)
             if model.section == .messages {
                 if signedIn && !model.full {
-                    DeskMessages(key: $model.key, channel: $model.channel) { target in
+                    DeskMessages(key: $model.key, channel: $model.channel, unread: $model.unread, searching: $model.searching, catalog: { channels in
+                        model.channels = channels
+                        model.notify?()
+                    }) { target in
                         model.full = true
                         model.load(target)
                     }
                 } else {
-                    if signedIn { Button(model.key == nil ? "Back to inbox" : "Back to conversation") { model.full = false }.padding(8) }
                     if model.failed {
                         Spacer()
                         Text("Couldn’t load Messages")
@@ -155,31 +197,11 @@ private struct WorkspaceView: View {
         .onReceive(NotificationCenter.default.publisher(for: PaiGlanceSync.updated)) { _ in readPlans() }
         .onReceive(NotificationCenter.default.publisher(for: PaiAuth.didChange)) { _ in sync() }
         .onChange(of: model.section) { _ in sync() }
-    }
 
-    private func section(_ value: WorkspaceModel.Section, _ title: String, _ symbol: String) -> some View {
-        let active = model.section == value
-        return Button {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                if active && value == .messages { model.key = nil; model.full = false }
-                if value == .requests { requestFilter = nil }
-                model.section = value
-            }
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: symbol)
-                if active { Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7) }
-                if value == .requests && !needs.isEmpty {
-                    Text(String(needs.count)).font(.caption.bold()).foregroundStyle(.white)
-                        .padding(.horizontal, 6).padding(.vertical, 2).background(Color.orange, in: Capsule())
-                }
-            }.foregroundColor(active ? .white : .secondary)
-            .frame(minWidth: 54, maxWidth: active ? .infinity : nil, minHeight: 44)
-            .background(active ? Color.accentColor : Color.clear, in: Capsule())
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(title)
-        .accessibilityValue(value == .requests ? String(needs.count) : "")
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .onChange(of: model.selected) { _ in model.notify?() }
+        .onChange(of: model.key) { _ in model.notify?() }
+        .onChange(of: model.full) { _ in model.notify?() }
+        .onChange(of: model.unread) { _ in model.notify?() }
     }
 
     private func sync() {
@@ -222,7 +244,7 @@ private struct WorkspaceView: View {
     }
 
     private func requests(_ slug: String?) {
-        requestFilter = slug
+        model.requestFilter = slug
         model.section = .requests
     }
 
@@ -265,7 +287,7 @@ private struct WorkspaceView: View {
                         withAnimation { if !collapsed.insert(slug).inserted { collapsed.remove(slug) } }
                     } label: {
                         Image(systemName: collapsed.contains(slug) ? "chevron.right" : "chevron.down")
-                            .font(.caption.bold()).frame(width: 26, height: 44).contentShape(Rectangle())
+                            .font(.caption.bold()).frame(width: 44, height: 44).contentShape(Rectangle())
                     }.accessibilityLabel(collapsed.contains(slug) ? "Show team" : "Hide team")
                 } else if !agent.isPai && filter.isEmpty {
                     Image(systemName: "arrow.turn.down.right").font(.caption).foregroundStyle(.tertiary).frame(width: 18)
@@ -286,7 +308,7 @@ private struct WorkspaceView: View {
                 if pending > 0 {
                     Button { requests(slug) } label: {
                         Text("\(pending)").font(.caption.bold()).foregroundStyle(.orange).frame(width: 26, height: 26)
-                            .background(Color.orange.opacity(0.17), in: Circle()).frame(height: 44)
+                            .background(Color.orange.opacity(0.17), in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
                     }.accessibilityLabel("\(pending) requests from \(agent.name)")
                 }
                 Button { togglePlan(slug) } label: {
@@ -298,7 +320,7 @@ private struct WorkspaceView: View {
                         }
                         Image(systemName: open ? "chevron.up" : "list.bullet").font(.caption.bold())
                     }.frame(width: 32, height: 32).frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel(open ? "Hide plan" : "Show plan")
+                }.accessibilityLabel(open ? "Hide plan" : "Show plan").accessibilityValue("\(done) of \(steps.count) complete")
             }.buttonStyle(.plain)
             .contextMenu {
                 Button { chat([slug], nil) } label: { Label("Message \(agent.name)", systemImage: "bubble.left") }
@@ -324,6 +346,12 @@ private struct WorkspaceView: View {
         }.padding(.leading, filter.isEmpty ? depth(agent) : 0)
     }
 
+    private func requestPreview(_ text: String) -> String {
+        guard text.hasPrefix("$") else { return text }
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        return lines.first { !$0.isEmpty && $0 != "$" && !$0.hasPrefix("set -") && !$0.hasPrefix("$ set -") && !$0.hasPrefix("umask ") } ?? text
+    }
+
     private func openRequest(_ need: PaiNeed) {
         if need.isApproval { approvals(); return }
         let spot = need.askId.map(PaiLink.Spot.ask) ?? need.draftId.map(PaiLink.Spot.draft) ?? need.messageId.map(PaiLink.Spot.message)
@@ -331,7 +359,7 @@ private struct WorkspaceView: View {
     }
 
     private var requestList: some View {
-        let visible = needs.filter { requestFilter == nil || $0.agent == requestFilter }
+        let visible = needs.filter { model.requestFilter == nil || $0.agent == model.requestFilter }
         return List {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
@@ -340,9 +368,9 @@ private struct WorkspaceView: View {
                             .background(Color.accentColor.opacity(0.15), in: Circle())
                     }.accessibilityLabel("All requests")
                     ForEach(agents.filter { agent in needs.contains { $0.agent == agent.slug } }) { agent in
-                        Button { requests(requestFilter == agent.slug ? nil : agent.slug) } label: {
-                            AgentFace(who: .of(agent), size: 42).padding(3).overlay(Circle().stroke(requestFilter == agent.slug ? Color.accentColor : .clear, lineWidth: 2))
-                        }.accessibilityLabel(agent.name)
+                        Button { requests(model.requestFilter == agent.slug ? nil : agent.slug) } label: {
+                            AgentFace(who: .of(agent), size: 42).padding(3).overlay(Circle().stroke(model.requestFilter == agent.slug ? Color.accentColor : .clear, lineWidth: 2))
+                        }.accessibilityLabel(agent.name).accessibilityAddTraits(model.requestFilter == agent.slug ? .isSelected : [])
                     }
                 }.padding(.vertical, 2)
             }.buttonStyle(.borderless)
@@ -365,7 +393,7 @@ private struct WorkspaceView: View {
                                         Image(systemName: need.isApproval ? "key.fill" : need.draftId != nil ? "doc.text" : need.question.hasPrefix("$") ? "terminal" : "questionmark.bubble")
                                             .foregroundStyle(.orange).font(.caption)
                                     }
-                                    Text(need.question).lineLimit(expanded ? nil : 2).font(.subheadline).foregroundStyle(.secondary)
+                                    Text(expanded ? need.question : requestPreview(need.question)).lineLimit(expanded ? nil : 2).font(.subheadline).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
                             }.contentShape(Rectangle())

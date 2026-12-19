@@ -108,13 +108,14 @@ private struct DeskPortrait: View {
 struct DeskMessages: View {
     @Binding var key: String?
     @Binding var channel: String
+    @Binding var unread: Bool
+    @Binding var searching: Bool
+    let catalog: ([(String, String)]) -> Void
     let full: (URL) -> Void
     @State private var page: InboxPage?
     @State private var loadedChannel = ""
     @State private var history: History?
     @State private var search = ""
-    @State private var unread = false
-    @State private var searching = false
     @FocusState private var focused: Bool
     @State private var failed = false
     @State private var revision = UUID()
@@ -135,6 +136,7 @@ struct DeskMessages: View {
                 guard !Task.isCancelled, generation == request, channel == filter, key == nil else { return }
                 loadedChannel = filter
                 page = fresh
+                catalog(fresh.channels.map { ($0.name, $0.title) })
             }
         } catch {
             if !Task.isCancelled && generation == request { failed = true }
@@ -143,44 +145,17 @@ struct DeskMessages: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let key {
+            if searching && key == nil {
                 HStack {
-                    Button { self.key = nil } label: { Label("Inbox", systemImage: "chevron.left") }
-                    Spacer()
-                    Text(page?.threads.first(where: { $0.key == key })?.title ?? history?.messages.last?.threadTitle ?? "").font(.headline).lineLimit(1)
-                    Spacer()
-                    Button("Reply") { full(DeskThread.destination(key)) }
-                }.padding(.horizontal).frame(minHeight: 46)
-            } else {
-                HStack(spacing: 0) {
-                    if searching {
-                        TextField("Filter recent conversations", text: $search)
-                            .focused($focused).padding(.leading, 14)
-                            .submitLabel(.search)
-                    } else {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 4) {
-                                chip("", "All")
-                                ForEach(page?.channels ?? [], id: \.name) { item in chip(item.name, item.title) }
-                            }.padding(.horizontal, 8)
-                        }.fixedSize(horizontal: false, vertical: true)
-                    }
-                    Menu {
-                        Button { searching = true; focused = true } label: { Label("Search", systemImage: "magnifyingglass") }
-                        Button { unread.toggle() } label: { Label(unread ? "Show all" : "Unread only", systemImage: "envelope.badge") }
-                        Button { full(DeskThread.home) } label: { Label("Full Messages", systemImage: "square.and.pencil") }
-                    } label: {
-                        Image(systemName: searching ? "xmark.circle.fill" : unread ? "envelope.badge" : "magnifyingglass")
-                            .font(.body.bold()).frame(width: 44, height: 44)
-                    } primaryAction: {
-                        if unread && !searching { unread = false; return }
-                        searching.toggle()
-                        if !searching { search = "" }
-                        focused = searching
-                    }.accessibilityLabel("Search and filters")
-                }.frame(height: 56).padding(.trailing, 6)
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Filter recent conversations", text: $search)
+                        .focused($focused).submitLabel(.search)
+                    Button { searching = false } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Close search")
+                }.padding(.leading, 14).padding(.trailing, 8)
+                .onAppear { focused = true }
             }
-            Divider()
             if failed {
                 Text("Messages is unavailable").font(.subheadline).padding(.top)
                 HStack {
@@ -198,24 +173,11 @@ struct DeskMessages: View {
                 Spacer()
             }
         }.task(id: revision) { await reload() }
+        .onChange(of: searching) { if !$0 { search = "" } }
         .onChange(of: key) { _ in history = nil; revision = UUID() }
         .onChange(of: channel) { _ in search = ""; revision = UUID() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in revision = UUID() }
         .onReceive(PaiHost.store.events.filter { $0.kind == "messages.message" }.debounce(for: .milliseconds(500), scheduler: RunLoop.main)) { _ in revision = UUID() }
-    }
-
-    private func chip(_ id: String, _ title: String) -> some View {
-        let active = channel == id
-        return Menu {
-            Button { channel = id; unread = false } label: { Label(title, systemImage: "bubble.left.and.bubble.right") }
-            Button { channel = id; unread = true } label: { Label("Unread only", systemImage: "envelope.badge") }
-            Button { full(DeskThread.home) } label: { Label("Full Messages", systemImage: "square.and.pencil") }
-        } label: {
-            ChannelMark(name: id, size: 34)
-                .padding(3).overlay(Circle().stroke(active ? Color.accentColor : .clear, lineWidth: 2))
-                .frame(width: 44, height: 48).contentShape(Rectangle())
-        } primaryAction: { channel = id; unread = false }
-        .accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private static func stamp(_ milliseconds: Double) -> String {
@@ -234,7 +196,9 @@ struct DeskMessages: View {
     private func rows(_ page: InboxPage) -> some View {
         let visible = page.threads.filter { (!unread || $0.unread > 0) && (search.isEmpty || ($0.title + " " + $0.preview).localizedCaseInsensitiveContains(search)) }
         return List {
-            if visible.isEmpty { Text("No matching conversations").foregroundStyle(.secondary) }
+            if visible.isEmpty {
+                Text(!search.isEmpty ? "No matching conversations" : unread ? "No unread conversations" : "No conversations yet").foregroundStyle(.secondary)
+            }
             ForEach(visible, id: \.key) { row in
                 Button { key = row.key } label: {
                     HStack(spacing: 12) {
@@ -263,7 +227,7 @@ struct DeskMessages: View {
                 .contextMenu {
                     Button { key = row.key } label: { Label("Open", systemImage: "bubble.left") }
                     Button { full(DeskThread.destination(row.key)) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                    Button { channel = row.channel } label: { Label(page.channels.first { $0.name == row.channel }?.title ?? row.channel, systemImage: "line.3.horizontal.decrease.circle") }
+                    Button { channel = row.channel; unread = false } label: { Label(page.channels.first { $0.name == row.channel }?.title ?? row.channel, systemImage: "line.3.horizontal.decrease.circle") }
                 }
             }
         }.listStyle(.plain).refreshable { await reload() }

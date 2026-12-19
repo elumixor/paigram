@@ -1,3 +1,4 @@
+import PaiUI
 import Foundation
 import UIKit
 import AsyncDisplayKit
@@ -1515,10 +1516,31 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             )
         }
         
+        let external = self.controller?.showingScope == true
+        var scopes: [HorizontalTabsComponent.Tab] = []
+        var scopeId: String?
+        if #available(iOS 16.0, *), let workspace = self.controller?.paiWorkspace,
+           !isEditing, !isReorderingFilters, inlineStackContainerNode == nil, isSearchDisplayControllerActive == nil {
+            if external { scopeId = workspace.selected }
+            var entries = [("", "All chats"), ("agents", "Agents"), ("requests", "Requests")]
+            entries += workspace.channels.filter { $0.0 != "telegram" }
+            for (id, title) in entries {
+                let count = id == "requests" && PaiAuth.isSignedIn ? PaiChat.needs.count : 0
+                scopes.append(HorizontalTabsComponent.Tab(
+                    id: id, content: .custom(AnyComponent(ChatScopeIcon(id: id, title: title, selected: scopeId == id, theme: presentationData.theme))),
+                    badge: count > 0 ? .init(title: String(count), isAccent: true) : nil,
+                    action: { [weak workspace] in workspace?.select(id) },
+                    contextAction: { [weak self] source, gesture in
+                        self?.controller?.scopeMenu(id: id, title: title, source: source, gesture: gesture)
+                    }
+                ))
+            }
+        }
         var navigationHeaderPanels: AnyComponent<Empty>?
-        if self.controller?.tabContainerData != nil || !panels.isEmpty {
+        if self.controller?.tabContainerData != nil || !panels.isEmpty || !scopes.isEmpty {
             var tabs: AnyComponent<Empty>?
-            if let tabContainerData = self.controller?.tabContainerData, tabContainerData.0.count > 1, !(self.inlineStackContainerNode?.coversMainList ?? false) {
+            let tabContainerData = self.controller?.tabContainerData ?? ([.all(unreadCount: 0)], false, nil)
+            if (tabContainerData.0.count > 1 || !scopes.isEmpty), !(self.inlineStackContainerNode?.coversMainList ?? false) {
                 let folderFilterIndex: (ChatListFilterTabEntryId, [ChatListFilterTabEntry]) -> Int? = { id, entries in
                     var index = 0
                     for entry in entries {
@@ -1547,10 +1569,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 
                 let isEditing = self.isReorderingFilters || (self.mainContainerNode.currentItemNode.currentState.editing && !self.didBeginSelectingChatsWhileEditing)
                 
-                tabs = AnyComponent(HorizontalTabsComponent(
-                    context: self.context,
-                    theme: self.presentationData.theme,
-                    tabs: tabContainerData.0.map { entry -> HorizontalTabsComponent.Tab in
+                var folderTabs = tabContainerData.0.map { entry -> HorizontalTabsComponent.Tab in
                         let id: HorizontalTabsComponent.Tab.Id
                         let title: HorizontalTabsComponent.Tab.Title
                         var badge: HorizontalTabsComponent.Tab.Badge?
@@ -1573,10 +1592,14 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                         
                         return HorizontalTabsComponent.Tab(
                             id: id,
-                            content: .title(title),
+                            content: isMainTab && !scopes.isEmpty
+                                ? .custom(AnyComponent(ChatScopeIcon(id: "telegram", title: "Telegram", selected: !external && selectedTab == AnyHashable(Int32.min), theme: self.presentationData.theme)))
+                                : .title(title),
                             badge: badge,
                             action: { [weak self] in
-                                guard let self, let tabContainerData = self.controller?.tabContainerData else {
+                                guard let self else { return }
+                                if case .all = entry { self.controller?.showTelegram() }
+                                guard let tabContainerData = self.controller?.tabContainerData else {
                                     return
                                 }
                                 
@@ -1647,8 +1670,15 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                                 }
                             }
                         )
-                    },
-                    selectedTab: selectedTab,
+                    }
+                if !scopes.isEmpty, let main = folderTabs.firstIndex(where: { $0.id == AnyHashable(Int32.min) }) {
+                    scopes.insert(folderTabs.remove(at: main), at: 1)
+                }
+                tabs = AnyComponent(HorizontalTabsComponent(
+                    context: self.context,
+                    theme: self.presentationData.theme,
+                    tabs: scopes + folderTabs,
+                    selectedTab: scopeId.map { AnyHashable($0) } ?? selectedTab,
                     isEditing: isEditing,
                     liftWhileSwitching: layout.deviceMetrics.type != .tablet
                 ))
@@ -1680,12 +1710,12 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 strings: self.presentationData.strings,
                 statusBarHeight: layout.statusBarHeight ?? 0.0,
                 sideInset: layout.safeInsets.left,
-                search: ChatListNavigationBar.Search(isEnabled: true),
+                search: external ? nil : ChatListNavigationBar.Search(isEnabled: true),
                 activeSearch: self.isSearchDisplayControllerActive,
                 primaryContent: headerContent?.primaryContent,
                 secondaryContent: headerContent?.secondaryContent,
                 secondaryTransition: self.inlineStackContainerTransitionFraction,
-                storySubscriptions: effectiveStorySubscriptions,
+                storySubscriptions: external ? nil : effectiveStorySubscriptions,
                 storiesIncludeHidden: self.location == .chatList(groupId: .archive),
                 uploadProgress: self.controller?.storyUploadProgress ?? [:],
                 headerPanels: navigationHeaderPanels,
@@ -1738,6 +1768,24 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
             transition.setFrame(view: navigationBarComponentView, frame: CGRect(origin: CGPoint(), size: navigationBarSize))
             
+            if #available(iOS 16.0, *), let workspace = self.controller?.paiWorkspace {
+                self.mainContainerNode.isHidden = external
+                if external {
+                    var child = layout
+                    child.statusBarHeight = nil
+                    child.intrinsicInsets.top = 0
+                    child.safeInsets.top = 0
+                    child.size.height = max(0, layout.size.height - navigationBarSize.height)
+                    if workspace.view.superview == nil {
+                        self.view.insertSubview(workspace.view, belowSubview: navigationBarComponentView)
+                    }
+                    workspace.view.frame = CGRect(origin: CGPoint(x: 0, y: navigationBarSize.height), size: child.size)
+                    workspace.containerLayoutUpdated(child, transition: .immediate)
+                } else if workspace.isNodeLoaded, workspace.view.superview != nil {
+                    workspace.view.endEditing(true)
+                    workspace.view.removeFromSuperview()
+                }
+            }
             return (navigationBarSize.height, 0.0)
         } else {
             return (0.0, 0.0)
@@ -1778,7 +1826,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         
         var offset = resultingOffset
-        if self.isSearchDisplayControllerActive != nil {
+        if self.isSearchDisplayControllerActive != nil || self.controller?.showingScope == true {
             offset = 0.0
         }
         
