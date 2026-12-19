@@ -10,6 +10,7 @@ private struct InboxPage: Decodable {
         let unread: Int
         let last: Double
         let avatar: Avatar?
+        let telegram: DeskTelegramTarget?
     }
     let channels: [Channel]
     let threads: [Row]
@@ -19,10 +20,17 @@ private struct History: Decodable {
     struct Message: Decodable, Identifiable {
         struct Part: Decodable { let kind: String }
         let id, direction, threadTitle, fromName, text, subject: String
+        let channel, thread, topic, link: String?
+        let isGroup: Bool?
+        var telegram: DeskTelegramTarget? {
+            guard channel == "telegram", let thread, let isGroup else { return nil }
+            return DeskTelegramTarget(thread: thread, isGroup: isGroup, topic: topic, link: link, id: id, owner: nil)
+        }
         let parts: [Part]
         let at: Double
     }
     let messages: [Message]
+    let telegram: DeskTelegramTarget?
 }
 
 @available(iOS 16.0, *)
@@ -106,7 +114,11 @@ private struct DeskPortrait: View {
 
 @available(iOS 16.0, *)
 struct DeskMessages: View {
+    @ObservedObject var telegram: DeskTelegramNavigation
     @Binding var key: String?
+    @Binding var source: String
+    @Binding var reply: Bool
+    @Binding var event: String?
     @Binding var channel: String
     let openTelegram: () -> Void
     @Binding var unread: Bool
@@ -123,16 +135,50 @@ struct DeskMessages: View {
     @State private var revision = UUID()
     @State private var generation = UUID()
 
-    private func reload() async {
+    private func open(_ row: InboxPage.Row, replying: Bool = false) {
+        let service = channel.isEmpty ? row.channel : channel
+        focused = false
+        telegram.cancel()
+        if service == "telegram", let target = row.telegram {
+            telegram.open(target, key: row.key, reply: replying)
+        } else if replying && service != "telegram" {
+            full(DeskThread.destination(row.key))
+        } else {
+            // Older Pai deployments only include peer details on the history endpoint.
+            event = nil
+            source = service
+            reply = replying
+            key = row.key
+        }
+    }
+
+    @MainActor private func reload() async {
         let request = UUID()
         generation = request
         failed = false
         do {
             if let key {
-                let fresh = try await DeskAPI.fetch(History.self, query: ["t": key])
-                guard !Task.isCancelled, generation == request, self.key == key else { return }
-                history = fresh
-                if let message = fresh.messages.last {
+                var query = ["t": key]
+                let tapped = event
+                if !source.isEmpty { query["channel"] = source }
+                if let tapped { query["event"] = tapped }
+                let fresh = try await DeskAPI.fetch(History.self, query: query)
+                guard !Task.isCancelled, generation == request, self.key == key, event == tapped else { return }
+                let service = source.isEmpty ? fresh.messages.last?.channel : source
+                if service == "telegram" || key.hasPrefix("telegram:") {
+                    let target = fresh.telegram ?? fresh.messages.last(where: { $0.channel == "telegram" })?.telegram
+                    self.key = nil
+                    telegram.open(target, key: key, reply: reply, event: tapped)
+                    return
+                }
+                // A refresh in a mixed person thread must never replace a conversation or
+                // render Telegram messages as static bubbles in another service's history.
+                if let service { source = service }
+                let messages = fresh.messages.filter {
+                    $0.channel != "telegram" && ($0.channel == nil || service == nil || $0.channel == service)
+                }
+                history = History(messages: messages, telegram: fresh.telegram)
+                if let message = messages.last {
                     subject(message.subject.isEmpty ? message.threadTitle : message.fromName)
                 }
             } else {
@@ -165,7 +211,11 @@ struct DeskMessages: View {
                 Text("Messages is unavailable").font(.subheadline).padding(.top)
                 HStack {
                     Button("Retry") { revision = UUID() }
-                    Button("Full Messages") { full(key.map(DeskThread.destination) ?? DeskThread.home) }
+                    if key == nil {
+                        Button("Full Messages") { full(DeskThread.home) }
+                    } else {
+                        Button("Back") { key = nil }
+                    }
                 }.buttonStyle(.bordered)
             }
             if key != nil, let history {
@@ -178,7 +228,13 @@ struct DeskMessages: View {
                 Spacer()
             }
         }.task(id: revision) { await reload() }
+        .alert("Telegram", isPresented: Binding(get: { telegram.error != nil }, set: { if !$0 { telegram.error = nil } })) {
+            Button("Telegram chats", action: openTelegram)
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(telegram.error ?? "") }
+        .onDisappear { telegram.cancel() }
         .onChange(of: searching) { if !$0 { search = "" } }
+        .onChange(of: event) { _ in if key != nil { history = nil; revision = UUID() } }
         .onChange(of: key) { _ in history = nil; revision = UUID() }
         .onChange(of: channel) { _ in search = ""; revision = UUID() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in revision = UUID() }
@@ -205,7 +261,7 @@ struct DeskMessages: View {
                 Text(!search.isEmpty ? "No matching conversations" : unread ? "No unread conversations" : "No conversations yet").foregroundStyle(.secondary)
             }
             ForEach(visible, id: \.key) { row in
-                Button { key = row.key } label: {
+                Button { open(row) } label: {
                     HStack(spacing: 12) {
                         DeskPortrait(row: row).overlay(alignment: .bottomTrailing) {
                             if channel.isEmpty {
@@ -218,6 +274,7 @@ struct DeskMessages: View {
                             HStack {
                                 Text(row.title).font(.headline).lineLimit(1)
                                 Spacer()
+                                if telegram.pending == row.key { ProgressView().controlSize(.small) }
                                 Text(Self.stamp(row.last)).font(.caption).foregroundStyle(.secondary).fixedSize()
                             }
                             HStack {
@@ -233,8 +290,13 @@ struct DeskMessages: View {
                 .id(row.key == visible.first?.key ? "scope-start" : row.key)
                 .accessibilityHint(page.channels.first { $0.name == row.channel }?.title ?? row.channel)
                 .contextMenu {
-                    Button { key = row.key } label: { Label("Open", systemImage: "bubble.left") }
-                    Button { full(DeskThread.destination(row.key)) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                    Button { open(row) } label: { Label("Open", systemImage: "bubble.left") }
+                    if row.key.hasPrefix("person:") && (channel.isEmpty ? row.channel : channel) != "telegram" {
+                        // The service composer lets people choose among all linked services.
+                        Button { open(row, replying: true) } label: { Label("Full Messages", systemImage: "bubble.left.and.bubble.right") }
+                    } else {
+                        Button { open(row, replying: true) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                    }
                     Button {
                         if row.channel == "telegram" { openTelegram() }
                         else { channel = row.channel; unread = false }
@@ -265,6 +327,11 @@ struct DeskMessages: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(spacing: 8) {
+                    if let target = history.telegram, let key {
+                        Button { telegram.open(target, key: key, reply: false) } label: {
+                            Label("Open Telegram chat", systemImage: "paperplane")
+                        }.buttonStyle(.bordered)
+                    }
                     if history.messages.isEmpty { Text("No messages").foregroundStyle(.secondary) }
                     ForEach(history.messages) { message in
                         let own = message.direction == "out"

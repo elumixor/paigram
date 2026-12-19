@@ -13,6 +13,15 @@ public enum DeskThread {
         return destination(key)
     }
 
+    /// A person can have several services. A notification selects the one that generated it.
+    static func source(_ url: URL, key: String) -> String {
+        if key.hasPrefix("telegram:") { return "telegram" }
+        guard key.hasPrefix("person:"), let source = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "source" })?.value,
+              source.range(of: "^[a-z0-9-]{1,40}$", options: .regularExpression) != nil else { return "" }
+        return source
+    }
+
     public static func destination(_ key: String) -> URL {
         var result = URLComponents(url: home, resolvingAgainstBaseURL: false)!
         result.queryItems = [URLQueryItem(name: "t", value: key)]

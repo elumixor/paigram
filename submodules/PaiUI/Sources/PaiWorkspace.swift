@@ -8,10 +8,11 @@ import WebKit
 @available(iOS 16.0, *)
 public final class PaiWorkspace: PaiHostedController {
     private let model = WorkspaceModel()
+    private let telegram: DeskTelegramNavigation
     public var changed: (() -> Void)?
     public var selected: String { model.selected }
     public var showingDetail: Bool { model.section == .messages && (model.key != nil || model.full) }
-    public var canCompose: Bool { !model.full && PaiAuth.isSignedIn && model.section == .messages }
+    public var canCompose: Bool { !model.full && PaiAuth.isSignedIn && model.section == .messages && (model.key == nil || !model.subject.isEmpty) }
     public var openTelegram: (() -> Void)? {
         get { model.openTelegram }
         set { model.openTelegram = newValue }
@@ -28,6 +29,10 @@ public final class PaiWorkspace: PaiHostedController {
     }
 
     public func select(_ id: String, unread: Bool = false) {
+        telegram.cancel()
+        model.source = ""
+        model.reply = false
+        model.event = nil
         model.key = nil
         model.full = false
         model.unread = unread
@@ -39,15 +44,18 @@ public final class PaiWorkspace: PaiHostedController {
     }
 
     public func goBack() {
+        telegram.cancel()
         if model.full { model.full = false } else { model.key = nil }
         changed?()
     }
 
     public func search() {
+        telegram.cancel()
         if showingDetail { model.key = nil; model.full = false }
         model.searching.toggle()
     }
     public func compose() {
+        telegram.cancel()
         guard canCompose else { return }
         model.full = true
         model.load(model.key.map(DeskThread.destination) ?? DeskThread.home)
@@ -55,11 +63,12 @@ public final class PaiWorkspace: PaiHostedController {
     }
 
     public init(context: AccountContext, navigation: NavigationController) {
+        telegram = DeskTelegramNavigation(context: context, navigation: navigation)
         super.init(context: context)
         self.navigationPresentation = .default
         model.notify = { [weak self] in self?.changed?() }
         NotificationCenter.default.addObserver(self, selector: #selector(refreshBadge), name: PaiChat.needsChanged, object: nil)
-        self.host(WorkspaceView(model: model, chat: { [weak navigation] agents, spot in
+        self.host(WorkspaceView(model: model, telegram: telegram, chat: { [weak navigation] agents, spot in
             guard let navigation else { return }
             PaiGroupChat.open(context: context, navigationController: navigation, agents: agents, spot: spot)
         }, approvals: { [weak navigation] in
@@ -85,7 +94,16 @@ public final class PaiWorkspace: PaiHostedController {
             model.section = .messages
             model.full = false
             model.key = DeskThread.url(url).flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first?.value }
-            if !PaiAuth.isSignedIn, let target = DeskThread.url(url) { model.load(target) }
+            if let key = model.key {
+                model.source = DeskThread.source(url, key: key)
+                if model.source == "telegram" {
+                    model.event = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "event" })?.value
+                }
+                if !PaiAuth.isSignedIn {
+                    if model.source == "telegram" || key.hasPrefix("telegram:") { model.openTelegram?(); return }
+                    model.load(DeskThread.destination(key))
+                }
+            }
             if url.scheme == "paigram" { model.channel = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "channel" })?.value ?? "" }
         }
     }
@@ -97,6 +115,9 @@ private final class WorkspaceModel: NSObject, ObservableObject, WKNavigationDele
     @Published var section = Section.messages
     @Published var key: String? { didSet { if oldValue != key { subject = "" } } }
     var subject = ""
+    @Published var source = ""
+    @Published var reply = false
+    @Published var event: String?
     @Published var channel = "telegram"
     @Published var unread = false
     @Published var searching = false
@@ -157,6 +178,7 @@ private struct DeskInbox: UIViewRepresentable {
 private struct WorkspaceView: View {
     @EnvironmentObject var insets: PaiInsets
     @ObservedObject var model: WorkspaceModel
+    let telegram: DeskTelegramNavigation
     let chat: ([String], PaiLink.Spot?) -> Void
     let approvals: () -> Void
     let settings: () -> Void
@@ -184,7 +206,7 @@ private struct WorkspaceView: View {
         VStack(spacing: 0) {
             if model.section == .messages {
                 if signedIn && !model.full {
-                    DeskMessages(key: $model.key, channel: $model.channel, openTelegram: { model.openTelegram?() }, unread: $model.unread, searching: $model.searching, subject: { title in
+                    DeskMessages(telegram: telegram, key: $model.key, source: $model.source, reply: $model.reply, event: $model.event, channel: $model.channel, openTelegram: { model.openTelegram?() }, unread: $model.unread, searching: $model.searching, subject: { title in
                         model.subject = title
                         model.notify?()
                     }, catalog: { channels in
