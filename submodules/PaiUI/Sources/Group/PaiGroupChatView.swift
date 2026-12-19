@@ -12,9 +12,11 @@ struct PaiGroupChatView: View {
     @EnvironmentObject private var insets: PaiInsets
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let team: Bool
-    let back: () -> Void
     let openProfile: (String) -> Void
     let openApprovals: () -> Void
+
+    @State private var expanded = false
+    private var showsFilters: Bool { team || expanded || chat.filters.count != 1 || chat.pendingOnly }
 
     @State private var replyTo: PaiLogMessage?
     /// The items on screen now: "to the latest" shows while the newest is not.
@@ -25,7 +27,7 @@ struct PaiGroupChatView: View {
         let items = PaiGroupItems.build(rows: chat.rows, pending: chat.pending, busy: chat.busy, newSince: chat.marksAtOpen)
         let atNewest = items.last.map { onScreen.contains($0.id) } ?? true
         VStack(spacing: 0) {
-            PaiGroupHeader(store: store, chat: chat, team: team, back: back, openProfile: openProfile, openApprovals: openApprovals)
+            PaiGroupHeader(store: store, chat: chat, showsFilters: showsFilters, expanded: $expanded, openProfile: openProfile, openApprovals: openApprovals)
             ScrollViewReader { proxy in
                 ZStack(alignment: .bottomTrailing) {
                     list(items)
@@ -82,6 +84,7 @@ struct PaiGroupChatView: View {
             .padding(.vertical, 8)
         }
         .flipped()
+        .chatScrollEdge(enabled: !showsFilters)
         .scrollDismissesKeyboard(.interactively)
     }
 

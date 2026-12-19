@@ -135,6 +135,7 @@ extension EnvironmentValues {
 /// The look of the screen now, swapped whenever his theme or wallpaper changes.
 @available(iOS 16.0, *)
 final class PaiChatLookHolder: ObservableObject {
+    weak var controller: PaiConversationController?
     @Published var look: PaiChatLook
 
     init(_ look: PaiChatLook) {

@@ -17,22 +17,47 @@ struct PaiGroupRow: View {
     @Environment(\.paiLook) private var look
 
     var body: some View {
+        let plain = isPlainMessage
         Group {
-            if PaiGroupItems.isEvent(row) {
+            if plain {
+                let groupSender = row.from != "user" && !isDirect
+                PaiTextMessage(text: row.body, incoming: row.from != "user", sender: groupSender ? name : nil,
+                               date: row.date, place: place, reply: reply)
+                    .overlay(alignment: .bottomLeading) {
+                        if groupSender && place.last { faceButton.padding(.leading, 4) }
+                    }
+                    .padding(.horizontal, -9)
+            } else if PaiGroupItems.isEvent(row) {
                 PaiGroupEventLine(row: row)
             } else if row.from == "user" {
                 PaiGroupMyBubble(row: row, place: place, store: store, reply: reply)
+            } else if isDirect {
+                content.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, -7).padding(.trailing, 48)
             } else {
                 agentRow
             }
         }
-        .padding(.top, place.first ? 6 : 0)
+        .padding(.top, !plain && place.first ? 6 : 0)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color.accentColor.opacity(flashed ? 0.18 : 0))
                 .padding(.horizontal, -6)
         )
     }
+
+    // A plain text exchange uses Telegram's own layout. Keep the markdown,
+    // reply, media and interactive card views whenever the row needs any of them.
+    private var isPlainMessage: Bool {
+        guard row.kind == "chat", !row.body.isEmpty, !PaiGroupItems.isEvent(row),
+              chat.leads[row.id] == nil, row.meta.event == nil, row.meta.askId == nil,
+              row.meta.draftId == nil, row.meta.run == nil, row.meta.quote == nil,
+              row.meta.route?.session == nil, row.meta.reached?.all.isEmpty != false,
+              row.meta.files?.isEmpty != false, row.meta.images?.isEmpty != false,
+              row.meta.artifacts?.isEmpty != false, row.blockPictures.isEmpty else { return false }
+        return PaiTextMessage.isPlain(row.body)
+    }
+
+    private var isDirect: Bool { chat.filters == [row.from] }
 
     private var agent: PaiAgent? { store.agent(row.from) ?? row.meta.agent.flatMap(store.agent) }
 
@@ -43,17 +68,21 @@ struct PaiGroupRow: View {
         return row.from
     }
 
+    private var faceButton: some View {
+        Button { if let agent { openProfile(agent.slug) } } label: {
+            AgentFace(who: agent.map(AgentFace.Who.of) ?? .init(slug: row.from, name: name, avatar: nil), size: Self.face)
+                .frame(width: 40, height: 44, alignment: .bottom).contentShape(Rectangle())
+        }
+        .buttonStyle(PaiPressStyle())
+        .accessibilityLabel("Open \(name) profile")
+        .disabled(agent == nil)
+    }
+
     /// Reserve the same avatar column throughout a run, including rows without the face.
     private var agentRow: some View {
         HStack(alignment: .bottom, spacing: 3) {
             if place.last {
-                Button { if let agent { openProfile(agent.slug) } } label: {
-                    AgentFace(who: agent.map(AgentFace.Who.of) ?? .init(slug: row.from, name: name, avatar: nil), size: Self.face)
-                        .frame(width: 40, height: 44, alignment: .bottom).contentShape(Rectangle())
-                }
-                .buttonStyle(PaiPressStyle())
-                .accessibilityLabel("Open \(name) profile")
-                .disabled(agent == nil)
+                faceButton
             } else {
                 Color.clear.frame(width: 40, height: 1)
             }
@@ -66,7 +95,9 @@ struct PaiGroupRow: View {
         PaiBubble(incoming: true, place: place) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(PaiAgentColor.name(row.from))
+                    if !isDirect {
+                        Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(PaiAgentColor.name(row.from))
+                    }
                     Spacer(minLength: 4)
                     PaiBubbleTime(date: row.date, color: look.incoming.secondary)
                 }
@@ -89,7 +120,7 @@ struct PaiGroupRow: View {
         } else if row.meta.event == "call.ended" {
             agentCard { PaiCallEndedCard(row: row, slug: row.meta.agent ?? row.from) }
         } else {
-            PaiGroupAgentBubble(row: row, name: name, lead: chat.leads[row.id], place: place, reply: reply)
+            PaiGroupAgentBubble(row: row, name: isDirect ? nil : name, lead: chat.leads[row.id], place: place, reply: reply)
         }
     }
 }

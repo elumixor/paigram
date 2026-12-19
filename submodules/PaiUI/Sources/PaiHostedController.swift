@@ -20,10 +20,10 @@ open class PaiHostedController: ViewController {
     private var presentationDataDisposable: Disposable?
     private var hosting: UIViewController?
 
-    public init(context: AccountContext) {
+    public init(context: AccountContext, navigationBar: NavigationBarPresentationData? = nil) {
         self.context = context
         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        super.init(navigationBarPresentationData: nil)
+        super.init(navigationBarPresentationData: navigationBar)
         self.navigationPresentation = .modal
         self.presentationDataDisposable = (context.sharedContext.presentationData |> deliverOnMainQueue).start(next: { [weak self] presentationData in
             guard let self else { return }
@@ -85,7 +85,7 @@ open class PaiHostedController: ViewController {
         guard let hosting = self.hosting else { return }
         // Telegram's containers do not pass UIKit's safe area down, and the modal layout reports no
         // bottom inset of its own, so the window's is the floor.
-        let top = layout.insets(options: [.statusBar]).top
+        let top = self.navigationBar == nil || !self.displayNavigationBar ? layout.insets(options: [.statusBar]).top : self.navigationLayout(layout: layout).navigationFrame.maxY
         let deviceBottom = layout.deviceMetrics.onScreenNavigationHeight(inLandscape: layout.size.width > layout.size.height, systemOnScreenNavigationHeight: nil) ?? 0.0
         let bottom = max(layout.intrinsicInsets.bottom, layout.safeInsets.bottom, deviceBottom, layout.inputHeight ?? 0.0)
         transition.updateFrame(view: hosting.view, frame: CGRect(x: 0, y: top, width: layout.size.width, height: max(0, layout.size.height - top)))

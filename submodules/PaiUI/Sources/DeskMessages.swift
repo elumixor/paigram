@@ -4,7 +4,7 @@ import Display
 import Foundation
 import SwiftUI
 
-private struct InboxPage: Decodable {
+struct InboxPage: Decodable {
     struct Channel: Decodable { let name, title: String }
     struct Avatar: Decodable, Hashable { let channel, account, peer: String }
     struct Row: Decodable {
@@ -109,15 +109,17 @@ private struct ChannelMark: View {
 
 @available(iOS 16.0, *)
 private struct DeskPortrait: View {
-    let row: InboxPage.Row
+    let key: String
+    let title: String
+    let avatar: InboxPage.Avatar?
     let size: CGFloat
     @State private var image: UIImage?
     var body: some View {
-        Image(uiImage: image ?? PaiAvatars.placeholder(name: row.title, slug: row.key, size: size))
+        Image(uiImage: image ?? PaiAvatars.placeholder(name: title, slug: key, size: size))
             .resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
-            .task(id: row.avatar) {
+            .task(id: avatar) {
                 image = nil
-                if let ref = row.avatar, let loaded = await DeskAPI.portrait(ref), !Task.isCancelled { image = loaded }
+                if let ref = avatar, let loaded = await DeskAPI.portrait(ref), !Task.isCancelled { image = loaded }
             }
     }
 }
@@ -151,7 +153,7 @@ struct DeskMessages: View {
         } else if replying && service != "telegram" {
             full(DeskThread.destination(row.key))
         } else if service != "telegram" {
-            conversation(DeskConversation(key: row.key, service: service, title: row.title))
+            conversation(DeskConversation(key: row.key, service: service, title: row.title, avatar: row.avatar))
         } else {
             // Older Pai deployments only include peer details on the history endpoint.
             event = nil
@@ -246,7 +248,7 @@ struct DeskMessages: View {
             ForEach(visible, id: \.key) { row in
                 WorkspaceRow(summary: PaiRowSummary(key: row.key, title: row.title, preview: Self.preview(row.preview),
                     milliseconds: row.last, count: row.unread), action: { open(row) }) { size in
-                    DeskPortrait(row: row, size: size).overlay(alignment: .bottomTrailing) {
+                    DeskPortrait(key: row.key, title: row.title, avatar: row.avatar, size: size).overlay(alignment: .bottomTrailing) {
                         if channel.isEmpty {
                             ChannelMark(name: row.channel, size: 22)
                                 .overlay(Circle().stroke(Color(uiColor: style.data.theme.chatList.itemBackgroundColor), lineWidth: 2))
@@ -281,6 +283,7 @@ struct DeskConversation {
     let key: String
     let service: String
     let title: String
+    var avatar: InboxPage.Avatar?
     var initial: History?
 }
 
@@ -295,7 +298,7 @@ final class DeskConversationController: PaiConversationController {
         let look = self.look
         host(PaiSignInGate(close: back) {
             PaiLookedChat(look: look) {
-                DeskTranscript(thread: thread, channelName: channelName, telegram: telegram, back: back, reply: reply)
+                DeskTranscript(thread: thread, channelName: channelName, telegram: telegram, reply: reply)
             }
         }, placesOverKeyboard: true)
     }
@@ -308,7 +311,6 @@ private struct DeskTranscript: View {
     let thread: DeskConversation
     let channelName: String
     @ObservedObject var telegram: DeskTelegramNavigation
-    let back: () -> Void
     let reply: () -> Void
     @EnvironmentObject private var insets: PaiInsets
     @Environment(\.paiLook) private var look
@@ -328,13 +330,9 @@ private struct DeskTranscript: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PaiConversationHeader(back: back) {
-                VStack(spacing: 0) {
-                    Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                    Text(channelName).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            } actions: {
-                ChannelMark(name: thread.service, size: 40).frame(width: 44, height: 44).paiGlass(in: Circle())
+            PaiChatNavigation(title: title, subtitle: channelName) {
+                DeskPortrait(key: thread.key, title: title, avatar: thread.avatar, size: 38)
+                    .accessibilityHidden(true)
             }
             if failed {
                 Button { revision = UUID() } label: { PaiServicePill { Text("Couldn’t load messages · Retry") } }
@@ -387,7 +385,7 @@ private struct DeskTranscript: View {
         let messages = history.messages
         return ScrollViewReader { reader in
             ScrollView {
-                LazyVStack(spacing: 3) {
+                LazyVStack(spacing: 0) {
                     if let target = history.telegram {
                         Button { telegram.open(target, key: thread.key, reply: false) } label: {
                             PaiServicePill { Label("Open Telegram chat", systemImage: "paperplane") }
@@ -403,8 +401,10 @@ private struct DeskTranscript: View {
                     }
                     Color.clear.frame(height: 1)
                         .onAppear { newestVisible = true }.onDisappear { newestVisible = false }
-                }.padding(.horizontal, 9).padding(.vertical, 6)
+                }.padding(.vertical, 6)
             }
+            .alignShortHistory()
+            .chatScrollEdge()
             .refreshable { await reload() }
             .onAppear {
                 if let last = messages.last { reader.scrollTo(last.id, anchor: last.subject.isEmpty ? .bottom : .top) }
@@ -418,8 +418,25 @@ private struct DeskTranscript: View {
         }
     }
 
-    private func bubble(_ message: History.Message, place: PaiGroupItems.Place) -> some View {
+    @ViewBuilder private func bubble(_ message: History.Message, place: PaiGroupItems.Place) -> some View {
         let incoming = message.direction != "out"
+        if message.subject.isEmpty && message.parts.isEmpty && !message.text.isEmpty {
+            let sender = message.groupSender(title: title)
+            PaiTextMessage(text: message.text, incoming: incoming, sender: sender, date: message.date, place: place, reply: reply)
+                .overlay(alignment: .bottomLeading) {
+                    if let sender, place.last {
+                        Image(uiImage: PaiAvatars.placeholder(name: sender, slug: sender, size: 34))
+                            .resizable().frame(width: 34, height: 34).clipShape(Circle())
+                            .padding(.leading, 7).accessibilityHidden(true)
+                    }
+                }
+        } else {
+            detailBubble(message, incoming: incoming, place: place)
+                .padding(.horizontal, 9).padding(.vertical, 2)
+        }
+    }
+
+    private func detailBubble(_ message: History.Message, incoming: Bool, place: PaiGroupItems.Place) -> some View {
         let side = look.side(incoming: incoming)
         return PaiBubble(incoming: incoming, place: place) {
             VStack(alignment: .leading, spacing: 3) {
@@ -427,24 +444,11 @@ private struct DeskTranscript: View {
                     Text(message.fromName).font(.subheadline.weight(.semibold)).foregroundStyle(side.accent)
                 }
                 if !message.subject.isEmpty { Text(message.subject).font(.headline) }
-                if message.subject.isEmpty && message.parts.isEmpty {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .lastTextBaseline, spacing: 6) {
-                            messageBody(message)
-                            PaiBubbleTime(date: message.date, color: side.secondary)
-                        }
-                        VStack(alignment: .trailing, spacing: 2) {
-                            messageBody(message).frame(maxWidth: .infinity, alignment: .leading)
-                            PaiBubbleTime(date: message.date, color: side.secondary)
-                        }
-                    }
-                } else {
-                    messageBody(message)
-                    ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
-                        Label(part.kind.capitalized, systemImage: "paperclip").font(.subheadline).foregroundStyle(side.accent)
-                    }
-                    PaiBubbleTime(date: message.date, color: side.secondary).frame(maxWidth: .infinity, alignment: .trailing)
+                messageBody(message)
+                ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
+                    Label(part.kind.capitalized, systemImage: "paperclip").font(.subheadline).foregroundStyle(side.accent)
                 }
+                PaiBubbleTime(date: message.date, color: side.secondary).frame(maxWidth: .infinity, alignment: .trailing)
             }.foregroundStyle(side.text).tint(side.link)
         }
         .padding(incoming ? .trailing : .leading, 50)
@@ -479,9 +483,25 @@ extension History.Message {
     var date: Date { Date(timeIntervalSince1970: at / 1000) }
     var day: Date { Calendar.current.startOfDay(for: date) }
 
+    func groupSender(title: String) -> String? {
+        guard direction != "out", !fromName.isEmpty, isGroup != false, fromName != title else { return nil }
+        return fromName
+    }
+
     func joins(_ neighbor: Self?) -> Bool {
-        guard let neighbor, subject.isEmpty, neighbor.subject.isEmpty else { return false }
+        guard let neighbor, subject.isEmpty, neighbor.subject.isEmpty, parts.isEmpty, neighbor.parts.isEmpty else { return false }
         return channel == neighbor.channel && direction == neighbor.direction && fromName == neighbor.fromName &&
             day == neighbor.day && abs(at - neighbor.at) < 300_000
+    }
+}
+
+@available(iOS 16.0, *)
+private extension View {
+    @ViewBuilder func alignShortHistory() -> some View {
+        if #available(iOS 18.0, *) {
+            defaultScrollAnchor(.bottom, for: .alignment)
+        } else {
+            self
+        }
     }
 }

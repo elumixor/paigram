@@ -1,11 +1,15 @@
 import AccountContext
+import ChatTitleView
 import Display
 import Foundation
 import Postbox
 import SwiftSignalKit
 import SwiftUI
 import TelegramCore
+import TelegramPresentationData
+import TelegramUIPreferences
 import UIKit
+import UIKitRuntimeUtils
 import WallpaperBackgroundNode
 
 /// The group chat with every agent: pushed from Agents, an agent's profile, a widget, a push or a pai
@@ -43,12 +47,64 @@ public enum PaiGroupChat {
 @available(iOS 16.0, *)
 class PaiConversationController: PaiHostedController {
     let look: PaiChatLookHolder
-    private var wallpaperNode: WallpaperBackgroundNode?
+    private(set) var wallpaperNode: WallpaperBackgroundNode?
+    private let chatTitle = ChatNavigationBarTitleView(frame: .zero)
+    private let accessory = PaiChatAccessory()
+    private let badge = MetaDisposable()
 
-    override init(context: AccountContext) {
-        look = PaiChatLookHolder(PaiChatLook(presentationData: context.sharedContext.currentPresentationData.with { $0 }))
-        super.init(context: context)
+    private static func bar(_ data: PresentationData) -> NavigationBarPresentationData {
+        NavigationBarPresentationData(presentationData: data, hideBackground: false, hideBadge: false, style: .glass, edgeEffectColor: .clear)
+    }
+
+    init(context: AccountContext) {
+        let data = context.sharedContext.currentPresentationData.with { $0 }
+        look = PaiChatLookHolder(PaiChatLook(presentationData: data))
+        super.init(context: context, navigationBar: Self.bar(data))
         navigationPresentation = .default
+        look.controller = self
+        NotificationCenter.default.addObserver(self, selector: #selector(authChanged), name: PaiAuth.didChange, object: nil)
+        authChanged()
+        navigationItem.titleView = chatTitle
+        navigationItem.rightBarButtonItem = UIBarButtonItem(customDisplayNode: accessory)
+        badge.set((renderedTotalUnreadCount(accountManager: context.sharedContext.accountManager, engine: context.engine)
+        |> deliverOnMainQueue).start(next: { [weak self] count, _ in
+            self?.navigationItem.badge = count > 0 ? String(count) : ""
+        }))
+    }
+
+    deinit { badge.dispose() }
+
+    @objc private func authChanged() {
+        // The signed-out gate supplies its own navigation and back button.
+        setDisplayNavigationBar(PaiAuth.isSignedIn)
+    }
+
+    func updateHeader(title: String, subtitle: String, tap: (() -> Void)?, options: (label: String, action: () -> Void)?, actions: AnyView) {
+        chatTitle.isAccessibilityElement = true
+        chatTitle.accessibilityLabel = title
+        chatTitle.accessibilityValue = subtitle
+        chatTitle.accessibilityTraits = tap == nil ? .header : [.button, .header]
+        navigationItem.rightBarButtonItem?.accessibilityLabel = options?.label
+        // The glass bar can group its side buttons. Keep both actions available on the heading.
+        var shortcuts = [UIAccessibilityCustomAction(name: presentationData.strings.Common_Back) { [weak self] _ in
+            self?.navigationBar?.backPressed()
+            return true
+        }]
+        if let options {
+            shortcuts.append(UIAccessibilityCustomAction(name: options.label) { _ in
+                options.action()
+                return true
+            })
+        }
+        chatTitle.accessibilityCustomActions = shortcuts
+        chatTitle.tapAction = tap
+        let data = presentationData
+        _ = chatTitle.update(context: context, theme: data.theme, preferClearGlass: false,
+            wallpaper: data.chatWallpaper, strings: data.strings, dateTimeFormat: data.dateTimeFormat,
+            nameDisplayOrder: data.nameDisplayOrder,
+            content: .custom(title: [.init(id: 0, content: .text(title))], subtitle: subtitle, isEnabled: tap != nil),
+            transition: .immediate)
+        accessory.update(actions, dark: data.theme.overallDarkAppearance)
     }
 
     required init(coder: NSCoder) { fatalError() }
@@ -56,6 +112,7 @@ class PaiConversationController: PaiHostedController {
     override var hostedBackground: UIColor { .clear }
 
     override func presentationDataDidChange() {
+        navigationBar?.updatePresentationData(Self.bar(presentationData), transition: .immediate)
         look.look = PaiChatLook(presentationData: presentationData)
         wallpaperNode?.update(wallpaper: presentationData.chatWallpaper, animated: true)
         wallpaperNode?.updateBubbleTheme(bubbleTheme: presentationData.theme, bubbleCorners: presentationData.chatBubbleCorners)
@@ -101,7 +158,7 @@ final class PaiGroupChatController: PaiConversationController {
         let look = self.look
         self.host(PaiSignInGate(close: back) {
             PaiLookedChat(look: look) {
-                PaiGroupChatView(store: PaiHost.store, chat: chat, team: agents.isEmpty, back: back, openProfile: profile, openApprovals: approvals)
+                PaiGroupChatView(store: PaiHost.store, chat: chat, team: agents.isEmpty, openProfile: profile, openApprovals: approvals)
             }
         }, placesOverKeyboard: true)
     }
@@ -141,6 +198,6 @@ struct PaiLookedChat<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        content.environment(\.paiLook, look.look)
+        content.environment(\.paiLook, look.look).environmentObject(look)
     }
 }

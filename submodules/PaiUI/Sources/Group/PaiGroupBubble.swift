@@ -58,7 +58,7 @@ struct PaiBubbleTime: View {
 @available(iOS 16.0, *)
 struct PaiGroupAgentBubble: View {
     let row: PaiLogMessage
-    let name: String
+    let name: String?
     let lead: [PaiToolSummary.Tool]?
     let place: PaiGroupItems.Place
     let reply: () -> Void
@@ -81,7 +81,7 @@ struct PaiGroupAgentBubble: View {
     private var words: some View {
         PaiBubble(incoming: true, place: place) {
             VStack(alignment: .leading, spacing: 4) {
-                if place.first {
+                if place.first, let name {
                     Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(PaiAgentColor.name(row.from))
                 }
                 if let lead { PaiTurnLead(tools: lead) }
@@ -253,10 +253,11 @@ struct PaiQuote: View {
 /// the list is drawn upside down (`PaiGroupChatView`), and the system's own preview took the row's flip without the
 /// list's, so it showed the bubble mirrored and folded it through zero height on the way back.
 @available(iOS 16.0, *)
-private struct PaiBubbleMenu<Preview: View>: ViewModifier {
+struct PaiBubbleMenu<Preview: View>: ViewModifier {
     let text: String
     let reply: () -> Void
     let preview: Preview
+    var selectText: (() -> Void)? = nil
     @State private var size: CGSize = .zero
     @Environment(\.paiLook) private var look
 
@@ -269,6 +270,9 @@ private struct PaiBubbleMenu<Preview: View>: ViewModifier {
             })
             .contextMenu {
                 Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                if let selectText {
+                    Button(action: selectText) { Label("Select Text", systemImage: "text.cursor") }
+                }
                 Button(action: reply) { Label("Reply", systemImage: "arrowshape.turn.up.left") }
             } preview: {
                 preview.frame(width: size.width, height: size.height).environment(\.paiLook, look)

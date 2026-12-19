@@ -4,10 +4,10 @@ import XCTest
 
 final class DeskHistoryTests: XCTestCase {
     private func message(_ channel: String?, _ at: Double = 0, sender: String = "Alex",
-                         direction: String = "in", subject: String = "") -> History.Message {
+                         direction: String = "in", subject: String = "", isGroup: Bool? = true) -> History.Message {
         History.Message(id: UUID().uuidString, direction: direction, threadTitle: "Team", fromName: sender,
             text: "Hello", subject: subject, channel: channel, thread: nil, topic: nil, link: nil,
-            isGroup: true, parts: [], at: at)
+            isGroup: isGroup, parts: [], at: at)
     }
 
     func testMixedPersonHistoryStaysOnSelectedService() {
@@ -18,6 +18,35 @@ final class DeskHistoryTests: XCTestCase {
         XCTAssertEqual(history.scoped(to: "whatsapp").messages.map(\.id), [whatsapp.id, legacy.id])
         XCTAssertEqual(history.scoped(to: "email").messages.map(\.id), [mail.id, legacy.id])
         XCTAssertEqual(history.scoped(to: "").messages.map(\.id), [whatsapp.id, mail.id, legacy.id])
+    }
+
+    func testGroupAuthorSurvivesLegacyHistoryWithoutGroupFlag() {
+        XCTAssertEqual(message("whatsapp").groupSender(title: "Team"), "Alex")
+        XCTAssertEqual(message(nil, isGroup: nil).groupSender(title: "Team"), "Alex")
+        XCTAssertNil(message("whatsapp", direction: "out").groupSender(title: "Team"))
+        XCTAssertNil(message("whatsapp", isGroup: false).groupSender(title: "Alex Smith"))
+        XCTAssertNil(message(nil, isGroup: nil).groupSender(title: "Alex"))
+    }
+
+    @MainActor
+    func testAgentTextPreservesRichContent() {
+        guard #available(iOS 16.0, *) else { return }
+        XCTAssertTrue(PaiTextMessage.isPlain("Sounds good 👍"))
+        for rich in ["**Done**", "First\nSecond", "keep:page/123456", "[task](https://example.com)", "- check"] {
+            XCTAssertFalse(PaiTextMessage.isPlain(rich), rich)
+        }
+    }
+
+    @MainActor
+    func testDateHeadersUseLocalNoonWithoutChangingMessageTime() {
+        guard #available(iOS 16.0, *) else { return }
+        let calendar = Calendar.current
+        let date = calendar.startOfDay(for: Date())
+        let header = PaiChatItem.ItemView.timestamp(for: date, dayHeader: true)
+        let noon = Date(timeIntervalSince1970: TimeInterval(header))
+        XCTAssertEqual(calendar.component(.hour, from: noon), 12)
+        XCTAssertTrue(calendar.isDate(noon, inSameDayAs: date))
+        XCTAssertEqual(PaiChatItem.ItemView.timestamp(for: date, dayHeader: false), Int32(date.timeIntervalSince1970))
     }
 
     func testRunsRespectDirectionSenderDateAndSubject() {

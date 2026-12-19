@@ -7,12 +7,11 @@ import SwiftUI
 struct PaiGroupHeader: View {
     @ObservedObject var store: PaiStore
     @ObservedObject var chat: PaiGroupStore
-    let team: Bool
-    let back: () -> Void
+    let showsFilters: Bool
+    @Binding var expanded: Bool
     let openProfile: (String) -> Void
     let openApprovals: () -> Void
     @State private var showsUsage = false
-    @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let control: CGFloat = 44
@@ -47,23 +46,13 @@ struct PaiGroupHeader: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PaiConversationHeader(back: back) {
-                Button {
-                    if let callee { openProfile(callee.slug) }
-                    else { toggleOptions() }
-                } label: {
-                    VStack(spacing: 0) {
-                        Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                        HStack(spacing: 4) {
-                            Text(subtitle).font(.system(size: 13)).lineLimit(1).contentTransition(.opacity)
-                        }
-                        .foregroundStyle(.secondary)
-                    }.frame(minWidth: 96, minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            } actions: {
+            PaiChatNavigation(title: title, subtitle: subtitle, tap: {
+                if let callee { openProfile(callee.slug) }
+                else { toggleOptions() }
+            }, options: (optionsLabel, toggleOptions)) {
                 Button(action: toggleOptions) {
                     if let callee {
-                        AgentFace(who: .of(callee), size: 40).frame(width: 44, height: 44).paiGlass(in: Circle())
+                        AgentFace(who: .of(callee), size: 38).frame(width: 44, height: 44)
                             .overlay(alignment: .bottomTrailing) {
                                 Image(systemName: expanded ? "chevron.up" : "ellipsis")
                                     .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
@@ -71,7 +60,7 @@ struct PaiGroupHeader: View {
                             }
                     } else {
                         Image(systemName: expanded ? "chevron.up" : "ellipsis")
-                            .font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44).paiGlass(in: Circle())
+                            .font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44)
                     }
                 }
                 .buttonStyle(PaiPressStyle())
@@ -81,12 +70,17 @@ struct PaiGroupHeader: View {
             if expanded {
                 tools.transition(.opacity.combined(with: .move(edge: .top)))
             }
-            if team || expanded || chat.filters.count != 1 || chat.pendingOnly {
+            if showsFilters {
                 PaiGroupFilters(store: store, chat: chat)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: PaiChat.usageChanged)) { _ in store.objectWillChange.send() }
         .onReceive(NotificationCenter.default.publisher(for: PaiChat.needsChanged)) { _ in store.objectWillChange.send() }
+    }
+
+    private var optionsLabel: String {
+        let label = expanded ? "Hide chat options" : "Chat options, filters and calls"
+        return approvals > 0 ? "\(label), \(approvals) approvals" : label
     }
 
     private func toggleOptions() {

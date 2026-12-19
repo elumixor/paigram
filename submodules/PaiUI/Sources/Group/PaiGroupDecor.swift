@@ -28,9 +28,9 @@ struct PaiGroupDayLine: View {
     }
 
     var body: some View {
-        PaiServicePill { Text(label) }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
+        PaiChatItem(date: date, content: .day)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(label))
     }
 }
 

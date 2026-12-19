@@ -2625,7 +2625,9 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             content = .group(messages: messages.map { ($0, true, .none, entryAttributes, nil) })
             chatLocation = .peer(id: messages.first!.id.peerId)
         } else {
-            content = .message(message: messages.first!, read: true, selection: .none, attributes: entryAttributes, location: nil)
+            // A service transcript confirms a send, but supplies no recipient read receipt.
+            let message = messages.first!
+            content = .message(message: message, read: message.id.namespace != Namespaces.Message.Box, selection: .none, attributes: entryAttributes, location: nil)
             chatLocation = .peer(id: messages.first!.id.peerId)
         }
         

@@ -27,6 +27,9 @@ swift_library(
         "//submodules/PaiSleep:PaiSleep",
         "//submodules/PaiCallRecording:PaiCallRecording",
         "//submodules/WallpaperBackgroundNode:WallpaperBackgroundNode",
+        "//submodules/TelegramUI/Components/ChatTitleView",
+        "//submodules/UIKitRuntimeUtils",
+        "//submodules/TelegramUIPreferences",
     ],
     visibility = [
         "//visibility:public",
