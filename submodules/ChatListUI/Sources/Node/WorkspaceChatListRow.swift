@@ -102,3 +102,24 @@ final class WorkspaceChatListRow: UIView, PaiRowRendering {
         node.updateIsHighlighted(transition: .immediate)
     }
 }
+
+/// Draw the same loading rows as Telegram while a service has no cached inbox.
+final class WorkspaceChatListLoading: UIView {
+    private let node = ChatListShimmerNode()
+    private let update: (ChatListShimmerNode, CGSize) -> Void
+
+    init(update: @escaping (ChatListShimmerNode, CGSize) -> Void) {
+        self.update = update
+        super.init(frame: .zero)
+        addSubview(node.view)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard !bounds.isEmpty else { return }
+        node.frame = bounds
+        update(node, bounds.size)
+    }
+}

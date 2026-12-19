@@ -21,9 +21,23 @@ public protocol PaiRowRendering: UIView {
 final class WorkspaceStyle: ObservableObject {
     @Published var data: PresentationData
     var makeRow: (() -> (any PaiRowRendering)?)?
+    var makeLoadingList: (() -> UIView?)?
 
     init(_ data: PresentationData) {
         self.data = data
+    }
+}
+
+@available(iOS 16.0, *)
+struct WorkspaceLoadingList: UIViewRepresentable {
+    @EnvironmentObject private var style: WorkspaceStyle
+
+    func makeUIView(context: Context) -> UIView {
+        style.makeLoadingList?() ?? UIView()
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        uiView.setNeedsLayout()
     }
 }
 

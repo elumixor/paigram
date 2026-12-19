@@ -253,6 +253,11 @@ struct DeskMessages: View {
             }
             if key == nil, let visible = (loadedChannel == channel ? page : nil) ?? snapshots.inboxes[channel] {
                 rows(visible).id(channel)
+            } else if key == nil && !failed && style.makeLoadingList != nil {
+                WorkspaceLoadingList()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Loading conversations")
             } else {
                 Spacer()
                 if !failed { PaiChatProgress() }

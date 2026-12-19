@@ -111,6 +111,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             guard let self else { return nil }
             return WorkspaceChatListRow(context: self.context, list: self.chatListDisplayNode.mainContainerNode.currentItemNode)
         }
+        workspace.makeLoadingList = { [weak self] in
+            WorkspaceChatListLoading { [weak self] node, size in
+                guard let self else { return }
+                node.update(context: self.context, animationCache: self.animationCache, animationRenderer: self.animationRenderer,
+                    size: size, isInlineMode: false, presentationData: self.presentationData, transition: .immediate)
+            }
+        }
         workspace.openTelegram = { [weak self] in self?.selectTab(id: .all) }
         var selected = workspace.selected
         workspace.changed = { [weak self, weak workspace] in

@@ -13,6 +13,10 @@ public final class PaiWorkspace: PaiHostedController {
         get { style.makeRow }
         set { style.makeRow = newValue }
     }
+    public var makeLoadingList: (() -> UIView?)? {
+        get { style.makeLoadingList }
+        set { style.makeLoadingList = newValue }
+    }
     public var showsSearchPlaceholder: Bool { PaiAuth.isSignedIn && !showingDetail }
     public var searching: Bool { model.searching }
     public var query: String {
