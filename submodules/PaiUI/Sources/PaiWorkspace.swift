@@ -295,7 +295,7 @@ private struct WorkspaceView: View {
         let steps = member?.steps ?? []
         let done = steps.filter { $0.state == "done" }.count
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+            HStack(spacing: 3) {
                 if branch && filter.isEmpty {
                     Button {
                         withAnimation { if !collapsed.insert(slug).inserted { collapsed.remove(slug) } }
@@ -303,8 +303,9 @@ private struct WorkspaceView: View {
                         Image(systemName: collapsed.contains(slug) ? "chevron.right" : "chevron.down")
                             .font(.caption.bold()).frame(width: 44, height: 44).contentShape(Rectangle())
                     }.accessibilityLabel(collapsed.contains(slug) ? "Show team" : "Hide team")
-                } else if !agent.isPai && filter.isEmpty {
-                    Image(systemName: "arrow.turn.down.right").font(.caption).foregroundStyle(.tertiary).frame(width: 18)
+                } else if filter.isEmpty {
+                    Image(systemName: "arrow.turn.down.right").font(.caption).foregroundStyle(.tertiary)
+                        .frame(width: 44, height: 44).opacity(agent.parent == nil ? 0 : 1).accessibilityHidden(true)
                 }
                 Button { chat([slug], nil) } label: {
                     HStack(spacing: 10) {
@@ -372,7 +373,7 @@ private struct WorkspaceView: View {
         return lines.first { line in
             line.count >= 6 && !line.hasPrefix("$") && !line.hasPrefix("set -") &&
                 !line.hasPrefix("umask ") && !line.hasPrefix("trap ") && !line.hasPrefix("tmp=") &&
-                !line.hasPrefix("echo ") && !line.contains("<<") && line.range(of: #"^[0-9a-f]{24}"#, options: .regularExpression) == nil
+                !line.hasPrefix("echo ") && !line.hasPrefix("import ") && !line.hasPrefix("from ") && !line.contains("<<") && line.range(of: #"^[0-9a-f]{24}"#, options: .regularExpression) == nil
         } ?? text
     }
 

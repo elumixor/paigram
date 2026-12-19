@@ -246,7 +246,8 @@ struct DeskMessages: View {
             let readable = message.text
                 .replacingOccurrences(of: #"\[([^\]]+)\]\(https?://[^)\s]+\)"#, with: "$1", options: .regularExpression)
                 .replacingOccurrences(of: #"https?://([^/\s]+)/[^\s]{70,}"#, with: "$1/…", options: .regularExpression)
-            Text(readable).textSelection(.enabled)
+                .replacingOccurrences(of: #"\*\*([^*\n]+)\*\*"#, with: "$1", options: .regularExpression)
+            Text(verbatim: readable).textSelection(.enabled)
             if readable != message.text {
                 DisclosureGroup("Original text") {
                     Text(message.text).font(.footnote).textSelection(.enabled)
