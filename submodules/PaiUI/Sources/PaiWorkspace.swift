@@ -359,7 +359,7 @@ private struct WorkspaceView: View {
                 WorkspaceRow(summary: PaiRowSummary(key: "team", title: "Team chat",
                     preview: failedSends > 0 ? "\(failedSends) unsent" : "\(agents.count) agents", failed: failedSends > 0),
                     action: { chat([], nil) }) { size in
-                    Image(systemName: "person.3.fill").font(.system(size: size * 0.44))
+                    Image(systemName: "person.3.fill").accessibilityHidden(true).font(.system(size: size * 0.44))
                         .foregroundStyle(.white).frame(width: size, height: size)
                         .background(Color(uiColor: style.data.theme.list.itemAccentColor).gradient, in: Circle())
                 }

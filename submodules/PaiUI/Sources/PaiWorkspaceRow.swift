@@ -75,7 +75,6 @@ struct WorkspaceRow<Portrait: View>: View {
             portrait(min(60, floor(style.data.listsFontSize.baseDisplaySize * 60 / 17)))
         }
         .buttonStyle(SummaryButtonStyle(summary: summary))
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: [summary.title, summary.preview].joined(separator: ", ")))
         .accessibilityValue(summary.count > 0 ? "\(summary.count) \(countLabel)" : "")
     }
