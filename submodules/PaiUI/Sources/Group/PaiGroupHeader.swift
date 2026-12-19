@@ -12,6 +12,7 @@ struct PaiGroupHeader: View {
     let openProfile: (String) -> Void
     let openApprovals: () -> Void
     @State private var showsUsage = false
+    @State private var slowRefresh = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let control: CGFloat = 44
@@ -27,6 +28,8 @@ struct PaiGroupHeader: View {
     }
 
     private var subtitle: String {
+        if slowRefresh && chat.refreshing { return "Updating messages…" }
+        if chat.error != nil { return "Refresh failed · Retry" }
         let busy = shown.filter(\.isBusy).count
         let waiting = Set(PaiChat.needs.compactMap(\.agent)).intersection(shown.map(\.slug)).count
         var parts: [String] = []
@@ -47,7 +50,8 @@ struct PaiGroupHeader: View {
     var body: some View {
         VStack(spacing: 0) {
             PaiChatNavigation(title: title, subtitle: subtitle, tap: {
-                if let callee { openProfile(callee.slug) }
+                if chat.error != nil && !chat.refreshing { chat.reload() }
+                else if let callee { openProfile(callee.slug) }
                 else { toggleOptions() }
             }, options: (optionsLabel, toggleOptions)) {
                 Button(action: toggleOptions) {
@@ -64,6 +68,12 @@ struct PaiGroupHeader: View {
                     }
                 }
                 .buttonStyle(PaiPressStyle())
+                .overlay(alignment: .bottomLeading) {
+                    if slowRefresh && chat.refreshing && !chat.rows.isEmpty {
+                        ProgressView().controlSize(.mini).padding(2).background(.regularMaterial, in: Circle())
+                            .allowsHitTesting(false)
+                    }
+                }
                 .accessibilityLabel(expanded ? "Hide chat options" : "Chat options, filters and calls")
                 .accessibilityValue(approvals > 0 ? "\(approvals) approvals" : "")
             }
@@ -73,6 +83,12 @@ struct PaiGroupHeader: View {
             if showsFilters {
                 PaiGroupFilters(store: store, chat: chat)
             }
+        }
+        .task(id: chat.refreshing) {
+            guard chat.refreshing else { return }
+            slowRefresh = false
+            do { try await Task.sleep(nanoseconds: 500_000_000) } catch { return }
+            slowRefresh = !chat.rows.isEmpty
         }
         .onReceive(NotificationCenter.default.publisher(for: PaiChat.usageChanged)) { _ in store.objectWillChange.send() }
         .onReceive(NotificationCenter.default.publisher(for: PaiChat.needsChanged)) { _ in store.objectWillChange.send() }

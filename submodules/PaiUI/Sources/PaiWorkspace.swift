@@ -89,7 +89,7 @@ public final class PaiWorkspace: PaiHostedController {
     private func showConversation(_ thread: DeskConversation) {
         guard let navigation else { return }
         let name = channels.first { $0.0 == thread.service }?.1 ?? "Messages"
-        let controller = DeskConversationController(context: context, navigation: navigation, thread: thread, channelName: name) { [weak self] in
+        let controller = DeskConversationController(context: context, navigation: navigation, snapshots: model.snapshots, thread: thread, channelName: name) { [weak self] in
             self?.showWeb(DeskThread.destination(thread.key))
         }
         navigation.pushViewController(controller)
@@ -102,6 +102,7 @@ public final class PaiWorkspace: PaiHostedController {
         super.init(context: context)
         self.navigationPresentation = .default
         model.notify = { [weak self] in self?.changed?() }
+        NotificationCenter.default.addObserver(self, selector: #selector(resetSession), name: PaiAuth.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshBadge), name: PaiChat.needsChanged, object: nil)
         self.host(WorkspaceView(model: model, telegram: telegram,
             conversation: { [weak self] in self?.showConversation($0) },
@@ -117,6 +118,12 @@ public final class PaiWorkspace: PaiHostedController {
     }
 
     required public init(coder: NSCoder) { fatalError() }
+
+    @objc private func resetSession() {
+        model.snapshots = DeskSnapshots()
+        model.key = nil
+        model.event = nil
+    }
 
     @objc private func refreshBadge() { changed?() }
 
@@ -148,6 +155,7 @@ public final class PaiWorkspace: PaiHostedController {
 @available(iOS 16.0, *)
 private final class WorkspaceModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
     enum Section { case messages, agents, requests }
+    @Published var snapshots = DeskSnapshots()
     @Published var section = Section.messages
     @Published var key: String?
     @Published var source = ""
@@ -266,12 +274,13 @@ private struct WorkspaceView: View {
         VStack(spacing: 0) {
             if model.section == .messages {
                 if signedIn {
-                    DeskMessages(telegram: telegram, key: $model.key, source: $model.source, reply: $model.reply,
+                    DeskMessages(snapshots: model.snapshots, telegram: telegram, key: $model.key, source: $model.source, reply: $model.reply,
                         event: $model.event, channel: $model.channel, openTelegram: { model.openTelegram?() },
                         unread: $model.unread, search: $model.query, conversation: conversation, catalog: { channels in
                             model.channels = channels
                             model.notify?()
                         }, full: full)
+                        .id(ObjectIdentifier(model.snapshots))
                 } else {
                     if model.failed {
                         Spacer()

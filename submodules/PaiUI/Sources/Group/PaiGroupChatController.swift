@@ -1,5 +1,6 @@
 import AccountContext
 import ChatTitleView
+import class Combine.AnyCancellable
 import Display
 import Foundation
 import Postbox
@@ -74,6 +75,16 @@ class PaiConversationController: PaiHostedController {
 
     deinit { badge.dispose() }
 
+    /// Give a cold history a short head start before Telegram begins its push.
+    /// A slow or offline service must never block navigation.
+    func waitForFirstPage() {
+        ready.set(.single(true) |> delay(0.2, queue: .mainQueue()))
+    }
+
+    func firstPageReady() {
+        ready.set(.single(true))
+    }
+
     @objc private func authChanged() {
         // The signed-out gate supplies its own navigation and back button.
         setDisplayNavigationBar(PaiAuth.isSignedIn)
@@ -141,12 +152,20 @@ class PaiConversationController: PaiHostedController {
 @available(iOS 16.0, *)
 final class PaiGroupChatController: PaiConversationController {
     let chat: PaiGroupStore
+    private var firstPage: AnyCancellable?
 
     @MainActor
     init(context: AccountContext, agents: [String], spot: PaiLink.Spot?) {
         let chat = PaiGroupStore(store: PaiHost.store, agents: agents, spot: spot)
         self.chat = chat
         super.init(context: context)
+        if chat.rows.isEmpty && chat.pending.isEmpty {
+            waitForFirstPage()
+            firstPage = chat.$rows.first(where: { !$0.isEmpty }).sink { [weak self] _ in
+                // Published sends from willSet. Wait for the rows and their timeline to agree.
+                DispatchQueue.main.async { [weak self] in self?.firstPageReady() }
+            }
+        }
         let back: () -> Void = { [weak self] in
             _ = (self?.navigationController as? NavigationController)?.popViewController(animated: true)
         }

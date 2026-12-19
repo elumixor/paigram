@@ -31,6 +31,9 @@ struct PaiGroupChatView: View {
             ScrollViewReader { proxy in
                 ZStack(alignment: .bottomTrailing) {
                     list(items)
+                        .overlay {
+                            if chat.refreshing && items.isEmpty { PaiChatProgress() }
+                        }
                     if let newest = items.last?.id, !atNewest {
                         newestButton(proxy, newest: newest).padding(14)
                             .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
@@ -76,7 +79,7 @@ struct PaiGroupChatView: View {
                 if chat.hasOlder, !chat.rows.isEmpty {
                     olderPage.padding(16).flipped()
                 }
-                if chat.rows.isEmpty, chat.pending.isEmpty {
+                if !chat.refreshing, chat.rows.isEmpty, chat.pending.isEmpty {
                     PaiGroupEmpty(agents: store.agents, error: chat.error, pending: chat.pendingOnly).flipped()
                 }
             }
@@ -97,7 +100,7 @@ struct PaiGroupChatView: View {
             }
             .buttonStyle(.plain)
         } else {
-            ProgressView().task(id: chat.rows.first?.id) { await chat.loadOlder() }
+            PaiChatProgress().task(id: chat.rows.first?.id) { await chat.loadOlder() }
         }
     }
 

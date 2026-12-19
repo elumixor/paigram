@@ -68,3 +68,23 @@ extension View {
         }
     }
 }
+
+/// Fast requests finish during navigation. Reserve the same space throughout a slower load.
+@available(iOS 16.0, *)
+struct PaiChatProgress: View {
+    @State private var visible = false
+
+    var body: some View {
+        Color.clear.frame(width: 32, height: 32)
+            .overlay {
+                if visible {
+                    ProgressView().accessibilityLabel("Loading messages")
+                        .padding(6).background(.regularMaterial, in: Circle())
+                }
+            }
+            .task {
+                do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
+                visible = true
+            }
+    }
+}

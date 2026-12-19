@@ -21,6 +21,10 @@ final class WorkspaceChatListRow: UIView, PaiRowRendering {
         self.context = context
         self.list = list
         super.init(frame: .zero)
+        // The portrait is a SwiftUI overlay. Draw its labels in the same frame.
+        node.titleNode.displaysAsynchronously = false
+        node.textNode.textNode.displaysAsynchronously = false
+        node.dateNode.displaysAsynchronously = false
         node.isAccessibilityElement = false
         node.view.accessibilityElementsHidden = true
         addSubview(node.view)

@@ -36,6 +36,7 @@ final class PaiGroupStore: ObservableObject {
     /// The row to scroll to and flash (a push's message, a link's message or card), until the view has.
     @Published private(set) var focus: PaiLink.Spot?
     @Published private(set) var error: String?
+    @Published private(set) var refreshing = true
     /// The agents shown, none = every agent: his own pick (`choose`, kept for the next open) or a link's (never kept).
     @Published private(set) var filters: [String] {
         didSet {
@@ -139,10 +140,14 @@ final class PaiGroupStore: ObservableObject {
     /// The newest page for the filters now. Rows the stream brought while it was on its way are newer and stay.
     func reload() {
         loadTask?.cancel()
+        if !refreshing { refreshing = true }
         restartPaging()
         let filters = self.filters, pending = pendingOnly, generation = self.generation, held = newestId ?? 0
         loadTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                if generation == self.generation { self.refreshing = false }
+            }
             do {
                 let fetched = try await self.store.client.groupMessages(agents: filters, pending: pending, limit: Self.page)
                 guard !Task.isCancelled, generation == self.generation else { return }
@@ -151,6 +156,7 @@ final class PaiGroupStore: ObservableObject {
                 if filters.isEmpty, !pending { PaiCache.save(fetched, Self.cacheName) }
             } catch is CancellationError {
             } catch {
+                guard !Task.isCancelled, generation == self.generation else { return }
                 self.error = error.localizedDescription
             }
         }

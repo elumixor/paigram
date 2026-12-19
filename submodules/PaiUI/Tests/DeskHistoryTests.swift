@@ -20,6 +20,21 @@ final class DeskHistoryTests: XCTestCase {
         XCTAssertEqual(history.scoped(to: "").messages.map(\.id), [whatsapp.id, mail.id, legacy.id])
     }
 
+    func testSnapshotsStayWithinTheWorkspaceServiceAndThread() {
+        let snapshots = DeskSnapshots()
+        let whatsapp = DeskConversation(key: "person:42", service: "whatsapp", title: "Alex")
+        let mail = DeskConversation(key: whatsapp.key, service: "email", title: whatsapp.title)
+        let other = DeskConversation(key: "person:43", service: whatsapp.service, title: whatsapp.title)
+        let row = message("whatsapp")
+        snapshots[whatsapp] = History(messages: [row], telegram: nil)
+        XCTAssertEqual(snapshots[whatsapp]?.messages.first?.id, row.id)
+        XCTAssertNil(snapshots[mail])
+        XCTAssertNil(snapshots[other])
+        XCTAssertNil(DeskSnapshots()[whatsapp])
+        snapshots[whatsapp] = History(messages: [], telegram: nil)
+        XCTAssertEqual(snapshots[whatsapp]?.messages.count, 0)
+    }
+
     func testGroupAuthorSurvivesLegacyHistoryWithoutGroupFlag() {
         XCTAssertEqual(message("whatsapp").groupSender(title: "Team"), "Alex")
         XCTAssertEqual(message(nil, isGroup: nil).groupSender(title: "Team"), "Alex")

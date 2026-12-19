@@ -42,6 +42,39 @@ struct History: Decodable {
     let telegram: DeskTelegramTarget?
 }
 
+/// Memory only. A workspace replaces its snapshots when the Pai sign-in changes.
+final class DeskSnapshots {
+    private final class Page {
+        let history: History
+        init(_ history: History) { self.history = history }
+    }
+
+    var inboxes: [String: InboxPage] = [:]
+    private let histories = NSCache<NSArray, Page>()
+    private let portraits = NSCache<NSArray, UIImage>()
+
+    init() {
+        histories.countLimit = 12
+        portraits.countLimit = 100
+    }
+
+    subscript(thread: DeskConversation) -> History? {
+        get { histories.object(forKey: [thread.service, thread.key])?.history }
+        set {
+            if let newValue { histories.setObject(Page(newValue), forKey: [thread.service, thread.key]) }
+            else { histories.removeObject(forKey: [thread.service, thread.key]) }
+        }
+    }
+
+    subscript(ref: InboxPage.Avatar) -> UIImage? {
+        get { portraits.object(forKey: [ref.channel, ref.account, ref.peer]) }
+        set {
+            if let newValue { portraits.setObject(newValue, forKey: [ref.channel, ref.account, ref.peer]) }
+            else { portraits.removeObject(forKey: [ref.channel, ref.account, ref.peer]) }
+        }
+    }
+}
+
 @available(iOS 16.0, *)
 private enum DeskAPI {
     static let client = PaiClient()
@@ -109,23 +142,27 @@ private struct ChannelMark: View {
 
 @available(iOS 16.0, *)
 private struct DeskPortrait: View {
+    let snapshots: DeskSnapshots
     let key: String
     let title: String
     let avatar: InboxPage.Avatar?
     let size: CGFloat
-    @State private var image: UIImage?
+    @State private var loaded: (InboxPage.Avatar, UIImage)?
     var body: some View {
+        let image = avatar.flatMap { ref in loaded?.0 == ref ? loaded?.1 : snapshots[ref] }
         Image(uiImage: image ?? PaiAvatars.placeholder(name: title, slug: key, size: size))
             .resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
             .task(id: avatar) {
-                image = nil
-                if let ref = avatar, let loaded = await DeskAPI.portrait(ref), !Task.isCancelled { image = loaded }
+                guard let ref = avatar, let fresh = await DeskAPI.portrait(ref), !Task.isCancelled else { return }
+                snapshots[ref] = fresh
+                loaded = (ref, fresh)
             }
     }
 }
 
 @available(iOS 16.0, *)
 struct DeskMessages: View {
+    let snapshots: DeskSnapshots
     @ObservedObject var telegram: DeskTelegramNavigation
     @Binding var key: String?
     @Binding var source: String
@@ -191,6 +228,7 @@ struct DeskMessages: View {
                 let filter = channel
                 let fresh = try await DeskAPI.fetch(InboxPage.self, query: filter.isEmpty ? [:] : ["channel": filter])
                 guard !Task.isCancelled, generation == request, channel == filter, key == nil else { return }
+                snapshots.inboxes[filter] = fresh
                 loadedChannel = filter
                 page = fresh
                 catalog(fresh.channels.map { ($0.name, $0.title) })
@@ -213,11 +251,11 @@ struct DeskMessages: View {
                     }
                 }.buttonStyle(.bordered)
             }
-            if key == nil, loadedChannel == channel, let page {
-                rows(page)
+            if key == nil, let visible = (loadedChannel == channel ? page : nil) ?? snapshots.inboxes[channel] {
+                rows(visible).id(channel)
             } else {
                 Spacer()
-                if !failed { ProgressView() }
+                if !failed { PaiChatProgress() }
                 Spacer()
             }
         }.task(id: revision) { await reload() }
@@ -248,13 +286,13 @@ struct DeskMessages: View {
             ForEach(visible, id: \.key) { row in
                 WorkspaceRow(summary: PaiRowSummary(key: row.key, title: row.title, preview: Self.preview(row.preview),
                     milliseconds: row.last, count: row.unread), action: { open(row) }) { size in
-                    DeskPortrait(key: row.key, title: row.title, avatar: row.avatar, size: size).overlay(alignment: .bottomTrailing) {
+                    DeskPortrait(snapshots: snapshots, key: row.key, title: row.title, avatar: row.avatar, size: size).overlay(alignment: .bottomTrailing) {
                         if channel.isEmpty {
                             ChannelMark(name: row.channel, size: 22)
                                 .overlay(Circle().stroke(Color(uiColor: style.data.theme.chatList.itemBackgroundColor), lineWidth: 2))
                         }
                     }.overlay {
-                        if telegram.pending == row.key { ProgressView().padding(6).background(.regularMaterial, in: Circle()) }
+                        if telegram.pending == row.key { PaiChatProgress() }
                     }
                 }
                 .workspaceCell()
@@ -288,26 +326,82 @@ struct DeskConversation {
 }
 
 @available(iOS 16.0, *)
+private final class DeskHistory: ObservableObject {
+    @Published private(set) var history: History?
+    @Published private(set) var failed = false
+    let refreshOnOpen: Bool
+    private var generation = UUID()
+    private let thread: DeskConversation
+    private let snapshots: DeskSnapshots
+
+    init(thread: DeskConversation, snapshots: DeskSnapshots) {
+        self.thread = thread
+        self.snapshots = snapshots
+        let initialPage = thread.initial ?? snapshots[thread]
+        refreshOnOpen = thread.initial == nil && initialPage != nil
+        history = initialPage
+        if let initial = thread.initial { snapshots[thread] = initial }
+    }
+
+    @MainActor func reload() async {
+        let request = UUID()
+        generation = request
+        failed = false
+        var query = ["t": thread.key]
+        if !thread.service.isEmpty { query["channel"] = thread.service }
+        do {
+            let fresh = try await DeskAPI.fetch(History.self, query: query)
+            guard !Task.isCancelled, generation == request else { return }
+            let scoped = fresh.scoped(to: thread.service)
+            snapshots[thread] = scoped
+            history = scoped
+        } catch {
+            if !Task.isCancelled && generation == request { failed = true }
+        }
+    }
+}
+
+@available(iOS 16.0, *)
 final class DeskConversationController: PaiConversationController {
-    init(context: AccountContext, navigation: NavigationController, thread: DeskConversation, channelName: String, reply: @escaping () -> Void) {
+    private var firstPage: Task<Void, Never>?
+
+    init(context: AccountContext, navigation: NavigationController, snapshots: DeskSnapshots, thread: DeskConversation, channelName: String, reply: @escaping () -> Void) {
         super.init(context: context)
         let telegram = DeskTelegramNavigation(context: context, navigation: navigation, presenter: self)
         let back: () -> Void = { [weak self] in
             _ = (self?.navigationController as? NavigationController)?.popViewController(animated: true)
         }
         let look = self.look
+        NotificationCenter.default.addObserver(self, selector: #selector(endSession), name: PaiAuth.didChange, object: nil)
+        let feed = DeskHistory(thread: thread, snapshots: snapshots)
+        if feed.history == nil {
+            waitForFirstPage()
+            firstPage = Task { @MainActor [weak self] in
+                await feed.reload()
+                self?.firstPageReady()
+            }
+        }
         host(PaiSignInGate(close: back) {
             PaiLookedChat(look: look) {
-                DeskTranscript(thread: thread, channelName: channelName, telegram: telegram, reply: reply)
+                DeskTranscript(snapshots: snapshots, feed: feed, thread: thread, channelName: channelName, telegram: telegram, reply: reply)
             }
         }, placesOverKeyboard: true)
     }
+
+    @objc private func endSession() {
+        firstPage?.cancel()
+        (navigationController as? NavigationController)?.filterController(self, animated: false)
+    }
+
+    deinit { firstPage?.cancel() }
 
     required init(coder: NSCoder) { fatalError() }
 }
 
 @available(iOS 16.0, *)
 private struct DeskTranscript: View {
+    let snapshots: DeskSnapshots
+    @ObservedObject var feed: DeskHistory
     let thread: DeskConversation
     let channelName: String
     @ObservedObject var telegram: DeskTelegramNavigation
@@ -315,15 +409,13 @@ private struct DeskTranscript: View {
     @EnvironmentObject private var insets: PaiInsets
     @Environment(\.paiLook) private var look
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var history: History?
-    @State private var failed = false
-    @State private var generation = UUID()
+    private var failed: Bool { feed.failed }
     @State private var revision = UUID()
     @State private var newestVisible = true
     @State private var opened = false
 
     private var title: String {
-        if let latest = (history ?? thread.initial)?.messages.last, !latest.subject.isEmpty, !latest.fromName.isEmpty,
+        if let latest = feed.history?.messages.last, !latest.subject.isEmpty, !latest.fromName.isEmpty,
            latest.direction != "out" { return latest.fromName }
         return thread.title
     }
@@ -331,17 +423,17 @@ private struct DeskTranscript: View {
     var body: some View {
         VStack(spacing: 0) {
             PaiChatNavigation(title: title, subtitle: channelName) {
-                DeskPortrait(key: thread.key, title: title, avatar: thread.avatar, size: 38)
+                DeskPortrait(snapshots: snapshots, key: thread.key, title: title, avatar: thread.avatar, size: 38)
                     .accessibilityHidden(true)
             }
             if failed {
                 Button { revision = UUID() } label: { PaiServicePill { Text("Couldn’t load messages · Retry") } }
             }
-            if let history = history ?? thread.initial {
+            if let history = feed.history {
                 transcript(history)
             } else {
                 Spacer()
-                if !failed { ProgressView() }
+                if !failed { PaiChatProgress() }
                 Spacer()
             }
             Button(action: reply) {
@@ -354,9 +446,9 @@ private struct DeskTranscript: View {
         }
         .padding(.bottom, insets.bottom)
         .task(id: revision) {
-            let needsInitialLoad = opened || thread.initial == nil
+            let refresh = opened || feed.refreshOnOpen
             opened = true
-            if needsInitialLoad { await reload() }
+            if refresh { await feed.reload() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in revision = UUID() }
         .onReceive(PaiHost.store.events.filter { $0.kind == "messages.message" }.debounce(for: .milliseconds(500), scheduler: RunLoop.main)) { _ in revision = UUID() }
@@ -364,21 +456,6 @@ private struct DeskTranscript: View {
             Button("OK") { telegram.cancel() }
         } message: { Text(telegram.error ?? "") }
         .onDisappear { telegram.cancel() }
-    }
-
-    @MainActor private func reload() async {
-        let request = UUID()
-        generation = request
-        failed = false
-        var query = ["t": thread.key]
-        if !thread.service.isEmpty { query["channel"] = thread.service }
-        do {
-            let fresh = try await DeskAPI.fetch(History.self, query: query)
-            guard !Task.isCancelled, generation == request else { return }
-            history = fresh.scoped(to: thread.service)
-        } catch {
-            if !Task.isCancelled && generation == request { failed = true }
-        }
     }
 
     private func transcript(_ history: History) -> some View {
@@ -405,7 +482,7 @@ private struct DeskTranscript: View {
             }
             .alignShortHistory()
             .chatScrollEdge()
-            .refreshable { await reload() }
+            .refreshable { await feed.reload() }
             .onAppear {
                 if let last = messages.last { reader.scrollTo(last.id, anchor: last.subject.isEmpty ? .bottom : .top) }
             }
