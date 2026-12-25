@@ -1,0 +1,439 @@
+diff --git a/Telegram-Mac/AppDelegate.swift b/Telegram-Mac/AppDelegate.swift
+index 978c2c0..a9ac45c 100644
+--- a/Telegram-Mac/AppDelegate.swift
++++ b/Telegram-Mac/AppDelegate.swift
+@@ -33,4 +32,0 @@ import KeyboardKey
+-#if BETA || DEBUG
+-import Firebase
+-import FirebaseCrashlytics
+-#endif
+@@ -218,0 +215,4 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
++            window.styleMask.insert(.fullSizeContentView)
++            window.titleVisibility = .hidden
++            window.titlebarAppearsTransparent = true
++            window.titlebarSeparatorStyle = .none
+@@ -338,0 +339 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
++
+@@ -350 +350,0 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
+-//        window.styleMask.insert(.fullSizeContentView)
+@@ -460,0 +461 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
++
+@@ -463,5 +463,0 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
+-        #if BETA || DEBUG
+-        FirebaseApp.configure()
+-        Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(true)
+-        Crashlytics.crashlytics().sendUnsentReports()
+-        #endif
+@@ -497,4 +492,0 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
+-        let bundleId = Bundle.main.bundleIdentifier
+-        if let bundleId = bundleId {
+-            LSSetDefaultHandlerForURLScheme("tg" as CFString, bundleId as CFString)
+-        }
+@@ -1306 +1297,0 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
+-        #if APP_STORE
+@@ -1310 +1300,0 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
+-        #endif
+diff --git a/Telegram-Mac/AppUpdateViewController.swift b/Telegram-Mac/AppUpdateViewController.swift
+index d8af116..1854df4 100644
+--- a/Telegram-Mac/AppUpdateViewController.swift
++++ b/Telegram-Mac/AppUpdateViewController.swift
+@@ -566,0 +567 @@ private func resetUpdater() {
++    guard Bundle.main.bundleIdentifier != "com.elumixor.paigram.mac" else { return }
+@@ -596,0 +598 @@ func updater_resetWithUpdaterSource(_ source: UpdaterSource, force: Bool = true)
++    guard Bundle.main.bundleIdentifier != "com.elumixor.paigram.mac" else { return }
+diff --git a/Telegram-Mac/AuthController.swift b/Telegram-Mac/AuthController.swift
+index ccee489..afb77e3 100644
+--- a/Telegram-Mac/AuthController.swift
++++ b/Telegram-Mac/AuthController.swift
+@@ -99,0 +100,28 @@ final class AuthView : Control {
++    var changeLoginMode: (() -> Void)?
++    var welcome: NSView?
++    let pai = NSButton(title: "Back to Pai", target: nil, action: nil)
++    var showingPai: Bool { welcome?.isHidden == false }
++    @objc func showPai() {
++        PGService.cancelTransfer()
++        welcome?.isHidden = false
++        changeLoginMode?()
++        pai.isHidden = true
++        window?.makeFirstResponder(nil)
++    }
++    func installWelcome(in window: NSWindow) {
++        let home = pgWelcomeView(window: window) { [weak self] in
++            self?.welcome?.isHidden = true
++            self?.pai.isHidden = false
++            self?.changeLoginMode?()
++        }
++        welcome = home
++        home.frame = bounds
++        pai.target = self
++        pai.action = #selector(showPai)
++        pai.bezelStyle = .rounded
++        pai.sizeToFit()
++        addSubview(pai)
++        addSubview(home)
++        showPai()
++    }
++
+@@ -215,0 +244,2 @@ final class AuthView : Control {
++            if subview === welcome { subview.frame = bounds; continue }
++            if subview === pai { pai.centerX(y: 12); continue }
+@@ -227 +257 @@ final class AuthView : Control {
+-        back.setFrameOrigin(NSMakePoint(10, 10))
++        back.setFrameOrigin(NSMakePoint(92, 10))
+@@ -340,0 +371 @@ class AuthController : GenericViewController<AuthView> {
++        if genericView.showingPai { return .invokeNext }
+@@ -350 +381 @@ class AuthController : GenericViewController<AuthView> {
+-        return self.current?.firstResponder()
++        return genericView.showingPai ? nil : self.current?.firstResponder()
+@@ -405,0 +437,3 @@ class AuthController : GenericViewController<AuthView> {
++            if let window = (NSApp.delegate as? AppDelegate)?.window {
++                genericView.installWelcome(in: window)
++            }
+@@ -424,0 +459 @@ class AuthController : GenericViewController<AuthView> {
++            guard self?.genericView.showingPai == false else { return }
+@@ -472,0 +508,9 @@ class AuthController : GenericViewController<AuthView> {
++        genericView.changeLoginMode = { [weak self] in
++            guard let self else { return }
++            self.tokenDisposable.set(nil)
++            self.exportTokenDisposable.set(nil)
++            self.tokenEventsDisposable.set(nil)
++            if !self.genericView.showingPai {
++                self.updateState(stateValue.with { $0 }, refreshToken: refreshToken, updateState: updateState)
++            }
++        }
+@@ -575 +619 @@ class AuthController : GenericViewController<AuthView> {
+-        if state.lockAfterLogin {
++        if genericView.showingPai || state.lockAfterLogin {
+@@ -1159 +1203 @@ class AuthController : GenericViewController<AuthView> {
+-            _ = window?.makeFirstResponder(controller.firstResponder())
++            if !genericView.showingPai { _ = window?.makeFirstResponder(controller.firstResponder()) }
+diff --git a/Telegram-Mac/EmptyChatViewController.swift b/Telegram-Mac/EmptyChatViewController.swift
+index 585b437..a386c61 100644
+--- a/Telegram-Mac/EmptyChatViewController.swift
++++ b/Telegram-Mac/EmptyChatViewController.swift
+@@ -73,0 +74,7 @@ class EmptyChatView : View {
++        if let layer = self.layer as? CAGradientLayer {
++            layer.startPoint = CGPoint(x: 0.1, y: 1)
++            layer.endPoint = CGPoint(x: 0.9, y: 0)
++            layer.colors = theme.colors.isDark && theme.bubbled
++                ? [NSColor(rgb: 0x351b36), NSColor(rgb: 0x22283e), NSColor(rgb: 0x162d40)].map { $0.cgColor }
++                : nil
++        }
+diff --git a/Telegram-Mac/FastSettings.swift b/Telegram-Mac/FastSettings.swift
+index 279a7df..538c46c 100644
+--- a/Telegram-Mac/FastSettings.swift
++++ b/Telegram-Mac/FastSettings.swift
+@@ -541 +541 @@ class FastSettings {
+-        return true
++        return false
+@@ -785 +785 @@ class FastSettings {
+-        return round(UserDefaults.standard.value(forKey: kLeftColumnWidth) as? CGFloat ?? 300)
++        return round(UserDefaults.standard.value(forKey: kLeftColumnWidth) as? CGFloat ?? 330)
+diff --git a/Telegram-Mac/MainViewController.swift b/Telegram-Mac/MainViewController.swift
+index 1dbd860..2d8c2e0 100644
+--- a/Telegram-Mac/MainViewController.swift
++++ b/Telegram-Mac/MainViewController.swift
+@@ -286,0 +287 @@ class MainViewController: TelegramViewController {
++    lazy var paigram = PGNavigation(self)
+@@ -349,0 +351 @@ class MainViewController: TelegramViewController {
++        tabController.add(tab: TabItem(image: pgTabImage(theme.colors.text), selectedImage: pgTabImage(theme.colors.accent), controller: paigram.list))
+@@ -371,0 +374 @@ class MainViewController: TelegramViewController {
++            if self?.tabController.current !== self?.paigram.list { self?.paigram.closeDetail() }
+@@ -572,0 +576,2 @@ class MainViewController: TelegramViewController {
++            tabController.replace(tab: tabController.tab(at: index).withUpdatedImages(pgTabImage(theme.colors.text), pgTabImage(theme.colors.accent)), at: index)
++            index += 1
+@@ -713,7 +718 @@ class MainViewController: TelegramViewController {
+-    var settingsIndex: Int {
+-        if showCallTabs {
+-            return 3
+-        } else {
+-            return 2
+-        }
+-    }
++    var settingsIndex: Int { tabController.count - 1 }
+diff --git a/Telegram-Mac/PeersListController.swift b/Telegram-Mac/PeersListController.swift
+index af678e0..6193e7f 100644
+--- a/Telegram-Mac/PeersListController.swift
++++ b/Telegram-Mac/PeersListController.swift
+@@ -1729,0 +1730,3 @@ class PeerListContainerView : Control {
++        searchView.layer?.cornerRadius = searchRect.height / 2
++        searchView.layer?.borderWidth = .borderSize
++        searchView.layer?.borderColor = theme.colors.border.cgColor
+diff --git a/Telegram-Mac/Release.xcconfig b/Telegram-Mac/Release.xcconfig
+index 53eafbb..d1e3153 100644
+--- a/Telegram-Mac/Release.xcconfig
++++ b/Telegram-Mac/Release.xcconfig
+@@ -10 +10 @@ DSA_PEM_FILE = dsa_pub_prod.pem
+-SFEED_URL = https:$(SIMPLE_SLASH)/mac-updates.telegram.org/updates/versions.xml
++SFEED_URL =
+diff --git a/Telegram-Mac/System.swift b/Telegram-Mac/System.swift
+index 43b5f48..682e962 100644
+--- a/Telegram-Mac/System.swift
++++ b/Telegram-Mac/System.swift
+@@ -22 +22 @@ public let messagesViewQueue = Queue(name: "messagesViewQueue", qos: .utility)
+-public let appName = "Telegram"
++public let appName = "Paigram"
+diff --git a/Telegram.xcodeproj/project.pbxproj b/Telegram.xcodeproj/project.pbxproj
+index cd1a7b2..75b3532 100644
+--- a/Telegram.xcodeproj/project.pbxproj
++++ b/Telegram.xcodeproj/project.pbxproj
+@@ -62 +61,0 @@
+-		27049A572DCBA64A001B2E3E /* FirebaseCrashlytics in Frameworks */ = {isa = PBXBuildFile; productRef = 27049A562DCBA64A001B2E3E /* FirebaseCrashlytics */; settings = {ATTRIBUTES = (Weak, ); }; };
+@@ -271,2 +269,0 @@
+-		274DF1DB2DC0BE0400188E7A /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 274DF1DA2DC0BE0400188E7A /* GoogleService-Info.plist */; };
+-		274DF1DE2DC0BF6F00188E7A /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = 274DF1DD2DC0BF6F00188E7A /* FirebaseAnalytics */; settings = {ATTRIBUTES = (Weak, ); }; };
+@@ -1626,0 +1624,3 @@
++		F156C7191D7E175A007784E4 /* PaigramService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F156C7181D7E175A007784E4 /* PaigramService.swift */; };
++		F157C7191D7E175A007784E4 /* PaigramViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F157C7181D7E175A007784E4 /* PaigramViews.swift */; };
++		F158C7191D7E175A007784E4 /* PaigramNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F158C7181D7E175A007784E4 /* PaigramNavigation.swift */; };
+@@ -1973 +1972,0 @@
+-		274DF1DA2DC0BE0400188E7A /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
+@@ -3308,0 +3308,3 @@
++		F156C7181D7E175A007784E4 /* PaigramService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaigramService.swift; sourceTree = "<group>"; };
++		F157C7181D7E175A007784E4 /* PaigramViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaigramViews.swift; sourceTree = "<group>"; };
++		F158C7181D7E175A007784E4 /* PaigramNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaigramNavigation.swift; sourceTree = "<group>"; };
+@@ -3528 +3529,0 @@
+-				27049A572DCBA64A001B2E3E /* FirebaseCrashlytics in Frameworks */,
+@@ -3540 +3540,0 @@
+-				274DF1DE2DC0BF6F00188E7A /* FirebaseAnalytics in Frameworks */,
+@@ -5853 +5852,0 @@
+-				274DF1DA2DC0BE0400188E7A /* GoogleService-Info.plist */,
+@@ -6742,0 +6742,3 @@
++				F156C7181D7E175A007784E4 /* PaigramService.swift */,
++				F157C7181D7E175A007784E4 /* PaigramViews.swift */,
++				F158C7181D7E175A007784E4 /* PaigramNavigation.swift */,
+@@ -6993 +6994,0 @@
+-				C232EA661E1D041B00C4D38C /* Embed App Extensions */,
+@@ -7002 +7002,0 @@
+-				2745FEC8274F943200546B05 /* PBXTargetDependency */,
+@@ -7079,2 +7078,0 @@
+-				274DF1DD2DC0BF6F00188E7A /* FirebaseAnalytics */,
+-				27049A562DCBA64A001B2E3E /* FirebaseCrashlytics */,
+@@ -7154 +7151,0 @@
+-				274DF1DC2DC0BF6F00188E7A /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+@@ -7398 +7394,0 @@
+-				274DF1DB2DC0BE0400188E7A /* GoogleService-Info.plist in Resources */,
+@@ -8380,0 +8377,3 @@
++				F156C7191D7E175A007784E4 /* PaigramService.swift in Sources */,
++				F157C7191D7E175A007784E4 /* PaigramViews.swift in Sources */,
++				F158C7191D7E175A007784E4 /* PaigramNavigation.swift in Sources */,
+@@ -8840 +8839 @@
+-				PRODUCT_BUNDLE_IDENTIFIER = ru.keepcoder.Telegram.FocusIntents;
++				PRODUCT_BUNDLE_IDENTIFIER = com.elumixor.paigram.mac.FocusIntents;
+@@ -8892 +8891 @@
+-				PRODUCT_BUNDLE_IDENTIFIER = ru.keepcoder.Telegram.FocusIntents;
++				PRODUCT_BUNDLE_IDENTIFIER = com.elumixor.paigram.mac.FocusIntents;
+@@ -9002 +9001 @@
+-				MACOSX_DEPLOYMENT_TARGET = 10.13;
++				MACOSX_DEPLOYMENT_TARGET = 13.0;
+@@ -9009 +9007,0 @@
+-					"$(TOOLCHAIN_DIR)/usr/lib/swift-5.0/macosx/libswiftAppKit.dylib",
+@@ -9012 +9010 @@
+-				PRODUCT_BUNDLE_IDENTIFIER = ru.keepcoder.Telegram;
++				PRODUCT_BUNDLE_IDENTIFIER = com.elumixor.paigram.mac;
+@@ -9059 +9057 @@
+-				MACOSX_DEPLOYMENT_TARGET = 10.13;
++				MACOSX_DEPLOYMENT_TARGET = 13.0;
+@@ -9063 +9060,0 @@
+-				OTHER_LDFLAGS = "$(TOOLCHAIN_DIR)/usr/lib/swift-5.0/macosx/libswiftAppKit.dylib";
+@@ -9065 +9062 @@
+-				PRODUCT_BUNDLE_IDENTIFIER = ru.keepcoder.Telegram.TelegramShare;
++				PRODUCT_BUNDLE_IDENTIFIER = com.elumixor.paigram.mac.TelegramShare;
+@@ -9111 +9108 @@
+-				MACOSX_DEPLOYMENT_TARGET = 10.13;
++				MACOSX_DEPLOYMENT_TARGET = 13.0;
+@@ -9115 +9111,0 @@
+-				OTHER_LDFLAGS = "$(TOOLCHAIN_DIR)/usr/lib/swift-5.0/macosx/libswiftAppKit.dylib";
+@@ -9118 +9114 @@
+-				PRODUCT_BUNDLE_IDENTIFIER = ru.keepcoder.Telegram.TelegramShare;
++				PRODUCT_BUNDLE_IDENTIFIER = com.elumixor.paigram.mac.TelegramShare;
+@@ -9233 +9229 @@
+-				MACOSX_DEPLOYMENT_TARGET = 10.13;
++				MACOSX_DEPLOYMENT_TARGET = 13.0;
+@@ -9240 +9235,0 @@
+-					"$(TOOLCHAIN_DIR)/usr/lib/swift-5.0/macosx/libswiftAppKit.dylib",
+@@ -9243 +9238 @@
+-				PRODUCT_BUNDLE_IDENTIFIER = ru.keepcoder.Telegram;
++				PRODUCT_BUNDLE_IDENTIFIER = com.elumixor.paigram.mac;
+@@ -9298,10 +9293 @@
+-/* Begin XCRemoteSwiftPackageReference section */
+-		274DF1DC2DC0BF6F00188E7A /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+-			isa = XCRemoteSwiftPackageReference;
+-			repositoryURL = "https://github.com/firebase/firebase-ios-sdk";
+-			requirement = {
+-				kind = exactVersion;
+-				version = 10.3.0;
+-			};
+-		};
+-/* End XCRemoteSwiftPackageReference section */
++
+@@ -9346,5 +9331,0 @@
+-		27049A562DCBA64A001B2E3E /* FirebaseCrashlytics */ = {
+-			isa = XCSwiftPackageProductDependency;
+-			package = 274DF1DC2DC0BF6F00188E7A /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+-			productName = FirebaseCrashlytics;
+-		};
+@@ -9403,5 +9383,0 @@
+-		274DF1DD2DC0BF6F00188E7A /* FirebaseAnalytics */ = {
+-			isa = XCSwiftPackageProductDependency;
+-			package = 274DF1DC2DC0BF6F00188E7A /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+-			productName = FirebaseAnalytics;
+-		};
+diff --git a/core-xprojects/Mozjpeg/Mozjpeg/build.sh b/core-xprojects/Mozjpeg/Mozjpeg/build.sh
+index e315f4c..8a289a4 100755
+--- a/core-xprojects/Mozjpeg/Mozjpeg/build.sh
++++ b/core-xprojects/Mozjpeg/Mozjpeg/build.sh
+@@ -63,2 +63,2 @@ fi
+-mv "${BUILD_DIR}build/x86_64/jconfigint.h" "${BUILD_DIR}build/jconfigint.h"
+-mv "${BUILD_DIR}build/x86_64/jconfig.h" "${BUILD_DIR}build/jconfig.h"
++mv "${BUILD_DIR}build/${ARCHS%% *}/jconfigint.h" "${BUILD_DIR}build/jconfigint.h"
++mv "${BUILD_DIR}build/${ARCHS%% *}/jconfig.h" "${BUILD_DIR}build/jconfig.h"
+diff --git a/core-xprojects/ffmpeg/ffmpeg/build.sh b/core-xprojects/ffmpeg/ffmpeg/build.sh
+index 19e88d8..d8c9c1e 100755
+--- a/core-xprojects/ffmpeg/ffmpeg/build.sh
++++ b/core-xprojects/ffmpeg/ffmpeg/build.sh
+@@ -32 +32 @@ LIBDAV1D_PATH="${BUILD_DIR}../../dav1d/build/dav1d"
+-FF_VERSION="7.1"
++FF_VERSION="7.1.1"
+diff --git a/core-xprojects/webrtc/webrtc/build.sh b/core-xprojects/webrtc/webrtc/build.sh
+index 0dad838..1c9df74 100755
+--- a/core-xprojects/webrtc/webrtc/build.sh
++++ b/core-xprojects/webrtc/webrtc/build.sh
+@@ -21,0 +22,2 @@ cp -R $SOURCE_DIR $BUILD_DIR
++# Clang 17 rejects a lifetime annotation on a setter returning void.
++sed -i '' 's/void set_type(absl::string_view type ABSL_ATTRIBUTE_LIFETIME_BOUND)/void set_type(absl::string_view type)/' "${BUILD_DIR}src/api/candidate.h"
+@@ -51 +53 @@ cmake -G Ninja \
+-ninja
++ninja -j 5
+diff --git a/packages/InAppSettings/Sources/InAppSettings/ChatListFilterPreferences.swift b/packages/InAppSettings/Sources/InAppSettings/ChatListFilterPreferences.swift
+index ab01b74..ae81932 100644
+--- a/packages/InAppSettings/Sources/InAppSettings/ChatListFilterPreferences.swift
++++ b/packages/InAppSettings/Sources/InAppSettings/ChatListFilterPreferences.swift
+@@ -127 +127 @@ public func chatListFilterPreferences(engine: TelegramEngine) -> Signal<ChatList
+-        return ChatListFolders(list: $0, sidebar: $1.sidebar, showTags: $2)
++        return ChatListFolders(list: $0, sidebar: $1.interacted && $1.sidebar, showTags: $2)
+diff --git a/packages/TGUIKit/Sources/TabBarController.swift b/packages/TGUIKit/Sources/TabBarController.swift
+index 9b92374..180b883 100644
+--- a/packages/TGUIKit/Sources/TabBarController.swift
++++ b/packages/TGUIKit/Sources/TabBarController.swift
+@@ -13,0 +14,14 @@ private class TabBarViewController : View {
++    let glass = NSVisualEffectView()
++    private let selection = NSView()
++    func highlight(_ index: Int, animated: Bool) {
++        guard tabView.count > 0 else { return }
++        let width = tabView.bounds.width / CGFloat(tabView.count)
++        let rect = NSMakeRect(4 + width * CGFloat(index), 4, width, 40)
++        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
++            NSAnimationContext.runAnimationGroup { context in
++                context.duration = 0.18
++                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
++                selection.animator().frame = rect
++            }
++        } else { selection.frame = rect }
++    }
+@@ -18,0 +33,13 @@ private class TabBarViewController : View {
++        if #available(macOS 10.14, *) { glass.material = .hudWindow }
++        glass.blendingMode = .withinWindow
++        glass.state = .active
++        glass.wantsLayer = true
++        glass.layer?.cornerRadius = 24
++        glass.layer?.masksToBounds = true
++        glass.layer?.borderWidth = 0.5
++        glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
++        selection.wantsLayer = true
++        selection.layer?.cornerRadius = 20
++        selection.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.13).cgColor
++        glass.addSubview(selection)
++        addSubview(glass)
+@@ -36,10 +63,7 @@ private class TabBarViewController : View {
+-        for subview in subviews {
+-            if let subview = subview as? TabBarView {
+-                transition.updateFrame(view: subview, frame: NSMakeRect(0, frame.height - 50, frame.width, 50))
+-            } else {
+-                if tabView.isHidden {
+-                    transition.updateFrame(view: subview, frame: bounds)
+-                } else {
+-                    transition.updateFrame(view: subview, frame: NSMakeRect(0, 0, frame.width, frame.height - tabView.frame.height))
+-                }
+-            }
++        let width = min(290, max(8, frame.width - 32))
++        let rect = NSMakeRect(floor((frame.width - width) / 2), frame.height - 62, width, 48)
++        transition.updateFrame(view: glass, frame: rect)
++        transition.updateFrame(view: tabView, frame: rect.insetBy(dx: 4, dy: 4))
++        highlight(tabView.selectedIndex, animated: false)
++        for subview in subviews where subview !== glass && subview !== tabView {
++            transition.updateFrame(view: subview, frame: NSMakeRect(0, 0, frame.width, frame.height - (tabView.isHidden ? 0 : 68)))
+@@ -101,0 +126 @@ public class TabBarController: ViewController, TabViewDelegate {
++        genericView.highlight(index, animated: current != nil)
+@@ -109 +134 @@ public class TabBarController: ViewController, TabViewDelegate {
+-            item.controller._frameRect = NSMakeRect(0, 0, bounds.width, bounds.height - genericView.tabView.frame.height)
++            item.controller._frameRect = NSMakeRect(0, 0, bounds.width, bounds.height - (genericView.tabView.isHidden ? 0 : 68))
+@@ -112 +137 @@ public class TabBarController: ViewController, TabViewDelegate {
+-            view.addSubview(item.controller.view, positioned: .below, relativeTo: genericView.tabView)
++            view.addSubview(item.controller.view, positioned: .below, relativeTo: genericView.glass)
+@@ -129 +154,2 @@ public class TabBarController: ViewController, TabViewDelegate {
+-        current?.view.frame = hide ? bounds : NSMakeRect(0, 0, bounds.width, bounds.height - genericView.tabView.frame.height)
++        genericView.glass.isHidden = hide
++        current?.view.frame = hide ? bounds : NSMakeRect(0, 0, bounds.width, bounds.height - (genericView.tabView.isHidden ? 0 : 68))
+diff --git a/packages/TGUIKit/Sources/TabBarView.swift b/packages/TGUIKit/Sources/TabBarView.swift
+index 6b79454..d65cb77 100644
+--- a/packages/TGUIKit/Sources/TabBarView.swift
++++ b/packages/TGUIKit/Sources/TabBarView.swift
+@@ -39,3 +39 @@ public class TabBarView: View {
+-        ctx.setFillColor(presentation.colors.border.cgColor)
+-        ctx.fill(NSMakeRect(frame.width - .borderSize, 0, .borderSize, frame.height))
+-        ctx.fill(NSMakeRect(0, 0, frame.width, .borderSize))
++
+@@ -61,2 +59,2 @@ public class TabBarView: View {
+-        (self.subviews[index] as? Control)?.backgroundColor = presentation.colors.background
+-        (self.subviews[index].subviews.first as? View)?.backgroundColor = presentation.colors.background
++        (self.subviews[index] as? Control)?.backgroundColor = .clear
++        (self.subviews[index].subviews.first as? View)?.backgroundColor = .clear
+@@ -126 +124 @@ public class TabBarView: View {
+-            view.backgroundColor = presentation.colors.background
++            view.backgroundColor = .clear
+@@ -146 +144 @@ public class TabBarView: View {
+-            container.backgroundColor = presentation.colors.background
++            container.backgroundColor = .clear
+@@ -168 +166 @@ public class TabBarView: View {
+-            subview.background = presentation.colors.background
++            subview.background = .clear
+@@ -170 +168 @@ public class TabBarView: View {
+-                //container.background = presentation.colors.background
++                //container.background = .clear
+@@ -173 +171 @@ public class TabBarView: View {
+-        self.backgroundColor = presentation.colors.background
++        self.backgroundColor = .clear
+@@ -203 +201 @@ public class TabBarView: View {
+-        if selectedIndex > self.tabs.count || self.tabs.count == 0 {
++        if selectedIndex >= self.tabs.count || self.tabs.count == 0 {
+diff --git a/packages/TGUIKit/Sources/Window.swift b/packages/TGUIKit/Sources/Window.swift
+index ff0bf02..43de321 100644
+--- a/packages/TGUIKit/Sources/Window.swift
++++ b/packages/TGUIKit/Sources/Window.swift
+@@ -50 +50,14 @@ public class AppWindow : Window {
+-        //updateButtons()
++        guard !isFullScreen, styleMask.contains(.fullSizeContentView),
++              let close = standardWindowButton(.closeButton),
++              let bar = close.superview, let wrapper = bar.superview else { return }
++        let height: CGFloat = 50
++        if wrapper.frame.height != height {
++            wrapper.setFrameOrigin(NSPoint(x: wrapper.frame.minX, y: wrapper.frame.maxY - height))
++            wrapper.setFrameSize(NSSize(width: wrapper.frame.width, height: height))
++        }
++        for (i, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
++            if let button = standardWindowButton(kind) {
++                let point = NSPoint(x: 18 + CGFloat(i * 23), y: (height - button.frame.height) / 2)
++                if button.frame.origin != point { button.setFrameOrigin(point) }
++            }
++        }
+@@ -339 +352 @@ open class Window: NSWindow {
+-        return 70
++        return 84
+diff --git a/scripts/configure_frameworks.sh b/scripts/configure_frameworks.sh
+index cc38ee5..54eb7cc 100644
+--- a/scripts/configure_frameworks.sh
++++ b/scripts/configure_frameworks.sh
+@@ -54 +54 @@ do
+-        -destination 'generic/platform=macOS'
++        -destination 'generic/platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
