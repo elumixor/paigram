@@ -10,6 +10,38 @@ final class DeskHistoryTests: XCTestCase {
             isGroup: isGroup, parts: [], at: at)
     }
 
+    func testEmailReadingOrder() throws {
+        let data = Data(#"{"id":"1","direction":"in","threadTitle":"Team","fromName":"A","text":"Original","subject":"","channel":"email","parts":[],"at":0,"digest":{"summary":"**Today**","actions":[{"label":"Open","url":"https://example.org"}]},"excerpt":"Extract"}"#.utf8)
+        var row = try JSONDecoder().decode(History.Message.self, from: data)
+        XCTAssertEqual(row.reading, "**Today**")
+        XCTAssertEqual(row.digest?.actions?.first?.label, "Open")
+        row.summary = "Manual"
+        XCTAssertEqual(row.reading, "Manual")
+        row.summary = " "
+        row.digest = nil
+        XCTAssertEqual(row.reading, "Extract")
+        XCTAssertEqual(row.text, "Original")
+        var chat = message("whatsapp")
+        chat.summary = "Old"
+        XCTAssertNil(chat.reading)
+    }
+
+    func testLinkOnlyPart() throws {
+        let data = Data(#"{"kind":"link","url":"https://example.org/article","name":"Read"}"#.utf8)
+        let part = try JSONDecoder().decode(History.Message.Part.self, from: data)
+        XCTAssertEqual(part.name, "Read")
+        XCTAssertEqual(part.url, "https://example.org/article")
+    }
+
+    func testMessageMarkupPreservesDestinations() {
+        guard #available(iOS 16.0, *) else { return }
+        let value = DeskMarkup.render("**[https://label.org](https://site.org/a_(b))**\n<u>Now</u> https://example.org/path. [bad](javascript:alert(1))")
+        XCTAssertEqual(String(value.characters), "https://label.org\nNow https://example.org/path. bad")
+        XCTAssertEqual(value.runs.compactMap { $0.link?.absoluteString }, ["https://site.org/a_(b)", "https://example.org/path"])
+        XCTAssertTrue(value.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        XCTAssertTrue(value.runs.contains { $0.underlineStyle != nil })
+    }
+
     func testMixedPersonHistoryStaysOnSelectedService() {
         let whatsapp = message("whatsapp")
         let legacy = message(nil)

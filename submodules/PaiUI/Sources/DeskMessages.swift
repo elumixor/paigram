@@ -27,7 +27,12 @@ struct History: Decodable {
     }
 
     struct Message: Decodable, Identifiable {
-        struct Part: Decodable { let kind: String }
+        struct Part: Decodable {
+            let kind: String
+            var url: String?
+            var name: String?
+            var text: String?
+        }
         let id, direction, threadTitle, fromName, text, subject: String
         let channel, thread, topic, link: String?
         let isGroup: Bool?
@@ -35,6 +40,18 @@ struct History: Decodable {
             guard channel == "telegram", let thread, let isGroup else { return nil }
             return DeskTelegramTarget(thread: thread, isGroup: isGroup, topic: topic, link: link, id: id, owner: nil)
         }
+        struct Digest: Decodable {
+            struct Action: Decodable { let label, url: String }
+            let summary: String?
+            let actions: [Action]?
+        }
+        var summary: String?
+        var digest: Digest?
+        var excerpt: String?
+        var generated: String? {
+            [summary, digest?.summary].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+        }
+        var reading: String? { channel == "email" || (channel == nil && !subject.isEmpty) ? (generated ?? excerpt) : nil }
         let parts: [Part]
         let at: Double
     }
@@ -277,7 +294,7 @@ struct DeskMessages: View {
     }
 
     private static func preview(_ text: String) -> String {
-        text.replacingOccurrences(of: #"\[([^\]]+)\]\(https?://[^)]*\)?"#, with: "$1", options: .regularExpression)
+        text.replacingOccurrences(of: #"\[([^\]]+)\]\((?:https?://|mailto:|tel:|tg:)(?:[^\s()]|\([^)]*\))*\)?"#, with: "$1", options: .regularExpression)
             .replacingOccurrences(of: "**", with: "")
             .replacingOccurrences(of: "\n", with: " ")
     }
@@ -478,7 +495,7 @@ private struct DeskTranscript: View {
                         let previous = index > 0 ? messages[index - 1] : nil
                         let next = index + 1 < messages.count ? messages[index + 1] : nil
                         if previous?.day != message.day { PaiGroupDayLine(date: message.day) }
-                        bubble(message, place: .init(first: !message.joins(previous), last: !message.joins(next)))
+                        bubble(message, place: .init(first: !message.joins(previous), last: !message.joins(next)), reader: reader)
                             .id(message.id)
                     }
                     Color.clear.frame(height: 1)
@@ -489,7 +506,7 @@ private struct DeskTranscript: View {
             .chatScrollEdge()
             .refreshable { await feed.reload() }
             .onAppear {
-                if let last = messages.last { reader.scrollTo(last.id, anchor: last.subject.isEmpty ? .bottom : .top) }
+                if let last = messages.last { reader.scrollTo(last.id, anchor: last.channel == "email" || !last.subject.isEmpty ? .top : .bottom) }
             }
             .onChange(of: messages.last?.id) { latest in
                 guard newestVisible, let latest else { return }
@@ -500,9 +517,10 @@ private struct DeskTranscript: View {
         }
     }
 
-    @ViewBuilder private func bubble(_ message: History.Message, place: PaiGroupItems.Place) -> some View {
+    @ViewBuilder private func bubble(_ message: History.Message, place: PaiGroupItems.Place, reader: ScrollViewProxy) -> some View {
         let incoming = message.direction != "out"
-        if message.subject.isEmpty && message.parts.isEmpty && !message.text.isEmpty {
+        if message.channel != "email" && message.reading == nil && message.subject.isEmpty &&
+            message.parts.isEmpty && !message.text.isEmpty && DeskMarkup.isPlain(message.text) {
             let sender = message.groupSender(title: title)
             PaiTextMessage(text: message.text, incoming: incoming, sender: sender, date: message.date, place: place, reply: reply)
                 .overlay(alignment: .bottomLeading) {
@@ -513,12 +531,12 @@ private struct DeskTranscript: View {
                     }
                 }
         } else {
-            detailBubble(message, incoming: incoming, place: place)
+            detailBubble(message, incoming: incoming, place: place, reader: reader)
                 .padding(.horizontal, 9).padding(.vertical, 2)
         }
     }
 
-    private func detailBubble(_ message: History.Message, incoming: Bool, place: PaiGroupItems.Place) -> some View {
+    private func detailBubble(_ message: History.Message, incoming: Bool, place: PaiGroupItems.Place, reader: ScrollViewProxy) -> some View {
         let side = look.side(incoming: incoming)
         return PaiBubble(incoming: incoming, place: place) {
             VStack(alignment: .leading, spacing: 3) {
@@ -526,9 +544,14 @@ private struct DeskTranscript: View {
                     Text(message.fromName).font(.subheadline.weight(.semibold)).foregroundStyle(side.accent)
                 }
                 if !message.subject.isEmpty { Text(message.subject).font(.headline) }
-                messageBody(message)
+                DeskMessageBody(message: message) {
+                    // Let the expanded message lay out before restoring its opening line.
+                    DispatchQueue.main.async { reader.scrollTo(message.id, anchor: .top) }
+                }
                 ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
-                    Label(part.kind.capitalized, systemImage: "paperclip").font(.subheadline).foregroundStyle(side.accent)
+                    if part.kind != "link" && part.kind != "location" {
+                        Label(part.name ?? part.kind.capitalized, systemImage: "paperclip").font(.subheadline).foregroundStyle(side.accent)
+                    }
                 }
                 PaiBubbleTime(date: message.date, color: side.secondary).frame(maxWidth: .infinity, alignment: .trailing)
             }.foregroundStyle(side.text).tint(side.link)
@@ -542,23 +565,96 @@ private struct DeskTranscript: View {
         }
     }
 
-    @ViewBuilder private func messageBody(_ message: History.Message) -> some View {
-        if message.subject.isEmpty {
-            Text(message.text).textSelection(.enabled)
-        } else {
-            let readable = message.text
-                .replacingOccurrences(of: #"\[([^\]]+)\]\(https?://[^)\s]+\)"#, with: "$1", options: .regularExpression)
-                .replacingOccurrences(of: #"https?://([^/\s]+)/[^\s]{70,}"#, with: "$1/…", options: .regularExpression)
-                .replacingOccurrences(of: #"\*\*([^*\n]+)\*\*"#, with: "$1", options: .regularExpression)
-            Text(verbatim: readable).textSelection(.enabled)
-            if readable != message.text {
-                DisclosureGroup("Original text") {
-                    Text(message.text).font(.footnote).textSelection(.enabled)
-                }.font(.caption)
+}
+
+@available(iOS 16.0, *)
+private struct DeskMessageBody: View {
+    let message: History.Message
+    let showStart: () -> Void
+    @State private var full = false
+
+    var body: some View {
+        let summary = message.reading
+        let shown = full ? message.text : (summary ?? message.text)
+        let attributed = !full && summary != nil && message.generated == nil ? AttributedString(shown) : DeskMarkup.render(shown)
+        if !shown.isEmpty {
+            Text(attributed).textSelection(.enabled)
+        }
+        ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
+            if part.kind == "link" || part.kind == "location" {
+                if let target = part.url, let url = URL(string: target), DeskMarkup.allowed(url) {
+                    if !attributed.runs.contains(where: { $0.link == url }) {
+                        Link(destination: url) {
+                            Label(part.name ?? part.text ?? url.host ?? target, systemImage: part.kind == "link" ? "link" : "mappin")
+                        }
+                    }
+                } else {
+                    Text(verbatim: part.name ?? part.text ?? part.kind.capitalized)
+                }
+            }
+        }
+        if let summary {
+            if !full {
+                ForEach(Array((message.digest?.actions ?? []).enumerated()), id: \.offset) { _, action in
+                    if let url = URL(string: action.url), url.scheme?.lowercased() == "https",
+                       DeskMarkup.allowed(url), !summary.contains("](\(action.url))") {
+                        Link(action.label, destination: url).font(.subheadline.weight(.medium))
+                    }
+                }
+            }
+            if !message.text.isEmpty {
+                Button(full ? (message.generated == nil ? "Show excerpt" : "Show summary") : "Show full message") {
+                    full.toggle()
+                    showStart()
+                }.font(.subheadline.weight(.medium)).padding(.vertical, 6)
             }
         }
     }
+}
 
+@available(iOS 16.0, *)
+enum DeskMarkup {
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    static func isPlain(_ text: String) -> Bool {
+        guard !text.contains("*"), !text.contains("<u>"), !text.contains("]("),
+              !text.contains("~~"), !text.contains("`"), !text.contains("_") else { return false }
+        return detector?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil
+    }
+
+    static func allowed(_ url: URL) -> Bool {
+        switch url.scheme?.lowercased() {
+        case "http", "https": return url.host?.isEmpty == false
+        case "mailto", "tel", "tg": return true
+        default: return false
+        }
+    }
+
+    /// Parse labels before auto-linking so a host used as a label never replaces its destination.
+    static func render(_ source: String) -> AttributedString {
+        let input = source.replacingOccurrences(of: "<u>", with: "\u{E000}")
+            .replacingOccurrences(of: "</u>", with: "\u{E001}")
+        var value = (try? AttributedString(markdown: input, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(input)
+        while let start = value.range(of: "\u{E000}"), let end = value.range(of: "\u{E001}"), start.upperBound <= end.lowerBound {
+            value[start.upperBound..<end.lowerBound].underlineStyle = .single
+            value.removeSubrange(end)
+            value.removeSubrange(start)
+        }
+        for (marker, tag) in [("\u{E000}", "<u>"), ("\u{E001}", "</u>")] {
+            while let range = value.range(of: marker) { value.replaceSubrange(range, with: AttributedString(tag)) }
+        }
+        let text = String(value.characters)
+        detector?.enumerateMatches(in: text, range: NSRange(text.startIndex..., in: text)) { match, _, _ in
+            guard let match, let url = match.url, allowed(url), let range = Range(match.range, in: value),
+                  !value[range].runs.contains(where: { $0.link != nil || $0.inlinePresentationIntent?.contains(.code) == true }) else { return }
+            value[range].link = url
+        }
+        for run in value.runs {
+            if let url = run.link, !allowed(url) { value[run.range].link = nil }
+        }
+        return value
+    }
 }
 
 extension History.Message {
@@ -571,7 +667,7 @@ extension History.Message {
     }
 
     func joins(_ neighbor: Self?) -> Bool {
-        guard let neighbor, subject.isEmpty, neighbor.subject.isEmpty, parts.isEmpty, neighbor.parts.isEmpty else { return false }
+        guard let neighbor, channel != "email", reading == nil, neighbor.reading == nil, subject.isEmpty, neighbor.subject.isEmpty, parts.isEmpty, neighbor.parts.isEmpty else { return false }
         return channel == neighbor.channel && direction == neighbor.direction && fromName == neighbor.fromName &&
             day == neighbor.day && abs(at - neighbor.at) < 300_000
     }
