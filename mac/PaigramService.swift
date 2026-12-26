@@ -4,22 +4,135 @@ import Combine
 import Foundation
 import Security
 
-enum PGSpace: Int, CaseIterable, Identifiable {
-    case agents, requests, email, whatsapp, more, telegram
+enum PGSpace: Int, CaseIterable, Identifiable, Codable {
+    case all, telegram, agents, requests, email, whatsapp, viber, linkedin, datovka, muted, spam, archive
     var id: Int { rawValue }
-    var title: String { ["Agents", "Requests", "Email", "WhatsApp", "More", "Telegram"][rawValue] }
-    var symbol: String { ["person.2.fill", "checklist", "envelope.fill", "phone.bubble.fill", "ellipsis.circle", "paperplane.fill"][rawValue] }
-    var channel: String { self == .telegram ? "telegram" : self == .email ? "email" : self == .whatsapp ? "whatsapp" : "" }
+    var title: String {
+        switch self {
+        case .all: return "All Chats"
+        case .archive: return "Archived Chats"
+        case .requests: return "Requests"
+        case .agents: return "Agents"
+        case .muted: return "Muted"
+        case .spam: return "Spam"
+        default: return PGService.channelTitle(channel)
+        }
+    }
+    var channel: String { String(describing: self) }
+    static let channels: [Self] = [.email, .whatsapp, .viber, .linkedin, .datovka]
+    static let sources: [Self] = [.telegram, .agents, .requests] + channels
+    static let tabs: [Self] = sources + [.muted, .spam]
+}
+
+enum PGFlag: String, Codable { case muted, archived, spam, pinned, unread }
+
+struct PGThreadState: Codable, Equatable {
+    var muted = false
+    var archived = false
+    var spam = false
+    var pinned = false
+}
+
+struct PGOverride: Codable, Equatable {
+    var muted, archived, spam, pinned: Bool?
+    var readThrough: Double?
+    var unread: Bool?
+}
+
+struct PGPreferences: Codable, Equatable {
+    var excluded = Set<PGSpace>()
+    var flags = [String: PGOverride]()
+    var hideMuted = false
+    var unreadOnly = false
+
+    mutating func toggleSource(_ source: PGSpace) {
+        if !excluded.insert(source).inserted { excluded.remove(source) }
+    }
+
+    mutating func toggle(_ flag: PGFlag, row: PGConversation) {
+        var value = flags[row.id] ?? PGOverride()
+        switch flag {
+        case .archived: value.archived = !row.state.archived
+        case .spam: value.spam = !row.state.spam
+        case .muted: value.muted = !row.state.muted
+        case .pinned: value.pinned = !row.state.pinned
+        case .unread:
+            value.unread = row.unread == 0
+            value.readThrough = row.last
+        }
+        flags[row.id] = value
+    }
+}
+
+struct PGConversation: Equatable, Identifiable {
+    let source: PGSpace
+    let destination: PGDestination
+    let preview: String
+    var last: Double = 0
+    var unread = 0
+    var state = PGThreadState()
+    var retry = false
+    var id: String { retry ? "retry:" + source.channel : destination.id }
+    var canOrganize: Bool { destination.id != "controls" && destination.id != "agent:*" }
+    var timestamp: Int32 { Int32(clamping: Int64(last / 1000)) }
+
+    var actions: [(PGFlag, String)] {
+        [(.unread, unread > 0 ? "Mark as Read" : "Mark as Unread"),
+         (.pinned, state.pinned ? "Unpin" : "Pin"),
+         (.muted, state.muted ? "Unmute" : "Mute"),
+         (.archived, state.archived ? "Unarchive" : "Archive"),
+         (.spam, state.spam ? "Not Spam" : "Move to Spam")]
+    }
+
+    func applying(_ prefs: PGPreferences) -> Self {
+        guard let flag = prefs.flags[id] else { return self }
+        var copy = self
+        copy.state.archived = flag.archived ?? state.archived
+        copy.state.spam = flag.spam ?? state.spam
+        copy.state.muted = flag.muted ?? state.muted
+        copy.state.pinned = flag.pinned ?? state.pinned
+        if let through = flag.readThrough, last <= through { copy.unread = flag.unread == true ? max(1, unread) : 0 }
+        return copy
+    }
+}
+
+struct PGFolderData: Equatable {
+    var rows = [PGConversation]()
+    var preferences = PGPreferences()
+    var signedIn = false
+    var loading = Set<PGSpace>()
+    var failures = Set<PGSpace>()
+
+    func visible(_ folder: PGSpace, query: String = "") -> [PGConversation] {
+        rows.filter { row in
+            if !query.isEmpty && !(row.destination.title + " " + row.preview).localizedCaseInsensitiveContains(query) { return false }
+            if folder == .spam { return row.state.spam }
+            if row.state.spam { return false }
+            if folder == .archive { return row.state.archived }
+            if row.state.archived { return false }
+            if folder == .muted { return row.state.muted }
+            if folder == .all {
+                return !preferences.excluded.contains(row.source) && !(preferences.hideMuted && row.state.muted)
+                    && (!preferences.unreadOnly || row.unread > 0) && row.canOrganize
+            }
+            return row.source == folder
+        }
+    }
+
+    func count(_ folder: PGSpace) -> Int {
+        visible(folder).filter { $0.unread > 0 && (!$0.state.muted || folder == .muted) }.count
+    }
 }
 
 struct PGInbox: Decodable {
     struct Channel: Decodable { let name, title: String }
-    struct Avatar: Decodable { let channel, account, peer: String }
-    struct Thread: Decodable, Identifiable {
+    struct Avatar: Decodable, Equatable { let channel, account, peer: String }
+    struct Thread: Decodable, Identifiable, Equatable {
         let key, title, preview, channel: String
         let unread: Int
         let last: Double
         let avatar: Avatar?
+        let state: PGThreadState?
         var id: String { channel + ":" + key }
     }
     let channels: [Channel]
@@ -43,7 +156,7 @@ struct PGHistory: Decodable {
     let messages: [Message]
 }
 
-struct PGAgent: Decodable, Identifiable {
+struct PGAgent: Decodable, Identifiable, Equatable {
     let slug, name, kind: String
     let role, status, brief, avatar: String?
     let lastActive: Double?
@@ -55,7 +168,7 @@ struct PGLog: Decodable {
     let body: String?
     let createdAt: Double
 }
-struct PGNeed: Decodable, Identifiable {
+struct PGNeed: Decodable, Identifiable, Equatable {
     let id, from, question, kind: String
     let options: [String]
     let createdAt: Double
@@ -78,7 +191,7 @@ struct PGRoutine: Decodable, Identifiable {
     let enabled: Bool
 }
 
-enum PGDestination: Identifiable {
+enum PGDestination: Identifiable, Equatable {
     case thread(PGInbox.Thread), agent(PGAgent?), request(PGNeed), controls
     var id: String {
         switch self {
@@ -125,7 +238,10 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
     private let account: String
     var standalone: Bool { account == "standalone" }
     @Published var space: PGSpace
-    @Published var extra: String
+    @Published var preferences = PGPreferences()
+    @Published var loading = Set<PGSpace>()
+    @Published var failures = Set<PGSpace>()
+    private var preferencesKey: String { "Paigram.folders." + account }
     // Only the explicit "Connect native Telegram" path can hand off this sign-in.
     // No persistent account mapping, no reuse when adding a second Telegram account.
     private static var pendingTransfer = false
@@ -147,6 +263,7 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
     @Published var selection: String?
     @Published var agents = [PGAgent]()
     @Published var needs = [PGNeed]()
+    @Published private var boxes = [PGSpace: [String: PGInbox]]()
     @Published var inboxes = [String: PGInbox]()
     @Published var answers = [String: String]()
     var drafts = [String: String]()
@@ -158,8 +275,7 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
     var fixture: ((String, [String: String]) throws -> Data)?
     init(preview: Bool, live: Bool = false) {
         account = "standalone"
-        space = .telegram
-        extra = "linkedin"
+        space = .all
         super.init()
         credential = live ? localDevice() : (preview ? "fixture" : nil)
         signedIn = credential != nil
@@ -168,11 +284,12 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
 
     init(account: String, window: NSWindow) {
         self.account = account
-        space = account == "standalone" ? .telegram : .agents
-        extra = account == "standalone" ? "linkedin" : "telegram"
+        space = .all
         self.window = window
         super.init()
         portraits.countLimit = 200
+        if let data = UserDefaults.standard.data(forKey: preferencesKey),
+           let saved = try? JSONDecoder().decode(PGPreferences.self, from: data) { preferences = saved }
         if UserDefaults.standard.bool(forKey: localKey) {
             credential = localDevice()
         } else {
@@ -282,9 +399,15 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
         answers = [:]
         drafts = [:]
         inboxes = [:]
+        boxes = [:]
         history = [:]
         logs = [:]
         portraits.removeAllObjects()
+        failures = []
+        loading = []
+        space = .all
+        preferences = PGPreferences()
+        UserDefaults.standard.removeObject(forKey: preferencesKey)
         onDisconnect?()
     }
 
@@ -345,6 +468,99 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
         inboxes[channel] = value
     }
 
+    // Load each sparse box independently. A busy inbox can otherwise crowd it out of the first page.
+    @MainActor func loadBox(_ folder: PGSpace) async {
+        guard signedIn, [.archive, .spam, .muted].contains(folder) else { return }
+        let start = generation
+        let box = folder == .archive ? "archived" : folder.channel
+        guard !loading.contains(folder) else { return }
+        loading.insert(folder)
+        defer { if generation == start { loading.remove(folder) } }
+        var pages = boxes[folder] ?? [:]
+        var failed = false
+        for source in PGSpace.channels + (standalone ? [.telegram] : []) {
+            guard generation == start, !Task.isCancelled else { return }
+            do {
+                let page: PGInbox = try await read("/phone/messages", ["channel": source.channel, "box": box])
+                pages[source.channel] = page
+            } catch { failed = true }
+        }
+        guard generation == start else { return }
+        boxes[folder] = pages
+        if failed { failures.insert(folder) } else { failures.remove(folder) }
+    }
+
+    func markRead(_ row: PGConversation) {
+        guard row.unread > 0, row.source != .requests else { return }
+        configure { $0.toggle(.unread, row: row) }
+    }
+
+    func configure(_ edit: (inout PGPreferences) -> Void) {
+        var updated = preferences
+        edit(&updated)
+        preferences = updated
+        #if !PAIGRAM_DEV
+        if let value = try? JSONEncoder().encode(updated) { UserDefaults.standard.set(value, forKey: preferencesKey) }
+        #endif
+    }
+
+    var folderData: PGFolderData {
+        var rows = [PGConversation]()
+        if signedIn {
+            rows.append(PGConversation(source: .agents, destination: .agent(nil), preview: "Group chat"))
+            rows.append(PGConversation(source: .agents, destination: .controls, preview: "System activity, routines and pause"))
+            for agent in agents where agent.status != "closed" {
+                let detail = [agent.status?.capitalized, agent.role ?? agent.brief].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                rows.append(PGConversation(source: .agents, destination: .agent(agent), preview: detail, last: agent.lastActive ?? 0))
+            }
+            for need in needs {
+                rows.append(PGConversation(source: .requests, destination: .request(need), preview: PGRich.preview(need.question), last: need.createdAt, unread: 1))
+            }
+            for source in PGSpace.channels + (standalone ? [.telegram] : []) {
+                let recent = inboxes[source.channel]?.threads ?? []
+                let extra = [PGSpace.archive, .spam, .muted].flatMap { boxes[$0]?[source.channel]?.threads ?? [] }
+                var seen = Set<String>()
+                for thread in recent + extra where thread.channel == source.channel && seen.insert(thread.id).inserted {
+                    rows.append(PGConversation(source: source, destination: .thread(thread), preview: PGRich.preview(thread.preview),
+                        last: thread.last, unread: thread.unread, state: thread.state ?? PGThreadState()))
+                }
+            }
+        }
+        return PGFolderData(rows: rows.map { $0.applying(preferences) }, preferences: preferences, signedIn: signedIn, loading: loading, failures: failures)
+    }
+
+    @MainActor func refreshFolders(initial: Bool) async {
+        guard signedIn else { return }
+        let sources = PGSpace.sources.filter { $0 != .telegram || standalone }
+        if initial { loading.formUnion(sources) }
+        await withTaskGroup(of: Void.self) { group in
+            let sparse = initial ? [PGSpace.archive] : Array(boxes.keys)
+            for box in sparse {
+                group.addTask { [weak self] in await self?.loadBox(box) }
+            }
+            for source in sources {
+                group.addTask { [weak self] in await self?.refresh(source) }
+            }
+        }
+    }
+
+    @MainActor func refresh(_ source: PGSpace) async {
+        if [.archive, .muted, .spam].contains(source) { await loadBox(source); return }
+        let start = generation
+        do {
+            switch source {
+            case .agents: agents = try await read("/agents")
+            case .requests: try await refreshNeeds()
+            default: try await loadInbox(source.channel)
+            }
+            failures.remove(source)
+        } catch {
+            guard generation == start, !Task.isCancelled else { return }
+            failures.insert(source)
+        }
+        loading.remove(source)
+    }
+
     @MainActor func portrait(_ avatar: PGInbox.Avatar?, agent: String?) async -> NSImage? {
         let key: String
         let path: String
@@ -363,5 +579,24 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
         image.size = NSSize(width: 50, height: 50)
         portraits.setObject(image, forKey: key as NSString)
         return image
+    }
+}
+
+/// The gesture and its completion must use identical distances, including when a swipe reverses.
+struct PGRevealMetrics {
+    static let cell: CGFloat = 50
+    static let disc: CGFloat = 40
+    let rowWidth: CGFloat
+    let actionWidth: CGFloat
+    var fullSwipe: CGFloat { max(actionWidth + 32, rowWidth * 0.68) }
+
+    func stage(_ distance: CGFloat) -> Int {
+        guard actionWidth > 0 else { return 0 }
+        if distance >= fullSwipe { return 2 }
+        return distance >= actionWidth / 2 ? 1 : 0
+    }
+
+    func progress(_ distance: CGFloat, index: Int) -> CGFloat {
+        min(1, max(0, (distance - CGFloat(index) * Self.cell) / Self.cell))
     }
 }

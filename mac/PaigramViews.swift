@@ -7,7 +7,7 @@ struct PGPalette {
     let dark: Bool
 }
 
-private enum PGRich {
+enum PGRich {
     static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     static func safe(_ raw: String?) -> URL? {
         guard let raw, let url = URL(string: raw) else { return nil }
@@ -69,17 +69,19 @@ private struct PGSignIn: View {
     }
 }
 
-private struct PGListItem: Identifiable {
-    let destination: PGDestination
-    let preview: String
-    var last: Double? = nil
-    var count = 0
-    var symbol: String? = nil
-    var id: String { destination.id }
+extension PGConversation {
+    var symbol: String? {
+        switch destination {
+        case .agent(nil): return "person.3.fill"
+        case .request: return "questionmark.bubble.fill"
+        case .controls: return "slider.horizontal.3"
+        default: return nil
+        }
+    }
 }
 
 private struct PGPortrait: View {
-    let item: PGListItem
+    let item: PGConversation
     let service: PGService
     let palette: PGPalette
     @State private var image: NSImage?
@@ -111,7 +113,7 @@ private struct PGPortrait: View {
 }
 
 private struct PGRow: View {
-    let item: PGListItem
+    let item: PGConversation
     let service: PGService
     let palette: PGPalette
     let selected: Bool
@@ -126,17 +128,19 @@ private struct PGRow: View {
                     HStack(spacing: 6) {
                         Text(verbatim: item.destination.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
                         Spacer(minLength: 0)
-                        if let last = item.last {
-                            Text(PGRich.time(last)).font(.system(size: 12)).foregroundColor(selected ? palette.selectedText : palette.secondary).fixedSize()
+                        if item.last > 0 {
+                            Text(PGRich.time(item.last)).font(.system(size: 12)).foregroundColor(selected ? palette.selectedText : palette.secondary).fixedSize()
                         }
                     }
                     HStack(alignment: .center, spacing: 6) {
-                        Text(verbatim: item.preview).font(.system(size: 13)).lineLimit(2).multilineTextAlignment(.leading)
+                        (Text(verbatim: [.all, .muted, .archive, .spam].contains(service.space) ? item.source.title + " · " : "")
+                            .foregroundColor(selected ? palette.selectedText : palette.accent) + Text(verbatim: item.preview))
+                            .font(.system(size: 13)).lineLimit(2).multilineTextAlignment(.leading)
                             .foregroundColor(selected ? palette.selectedText : palette.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                        if item.count > 0 {
-                            Text(String(item.count)).font(.system(size: 12, weight: .medium)).fixedSize()
+                        if item.unread > 0 {
+                            Text(String(item.unread)).font(.system(size: 12, weight: .medium)).fixedSize()
                                 .foregroundColor(selected ? palette.selected : .white).padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
-                                .background(selected ? palette.selectedText : palette.accent, in: Capsule())
+                                .background(selected ? palette.selectedText : item.state.muted ? palette.secondary : palette.accent, in: Capsule())
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -147,101 +151,6 @@ private struct PGRow: View {
         .overlay(alignment: .bottom) {
             if !selected { Rectangle().fill(palette.line).frame(height: 0.5).padding(.leading, 70) }
         }.onHover { hovered = $0 }.accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-struct PGInboxView: View {
-    @ObservedObject var service: PGService
-    let space: PGSpace
-    let palette: PGPalette
-    let open: (PGDestination) -> Void
-    @State private var search = ""
-    private var extra: String { service.extra }
-    @State private var failure: String?
-    @State private var loaded = false
-    @State private var revision = 0
-
-    private var channel: String { space == .more ? extra : space.channel }
-    private var rows: [PGListItem] {
-        let values: [PGListItem]
-        switch space {
-        case .agents:
-            let controls = PGListItem(destination: .controls, preview: "System activity, routines and pause", symbol: "slider.horizontal.3")
-            let group = PGListItem(destination: .agent(nil), preview: "Group chat", symbol: "person.3.fill")
-            values = [group, controls] + service.agents.filter { $0.status != "closed" }.map { a in
-                let description = [a.status?.capitalized, a.role ?? a.brief].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                return PGListItem(destination: .agent(a), preview: description, last: a.lastActive)
-            }
-        case .requests:
-            values = service.needs.map { n in
-                PGListItem(destination: .request(n), preview: PGRich.preview(n.question), last: n.createdAt, symbol: "questionmark.bubble.fill")
-            }
-        default:
-            values = (service.inboxes[channel]?.threads ?? []).map { t in
-                PGListItem(destination: .thread(t), preview: PGRich.preview(t.preview), last: t.last, count: t.unread)
-            }
-        }
-        return values.filter { search.isEmpty || ($0.destination.title + " " + $0.preview).localizedCaseInsensitiveContains(search) }
-    }
-
-    @MainActor private func refresh() async {
-        do {
-            switch space {
-            case .agents: service.agents = try await service.read("/agents")
-            case .requests: try await service.refreshNeeds()
-            default: try await service.loadInbox(channel)
-            }
-            failure = nil
-            loaded = true
-        } catch {
-            if !Task.isCancelled { failure = error.localizedDescription }
-        }
-    }
-
-    var body: some View {
-        Group {
-            if service.signedIn {
-                VStack(spacing: 0) {
-                    if space == .more {
-                        Picker("Channel", selection: $service.extra) {
-                            ForEach(service.standalone ? ["linkedin", "viber", "datovka"] : ["telegram", "linkedin", "viber", "datovka"], id: \.self) { Text(PGService.channelTitle($0)).tag($0) }
-                        }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 10).padding(.bottom, 8)
-                        .onChange(of: extra) { _ in search = ""; loaded = false; failure = nil }
-                    }
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").foregroundColor(palette.secondary)
-                        TextField("Search", text: $search).textFieldStyle(.plain)
-                        if !search.isEmpty {
-                            Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
-                        }
-                    }.font(.system(size: 14)).padding(.horizontal, 10).frame(height: 30)
-                    .background(palette.input, in: Capsule()).overlay(Capsule().stroke(palette.line, lineWidth: 0.5)).padding(.horizontal, 10).padding(.bottom, 6)
-                    if let failure {
-                        Button(failure + " Retry") { revision += 1 }.buttonStyle(.link).padding(10)
-                    }
-                    let list = rows
-                    if list.isEmpty && failure == nil {
-                        if !loaded && search.isEmpty { ProgressView().controlSize(.small).padding() }
-                        else { Text(search.isEmpty ? (space == .requests ? "No open requests" : "No conversations") : "No results").foregroundColor(palette.secondary).padding() }
-                    }
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(list) { item in
-                                PGRow(item: item, service: service, palette: palette, selected: service.selection == item.id) {
-                                    open(item.destination)
-                                }
-                            }
-                        }
-                    }.id(channel).frame(maxHeight: .infinity)
-                }.task(id: channel + String(revision)) {
-                    while !Task.isCancelled {
-                        await refresh()
-                        do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { break }
-                    }
-                }
-            } else { PGSignIn(service: service, palette: palette) }
-        }.foregroundColor(palette.text).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.background).tint(palette.accent).preferredColorScheme(palette.dark ? .dark : .light)
     }
 }
 
@@ -651,61 +560,96 @@ struct PGDetailView: View {
     }
 }
 
-/// Both entry points use the same channel list, inbox and conversation views.
+/// Before Telegram authorization there is no AccountContext. Reuse the same folder data and actions.
 struct PGHome: View {
     @ObservedObject var service: PGService
     let palette: PGPalette
     let open: (PGDestination) -> Void
-    private var space: PGSpace { service.space }
-    private var tabsToShow: [PGSpace] {
-        service.standalone ? [.telegram, .agents, .requests, .email, .whatsapp, .more] : [.agents, .requests, .email, .whatsapp, .more]
-    }
+    @State private var search = ""
     @Namespace private var tabs
 
     var body: some View {
+        let data = service.folderData
+        let space = service.space
+        let list = data.visible(space, query: search).sorted {
+            if $0.canOrganize != $1.canOrganize { return !$0.canOrganize }
+            if $0.state.pinned != $1.state.pinned { return $0.state.pinned }
+            return $0.last > $1.last
+        }
         VStack(spacing: 0) {
             ZStack(alignment: .trailing) {
-                Text("Pai").font(.system(size: 15, weight: .medium)).frame(maxWidth: .infinity)
-                if service.signedIn {
-                    Button { open(.controls) } label: {
-                        Image(systemName: "slider.horizontal.3").font(.system(size: 17)).frame(width: 38, height: 38)
-                    }.buttonStyle(.plain).foregroundColor(palette.accent).help("Pai controls").padding(.trailing, 7)
-                }
+                Text("Chats").font(.system(size: 15, weight: .medium)).frame(maxWidth: .infinity)
+                Button { open(.controls) } label: {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 17)).frame(width: 38, height: 38)
+                }.buttonStyle(.plain).foregroundColor(palette.accent).help("Pai controls").padding(.trailing, 7)
             }.frame(height: 50)
-            if service.signedIn {
-                HStack(spacing: 0) {
-                    ForEach(tabsToShow) { tab in
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundColor(palette.secondary)
+                TextField("Search", text: $search).textFieldStyle(.plain)
+            }.padding(.horizontal, 12).frame(height: 30).background(palette.input, in: Capsule()).padding(.horizontal, 10)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 20) {
+                    ForEach([PGSpace.all] + PGSpace.tabs + [.archive]) { tab in
                         Button {
                             withAnimation(.easeOut(duration: 0.18)) { service.space = tab }
                         } label: {
-                            VStack(spacing: 5) {
-                                Image(systemName: tab.symbol).font(.system(size: 16)).frame(height: 19)
-                                    .overlay(alignment: .topTrailing) {
-                                        if tab == .requests && !service.needs.isEmpty {
-                                            Text(String(service.needs.count)).font(.system(size: 10, weight: .medium))
-                                                .foregroundColor(.white).padding(.horizontal, 4).frame(height: 15)
-                                                .background(Color.red, in: Capsule()).offset(x: 10, y: -7)
-                                        }
-                                    }
-                                Text(tab.title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
-                                ZStack {
-                                    Color.clear
+                            Text(tab.title).font(.system(size: 14)).frame(height: 42)
+                                .overlay(alignment: .bottom) {
                                     if tab == space {
-                                        Capsule().fill(palette.accent).matchedGeometryEffect(id: "tab", in: tabs)
+                                        Capsule().fill(palette.accent).frame(height: 2).matchedGeometryEffect(id: "tab", in: tabs)
                                     }
-                                }.frame(width: 36, height: 2)
-                            }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                                }
                         }.buttonStyle(.plain).foregroundColor(tab == space ? palette.accent : palette.secondary)
-                        .accessibilityLabel(tab.title).accessibilityAddTraits(tab == space ? .isSelected : [])
+                        .accessibilityAddTraits(tab == space ? .isSelected : [])
+                        .contextMenu {
+                            if tab == .all {
+                                ForEach(PGSpace.sources) { source in
+                                    Button { service.configure { $0.toggleSource(source) } } label: {
+                                        Label(source.title, systemImage: data.preferences.excluded.contains(source) ? "circle" : "checkmark")
+                                    }
+                                }
+                                Divider()
+                                Toggle("Exclude Muted", isOn: Binding(get: { service.preferences.hideMuted },
+                                    set: { value in service.configure { $0.hideMuted = value } }))
+                                Toggle("Unread Only", isOn: Binding(get: { service.preferences.unreadOnly },
+                                    set: { value in service.configure { $0.unreadOnly = value } }))
+                            }
+                        }
                     }
-                }.padding(.horizontal, 4).padding(.vertical, 9)
-            }
-            PGInboxView(service: service, space: space, palette: palette, open: open).id(space)
+                }.padding(.horizontal, 10)
+            }.fixedSize(horizontal: false, vertical: true)
+            Divider()
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if list.isEmpty {
+                        if data.loading.contains(space) || (space == .all && !data.loading.isEmpty) {
+                            ProgressView().controlSize(.small).padding()
+                        } else if data.failures.contains(space) {
+                            Button("Retry") { Task { await service.refresh(space) } }.padding()
+                        } else { Text(search.isEmpty ? "No conversations" : "No results").foregroundColor(palette.secondary).padding() }
+                    }
+                    ForEach(list) { item in
+                        PGRow(item: item, service: service, palette: palette, selected: service.selection == item.id) {
+                            service.markRead(item)
+                            open(item.destination)
+                        }.contextMenu {
+                            if item.canOrganize {
+                                ForEach(item.actions, id: \.0) { flag, title in
+                                    Button(title) { service.configure { $0.toggle(flag, row: item) } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }.id(space)
+            .task(id: space) { await service.loadBox(space) }
         }.foregroundColor(palette.text).background(palette.background).ignoresSafeArea(.container, edges: .top)
-        .task(id: service.signedIn) {
-            while service.signedIn && !Task.isCancelled {
-                if space != .requests { try? await service.refreshNeeds() }
-                do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { break }
+        .task {
+            var initial = service.inboxes.isEmpty
+            while !Task.isCancelled {
+                await service.refreshFolders(initial: initial)
+                initial = false
+                do { try await Task.sleep(nanoseconds: 45_000_000_000) } catch { break }
             }
         }
     }

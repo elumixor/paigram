@@ -1,20 +1,8 @@
 import AppKit
+import Combine
 import SwiftSignalKit
 import SwiftUI
 import TGUIKit
-
-func pgTabImage(_ color: NSColor) -> CGImage {
-    let title = NSAttributedString(string: "Pai", attributes: [
-        .font: NSFont.systemFont(ofSize: 19, weight: .semibold), .foregroundColor: color
-    ])
-    return generateImage(NSMakeSize(34, 26), contextGenerator: { size, context in
-        context.clear(CGRect(origin: .zero, size: size))
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        title.draw(at: NSPoint(x: (size.width - title.size().width) / 2, y: (size.height - title.size().height) / 2))
-        NSGraphicsContext.restoreGraphicsState()
-    })!
-}
 
 func pgWelcomeView(window: NSWindow, connect: @escaping () -> Void) -> NSView {
     let service = PGService(account: "standalone", window: window)
@@ -23,34 +11,132 @@ func pgWelcomeView(window: NSWindow, connect: @escaping () -> Void) -> NSView {
     return view
 }
 
+/// Account-owned source of immutable snapshots for Telegram's list preparation queue.
 final class PGNavigation {
     let service: PGService
-    private weak var main: MainViewController?
-    private(set) var list: PGListController!
+    private weak var context: AccountContext?
+    let folders = ValuePromise(PGFolderData(), ignoreRepeated: true)
+    private var observation: AnyCancellable?
+    private var polling: Task<Void, Never>?
+    private var generation: UUID?
 
-    init(_ main: MainViewController) {
-        self.main = main
-        service = PGService(account: String(main.context.peerId.toInt64()), window: main.context.window)
-        list = PGListController(main.context, owner: self)
+    init(_ context: AccountContext) {
+        self.context = context
+        service = PGService(account: String(context.peerId.toInt64()), window: context.window)
         service.onDisconnect = { [weak self] in self?.closeDetail() }
+        observation = service.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.publish() }
+        publish()
+    }
+
+    deinit { polling?.cancel() }
+
+    private func publish() {
+        folders.set(service.folderData)
+        let active = service.signedIn ? service.generation : nil
+        guard active != generation else { return }
+        generation = active
+        polling?.cancel()
+        guard active != nil else { return }
+        polling = Task { @MainActor [weak service] in
+            var initial = true
+            while !Task.isCancelled {
+                await service?.refreshFolders(initial: initial)
+                initial = false
+                do { try await Task.sleep(nanoseconds: 45_000_000_000) } catch { break }
+            }
+        }
     }
 
     func closeDetail() {
-        guard let main else { return }
-        let root = main.context.bindings.rootNavigation()
-        if root.controller is PGDetailController { root.close(animated: main.context.layout == .single) }
+        guard let context else { return }
+        let root = context.bindings.rootNavigation()
+        if root.controller is PGDetailController { root.close(animated: context.layout == .single) }
         service.selection = nil
     }
 
     func show(_ destination: PGDestination) {
-        guard let main else { return }
-        let root = main.context.bindings.rootNavigation()
+        guard let context else { return }
+        let root = context.bindings.rootNavigation()
         let previous = root.controller as? PGDetailController
         if previous?.destination.id == destination.id { return }
-        let detail = PGDetailController(main.context, service: service, destination: destination)
+        let detail = PGDetailController(context, service: service, destination: destination)
         service.selection = destination.id
-        root.push(detail, main.context.layout == .single || previous == nil)
+        root.push(detail, context.layout == .single || previous == nil)
         if let previous { root.removeImmediately(previous, depencyReady: detail) }
+    }
+
+    func loadBox(_ folder: PGSpace) {
+        Task { @MainActor [weak service] in await service?.loadBox(folder) }
+    }
+
+    func open(_ row: PGConversation) {
+        service.markRead(row)
+        show(row.destination)
+    }
+
+    func menu(_ folder: PGSpace) -> [ContextMenuItem] {
+        let prefs = service.preferences
+        var entries = [ContextMenuItem]()
+        if folder == .all {
+            for source in PGSpace.sources {
+                entries.append(ContextMenuItem(source.title, handler: { [weak self] in
+                    self?.service.configure { $0.toggleSource(source) }
+                }, state: prefs.excluded.contains(source) ? .off : .on))
+            }
+            entries.append(ContextSeparatorItem())
+            entries.append(ContextMenuItem("Exclude Muted", handler: { [weak self] in
+                self?.service.configure { $0.hideMuted.toggle() }
+            }, state: prefs.hideMuted ? .on : .off))
+            entries.append(ContextMenuItem("Unread Only", handler: { [weak self] in
+                self?.service.configure { $0.unreadOnly.toggle() }
+            }, state: prefs.unreadOnly ? .on : .off))
+            entries.append(ContextSeparatorItem())
+        } else if folder != .telegram && PGSpace.sources.contains(folder) {
+            entries.append(ContextMenuItem(prefs.excluded.contains(folder) ? "Include in All Chats" : "Exclude from All Chats", handler: { [weak self] in
+                self?.service.configure { $0.toggleSource(folder) }
+            }))
+        }
+        entries.append(ContextMenuItem(service.signedIn ? "Pai Controls" : "Connect Pai", handler: { [weak self] in self?.show(.controls) }))
+        if service.signedIn {
+            entries.append(ContextMenuItem("Refresh", handler: { [weak self] in
+                Task { @MainActor in await self?.service.refreshFolders(initial: false) }
+            }))
+        }
+        return entries
+    }
+}
+
+extension PGConversation {
+    func avatarSignal(service: PGService, size: NSSize) -> Signal<(CGImage?, Bool), NoError> {
+        let letters = destination.title.split(separator: " ").prefix(2).map { String($0.prefix(1)).uppercased() }
+        let seed = id.utf8.reduce(0) { ($0 + Int($1)) % 7 }
+        let fallback = generateEmptyPhoto(size, type: .peer(colors: theme.colors.peerColors(seed), letter: letters, font: .avatar(18), cornerRadius: nil), bubble: false)
+            |> map { ($0, false) }
+        let portrait = Signal<(CGImage?, Bool), NoError> { subscriber in
+            let task = Task { @MainActor in
+                let image: NSImage?
+                switch self.destination {
+                case let .thread(thread): image = await service.portrait(thread.avatar, agent: nil)
+                case let .agent(agent): image = await service.portrait(nil, agent: agent?.avatar)
+                default: image = nil
+                }
+                if !Task.isCancelled, let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                    let avatar = generateImage(size, contextGenerator: { size, ctx in
+                        let rect = CGRect(origin: .zero, size: size)
+                        ctx.clear(rect)
+                        ctx.addEllipse(in: rect)
+                        ctx.clip()
+                        let side = min(cg.width, cg.height)
+                        let crop = CGRect(x: (cg.width-side)/2, y: (cg.height-side)/2, width: side, height: side)
+                        ctx.draw(cg.cropping(to: crop) ?? cg, in: rect)
+                    })
+                    subscriber.putNext((avatar, false))
+                }
+                subscriber.putCompletion()
+            }
+            return ActionDisposable { task.cancel() }
+        }
+        return fallback |> then(portrait)
     }
 }
 
@@ -88,26 +174,11 @@ class PGHostedController: TelegramViewController {
     }
 }
 
-final class PGListController: PGHostedController {
-    private weak var owner: PGNavigation?
-    override var enableBack: Bool { false }
-
-    init(_ context: AccountContext, owner: PGNavigation) {
-        self.owner = owner
-        super.init(context)
-        bar = .init(height: 0)
-    }
-    override func content() -> AnyView {
-        guard let owner else { return AnyView(EmptyView()) }
-        return AnyView(PGHome(service: owner.service, palette: pgPalette()) { [weak owner] item in owner?.show(item) })
-    }
-}
-
 private final class PGDetailController: PGHostedController {
     let destination: PGDestination
     private let generation: UUID
     private let service: PGService
-    override var defaultBarTitle: String { destination.title }
+    override var defaultBarTitle: String { service.signedIn ? destination.title : "Connect Pai" }
     override var defaultBarStatus: String? { destination.subtitle }
     init(_ context: AccountContext, service: PGService, destination: PGDestination) {
         self.generation = service.generation
@@ -116,7 +187,10 @@ private final class PGDetailController: PGHostedController {
         super.init(context)
     }
     override func content() -> AnyView {
-        AnyView(PGSessionDetail(service: service, generation: generation, destination: destination, palette: pgPalette()))
+        if !service.signedIn {
+            return AnyView(PGDetailView(service: service, destination: .controls, palette: pgPalette()))
+        }
+        return AnyView(PGSessionDetail(service: service, generation: generation, destination: destination, palette: pgPalette()))
     }
     override func viewDidLoad() {
         super.viewDidLoad()

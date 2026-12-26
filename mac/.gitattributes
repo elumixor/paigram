@@ -1,0 +1,2 @@
+# Deleted upstream lines must match byte for byte when applying the zero-context patch.
+telegram.patch whitespace=-blank-at-eol

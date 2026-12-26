@@ -36,10 +36,10 @@ struct Check {
             print("Rendered", name, Int(root.bounds.width), Int(root.bounds.height))
         }
         try await render("initial")
-        guard service.space == .telegram, service.inboxes["telegram"]?.threads.count == 1 else {
-            throw PGFailure("Pai-only login did not open the linked Telegram inbox.")
+        guard service.space == .all, service.inboxes["telegram"]?.threads.count == 1 else {
+            throw PGFailure("Pai-only login did not load the linked Telegram inbox in All Chats.")
         }
-        for tab in [PGSpace.agents, .requests, .email, .whatsapp, .more, .telegram] {
+        for tab in PGSpace.tabs + [.archive, .all] {
             service.space = tab
             try await render(tab.title.lowercased())
         }
@@ -47,6 +47,7 @@ struct Check {
               service.inboxes["telegram"]?.threads.count == 1, service.agents.count == 1, service.needs.count == 1 else {
             throw PGFailure("The inbox did not refresh after switching spaces.")
         }
+        try await checkFolders(service)
         let generation = service.generation
         root.rootView = AnyView(PGSessionDetail(service: service, generation: generation, destination: .thread(email), palette: palette)
             .background(bg))
@@ -54,6 +55,49 @@ struct Check {
         guard service.history[email.id]?.first?.summary != nil else { throw PGFailure("Summary missing.") }
         root.rootView = AnyView(PGWelcome(service: PGService(preview: false), palette: palette, nativeTelegram: {}))
         try await render("welcome")
+    }
+
+    @MainActor static func checkFolders(_ service: PGService) async throws {
+        func rows(_ folder: PGSpace) -> [PGConversation] { service.folderData.visible(folder) }
+        guard let email = rows(.email).first else { throw PGFailure("Missing fixture email") }
+        func included(_ folder: PGSpace) -> Bool { rows(folder).contains { $0.id == email.id } }
+        func change(_ flag: PGFlag) {
+            let current = email.applying(service.preferences)
+            service.configure { $0.toggle(flag, row: current) }
+        }
+        let all = rows(.all)
+        precondition(Set(all.map(\.id)).count == all.count && Set(all.map(\.source)) == Set(PGSpace.sources))
+        precondition(service.folderData.visible(.all, query: "mIRA").count == 6)
+        service.configure { $0.toggleSource(.email) }
+        precondition(!included(.all) && included(.email))
+        service.configure { $0.toggleSource(.email) }
+        change(.pinned)
+        change(.muted)
+        precondition(included(.muted) && service.folderData.count(.email) == 0)
+        service.configure { $0.hideMuted = true }
+        precondition(!included(.all))
+        change(.archived)
+        precondition(included(.archive) && !included(.email) && !included(.muted))
+        change(.spam)
+        precondition(included(.spam) && !included(.archive))
+        change(.spam)
+        change(.archived)
+        change(.muted)
+        service.markRead(email)
+        service.configure { $0.unreadOnly = true }
+        precondition(!included(.all) && included(.email))
+        var fresh = email
+        fresh.last += 1000
+        precondition(fresh.applying(service.preferences).unread > 0)
+        await service.refreshFolders(initial: false)
+        precondition(rows(.email).first?.state.pinned == true && rows(.email).first?.unread == 0)
+        precondition(rows(.archive).contains { $0.id == "email:older" })
+        let prefs = try JSONDecoder().decode(PGPreferences.self, from: JSONEncoder().encode(service.preferences))
+        precondition(prefs == service.preferences)
+        let metrics = PGRevealMetrics(rowWidth: 330, actionWidth: PGRevealMetrics.cell * 3)
+        precondition(metrics.stage(74) == 0 && metrics.stage(75) == 1 && metrics.stage(225) == 2)
+        precondition(metrics.progress(125, index: 2) == 0.5 && metrics.progress(150, index: 2) == 1)
+        print("Folder filtering, state restoration, warm refresh and swipe thresholds passed")
     }
 
     static func mock(_ path: String, _ query: [String: String]) throws -> Data {
@@ -65,6 +109,8 @@ struct Check {
             return Data(#"[{"id":"1","from":"Echo","question":"Which time works?","kind":"question","options":["Monday"],"createdAt":1788000000000}]"#.utf8)
         case "/phone/messages" where query["t"] != nil:
             return Data(#"{"messages":[{"id":"3","channel":"email","subject":"Design review","fromName":"Mira","direction":"in","text":"Here is the complete message.","summary":"Meet at **10 am** to [review the design](https://example.org/).","at":1788000000000}]}"#.utf8)
+        case "/phone/messages" where channel == "email" && query["box"] == "archived":
+            return Data(#"{"channels":[],"threads":[{"key":"older","title":"Elena","channel":"email","preview":"Trip itinerary","unread":1,"last":1688000000000,"state":{"archived":true,"spam":false,"muted":false,"pinned":false}}]}"#.utf8)
         case "/phone/messages":
             return Data(#"{"channels":[],"threads":[{"key":"1","title":"Mira","channel":"\#(channel)","preview":"Design review tomorrow at 10","unread":2,"last":1788000000000}]}"#.utf8)
         default: throw PGFailure("Unexpected API path.")
