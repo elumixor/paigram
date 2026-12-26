@@ -18,7 +18,26 @@ enum PGSpace: Int, CaseIterable, Identifiable, Codable {
         default: return PGService.channelTitle(channel)
         }
     }
-    var channel: String { String(describing: self) }
+
+    // Swift can omit enum names in release builds. Keep wire names independent
+    // of enum descriptions and the integer IDs persisted in folder preferences.
+    var channel: String {
+        switch self {
+        case .all: return "all"
+        case .telegram: return "telegram"
+        case .agents: return "agents"
+        case .requests: return "requests"
+        case .email: return "email"
+        case .whatsapp: return "whatsapp"
+        case .viber: return "viber"
+        case .linkedin: return "linkedin"
+        case .datovka: return "datovka"
+        case .muted: return "muted"
+        case .spam: return "spam"
+        case .archive: return "archived"
+        }
+    }
+
     static let channels: [Self] = [.email, .whatsapp, .viber, .linkedin, .datovka]
     static let sources: [Self] = [.telegram, .agents, .requests] + channels
     static let tabs: [Self] = sources + [.muted, .spam]
@@ -472,7 +491,7 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
     @MainActor func loadBox(_ folder: PGSpace) async {
         guard signedIn, [.archive, .spam, .muted].contains(folder) else { return }
         let start = generation
-        let box = folder == .archive ? "archived" : folder.channel
+        let box = folder.channel
         guard !loading.contains(folder) else { return }
         loading.insert(folder)
         defer { if generation == start { loading.remove(folder) } }

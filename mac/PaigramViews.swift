@@ -1,6 +1,50 @@
 import AppKit
 import SwiftUI
 
+extension PGSpace {
+    /// Match the source badges in PaiUI's DeskMessages on iOS.
+    var folderIcon: NSImage? { Self.folderIcons[self] }
+
+    private static let folderIcons: [Self: NSImage] = {
+        func badge(_ color: NSColor, _ symbol: String?) -> NSImage {
+            let size = NSSize(width: 18, height: 18)
+            let glyph = symbol.flatMap { name in
+                NSImage(systemSymbolName: name, accessibilityDescription: nil)
+                    ?? NSImage(systemSymbolName: name == "phone.bubble.fill" ? "phone.fill" : "bubble.left.fill", accessibilityDescription: nil)
+            }?
+                .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))?
+                .withSymbolConfiguration(.init(paletteColors: [.white]))
+            return NSImage(size: size, flipped: false) { rect in
+                let circle = NSBezierPath(ovalIn: rect)
+                let light = color.blended(withFraction: 0.18, of: .white) ?? color
+                NSGradient(starting: color, ending: light)?.draw(in: circle, angle: 90)
+                if let glyph {
+                    let scale = min(12 / glyph.size.width, 11 / glyph.size.height)
+                    let w = glyph.size.width * scale
+                    let h = glyph.size.height * scale
+                    glyph.draw(in: NSRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h))
+                } else if symbol == nil {
+                    let mark = NSAttributedString(string: "in", attributes: [
+                        .font: NSFont.systemFont(ofSize: 11, weight: .heavy), .foregroundColor: NSColor.white
+                    ])
+                    mark.draw(at: NSPoint(x: rect.midX - mark.size().width / 2, y: rect.midY - mark.size().height / 2))
+                }
+                return true
+            }
+        }
+        return [
+            .telegram: badge(.systemCyan, "paperplane.fill"),
+            .agents: badge(.systemBlue, "person.2.fill"),
+            .requests: badge(.systemOrange, "checklist"),
+            .email: badge(.systemRed, "envelope.fill"),
+            .whatsapp: badge(.systemGreen, "phone.fill"),
+            .viber: badge(.systemPurple, "phone.bubble.fill"),
+            .linkedin: badge(NSColor(srgbRed: 0.03, green: 0.4, blue: 0.76, alpha: 1), nil),
+            .datovka: badge(.systemIndigo, "building.columns.fill")
+        ]
+    }()
+}
+
 struct PGPalette {
     let background, text, secondary, line, input, accent, selected, selectedText: Color
     let incoming, outgoing, inText, outText, inLink, outLink: Color
@@ -593,7 +637,12 @@ struct PGHome: View {
                         Button {
                             withAnimation(.easeOut(duration: 0.18)) { service.space = tab }
                         } label: {
-                            Text(tab.title).font(.system(size: 14)).frame(height: 42)
+                            HStack(spacing: 5) {
+                                if let icon = tab.folderIcon {
+                                    Image(nsImage: icon).accessibilityHidden(true)
+                                }
+                                Text(tab.title).font(.system(size: 14))
+                            }.frame(height: 42)
                                 .overlay(alignment: .bottom) {
                                     if tab == space {
                                         Capsule().fill(palette.accent).frame(height: 2).matchedGeometryEffect(id: "tab", in: tabs)

@@ -268,7 +268,7 @@ index de09577..22b509c 100644
 +            return
 +        }
 diff --git a/Telegram-Mac/ChatListRevealItem.swift b/Telegram-Mac/ChatListRevealItem.swift
-index 12f5df0..a5d6579 100644
+index 12f5df0..3b33f52 100644
 --- a/Telegram-Mac/ChatListRevealItem.swift
 +++ b/Telegram-Mac/ChatListRevealItem.swift
 @@ -16,0 +17,3 @@ class ChatListRevealItem: TableStickItem {
@@ -306,7 +306,7 @@ index 12f5df0..a5d6579 100644
 +            let count = space == .all || space == .telegram ? 0 : item.spaces?.count(space) ?? 0
 +            let title = space == .all ? ChatListFilter.allChats.title : space.title
 +            items.append(ScrollableSegmentItem(title: title, index: index, uniqueId: -100 - Int64(space.rawValue),
-+                selected: active, insets: insets, icon: generateIcon(count, active || space != .muted),
++                selected: active, insets: insets, leadingIcon: space.folderIcon, icon: generateIcon(count, active || space != .muted),
 +                theme: segmentTheme, equatable: UIEquatable(count)))
 +            index += 1
 +        }
@@ -995,7 +995,7 @@ index 43b5f48..682e962 100644
 -public let appName = "Telegram"
 +public let appName = "Paigram"
 diff --git a/Telegram.xcodeproj/project.pbxproj b/Telegram.xcodeproj/project.pbxproj
-index cd1a7b2..75b3532 100644
+index cd1a7b2..2f57ddf 100644
 --- a/Telegram.xcodeproj/project.pbxproj
 +++ b/Telegram.xcodeproj/project.pbxproj
 @@ -62 +61,0 @@
@@ -1052,6 +1052,9 @@ index cd1a7b2..75b3532 100644
 @@ -9012 +9010 @@
 -				PRODUCT_BUNDLE_IDENTIFIER = ru.keepcoder.Telegram;
 +				PRODUCT_BUNDLE_IDENTIFIER = com.elumixor.paigram.mac;
+@@ -9021 +9019 @@
+-				SWIFT_REFLECTION_METADATA_LEVEL = none;
++				SWIFT_REFLECTION_METADATA_LEVEL = all;
 @@ -9059 +9057 @@
 -				MACOSX_DEPLOYMENT_TARGET = 10.13;
 +				MACOSX_DEPLOYMENT_TARGET = 13.0;
@@ -1076,6 +1079,9 @@ index cd1a7b2..75b3532 100644
 @@ -9243 +9238 @@
 -				PRODUCT_BUNDLE_IDENTIFIER = ru.keepcoder.Telegram;
 +				PRODUCT_BUNDLE_IDENTIFIER = com.elumixor.paigram.mac;
+@@ -9252 +9247 @@
+-				SWIFT_REFLECTION_METADATA_LEVEL = none;
++				SWIFT_REFLECTION_METADATA_LEVEL = all;
 @@ -9298,10 +9293 @@
 -/* Begin XCRemoteSwiftPackageReference section */
 -		274DF1DC2DC0BF6F00188E7A /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
@@ -1133,6 +1139,48 @@ index ab01b74..ae81932 100644
 @@ -127 +127 @@ public func chatListFilterPreferences(engine: TelegramEngine) -> Signal<ChatList
 -        return ChatListFolders(list: $0, sidebar: $1.sidebar, showTags: $2)
 +        return ChatListFolders(list: $0, sidebar: $1.interacted && $1.sidebar, showTags: $2)
+diff --git a/packages/TGUIKit/Sources/ScrollableSegmentView.swift b/packages/TGUIKit/Sources/ScrollableSegmentView.swift
+index 22b7c24..94d76a6 100644
+--- a/packages/TGUIKit/Sources/ScrollableSegmentView.swift
++++ b/packages/TGUIKit/Sources/ScrollableSegmentView.swift
+@@ -132,0 +133 @@ public final class ScrollableSegmentItem : Equatable, Comparable, Identifiable {
++    let leadingIcon: NSImage?
+@@ -139 +140 @@ public final class ScrollableSegmentItem : Equatable, Comparable, Identifiable {
+-    public init(title: String, index: Int, uniqueId: Int64, selected: Bool, insets: NSEdgeInsets, icon: CGImage?, theme: ScrollableSegmentTheme, equatable: UIEquatable?, customTextView: (()->NSView?)? = nil) {
++    public init(title: String, index: Int, uniqueId: Int64, selected: Bool, insets: NSEdgeInsets, leadingIcon: NSImage? = nil, icon: CGImage?, theme: ScrollableSegmentTheme, equatable: UIEquatable?, customTextView: (()->NSView?)? = nil) {
+@@ -145,0 +147 @@ public final class ScrollableSegmentItem : Equatable, Comparable, Identifiable {
++        self.leadingIcon = leadingIcon
+@@ -158 +160 @@ public final class ScrollableSegmentItem : Equatable, Comparable, Identifiable {
+-        return lhs.index == rhs.index && lhs.title == rhs.title && lhs.uniqueId == rhs.uniqueId && lhs.selected == rhs.selected && lhs.theme == rhs.theme && lhs.insets == rhs.insets && lhs.equatable == rhs.equatable
++        return lhs.index == rhs.index && lhs.title == rhs.title && lhs.uniqueId == rhs.uniqueId && lhs.selected == rhs.selected && lhs.theme == rhs.theme && lhs.insets == rhs.insets && lhs.leadingIcon === rhs.leadingIcon && lhs.equatable == rhs.equatable
+@@ -172,0 +175,2 @@ private final class SegmentItemView : Control {
++    private var leadingImageView: ImageView?
++    private var leadingWidth: CGFloat { leadingImageView.map { $0.frame.width + 5 } ?? 0 }
+@@ -252 +256 @@ private final class SegmentItemView : Control {
+-        var width: CGFloat = item.insets.left + item.insets.right
++        var width: CGFloat = item.insets.left + item.insets.right + leadingWidth
+@@ -299,0 +304,14 @@ private final class SegmentItemView : Control {
++        if let icon = item.leadingIcon {
++            let leading = leadingImageView ?? ImageView()
++            if leadingImageView == nil {
++                leading.isEventLess = true
++                leading.setAccessibilityElement(false)
++                addSubview(leading)
++                leadingImageView = leading
++            }
++            leading.setFrameSize(icon.size)
++            leading.nsImage = icon
++        } else {
++            leadingImageView?.removeFromSuperview()
++            leadingImageView = nil
++        }
+@@ -339 +357 @@ private final class SegmentItemView : Control {
+-            textView.centerY(x: item.insets.left)
++            textView.centerY(x: item.insets.left + leadingWidth)
+@@ -343,0 +362,3 @@ private final class SegmentItemView : Control {
++        if let leading = leadingImageView {
++            leading.setFrameOrigin(NSPoint(x: item.insets.left, y: floor(textView.frame.midY - leading.frame.height / 2)))
++        }
 diff --git a/packages/TGUIKit/Sources/TabBarController.swift b/packages/TGUIKit/Sources/TabBarController.swift
 index 9b92374..7e97d96 100644
 --- a/packages/TGUIKit/Sources/TabBarController.swift

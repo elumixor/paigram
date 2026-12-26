@@ -1,10 +1,17 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @main
 struct Check {
     @MainActor static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        let sources = [PGSpace.telegram] + PGSpace.channels
+        guard sources.map(\.channel) == ["telegram", "email", "whatsapp", "viber", "linkedin", "datovka"],
+              sources.map(\.title) == ["Telegram", "Email", "WhatsApp", "Viber", "LinkedIn", "Datovka"],
+              [PGSpace.archive, .muted, .spam].map(\.channel) == ["archived", "muted", "spam"] else {
+            throw PGFailure("Unexpected folder label or API identifier.")
+        }
         if CommandLine.arguments.dropFirst().first == "live" {
             try await checkLive()
             return
@@ -18,6 +25,9 @@ struct Check {
             inText: .white, outText: .white, inLink: .cyan, outLink: .white, dark: true)
         let service = PGService(preview: true)
         service.fixture = mock
+        var notifications = 0
+        let updates = service.objectWillChange.sink { notifications += 1 }
+        defer { updates.cancel() }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 660),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
@@ -39,8 +49,11 @@ struct Check {
         guard service.space == .all, service.inboxes["telegram"]?.threads.count == 1 else {
             throw PGFailure("Pai-only login did not load the linked Telegram inbox in All Chats.")
         }
+        guard notifications > 0 else { throw PGFailure("Loading conversations did not notify the chat list") }
         for tab in PGSpace.tabs + [.archive, .all] {
+            let previous = notifications
             service.space = tab
+            guard notifications > previous else { throw PGFailure("Folder selection did not notify the chat list") }
             try await render(tab.title.lowercased())
         }
         guard let email = service.inboxes["email"]?.threads.first,
@@ -120,16 +133,20 @@ struct Check {
     @MainActor static func checkLive() async throws {
         let service = PGService(preview: false, live: true)
         guard service.signedIn else { throw PGFailure("No linked Pai session.") }
-        for channel in ["telegram", "email", "whatsapp", "linkedin", "viber", "datovka"] {
-            try await service.loadInbox(channel)
-            let threads = service.inboxes[channel]?.threads ?? []
-            if let first = threads.first {
-                let history: PGHistory = try await service.read("/phone/messages", ["channel": channel, "t": first.key])
-                print(channel, threads.count, "threads,", history.messages.filter { $0.channel == channel }.count, "messages in first thread")
-            } else { print(channel, "empty") }
+        await service.refreshFolders(initial: true)
+        let data = service.folderData
+        guard data.failures.isEmpty else { throw PGFailure("Failed to refresh " + data.failures.map(\.title).joined(separator: ", ")) }
+        for source in [PGSpace.telegram] + PGSpace.channels {
+            let channel = source.channel
+            guard let inbox = service.inboxes[channel] else { throw PGFailure("Missing " + channel + " inbox") }
+            let rows = data.visible(source)
+            print(source.title, inbox.threads.count, "received,", rows.count, "visible,", data.count(source), "unread")
+            if let first = rows.first, case let .thread(thread) = first.destination {
+                let history: PGHistory = try await service.read("/phone/messages", ["channel": channel, "t": thread.key])
+                print(history.messages.filter { $0.channel == channel }.count, "messages in first thread")
+            }
         }
-        try await service.refreshNeeds()
-        let agents: [PGAgent] = try await service.read("/agents")
+        let agents = service.agents
         let sessions: PGSessions = try await service.read("/sessions", ["limit": "1"])
         let routines: [PGRoutine] = try await service.read("/routines")
         print(agents.count, "agents,", service.needs.count, "requests,", sessions.live.count, "live sessions,", routines.count, "routines")

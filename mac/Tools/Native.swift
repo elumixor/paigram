@@ -11,7 +11,12 @@ struct NativeCheck {
     @MainActor static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         makeRLottie = { RLottieBridge(json: $0, key: $1) }
-        let bounds = NSRect(x: 0, y: 0, width: 330, height: 310)
+        let args = Array(CommandLine.arguments.dropFirst())
+        let spaces = [PGSpace.all] + PGSpace.tabs
+        let target = args.count > 1 ? spaces.first { $0.channel == args[1] } : .all
+        guard let target else { throw PGFailure("Unknown source folder") }
+        let width = args.count > 2 ? max(300, min(1600, Int(args[2]) ?? 330)) : 330
+        let bounds = NSRect(x: 0, y: 0, width: width, height: 310)
         let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
         let tabs = TabBarController(frame: bounds)
@@ -32,19 +37,38 @@ struct NativeCheck {
         content.wantsLayer = true
         let bg = NSColor(red: 0.095, green: 0.14, blue: 0.19, alpha: 1)
         content.layer?.backgroundColor = bg.cgColor
-        let folders = ScrollableSegmentView(frame: NSRect(x: 0, y: 0, width: 330, height: 40))
+        let folders = ScrollableSegmentView(frame: NSRect(x: 0, y: 0, width: width, height: 40))
         content.addSubview(folders)
         let theme = ScrollableSegmentTheme(background: bg, border: .darkGray, selector: .systemBlue,
             inactiveText: .lightGray, activeText: .systemBlue, textFont: .systemFont(ofSize: 14))
         folders.theme = theme
-        let titles = ([PGSpace.all] + PGSpace.tabs).map(\.title)
-        for selected in [PGSpace.all, .muted, .email, .all].map(\.rawValue) {
-            folders.updateItems(titles.enumerated().map { index, title in
-                ScrollableSegmentItem(title: title, index: index, uniqueId: -100 - Int64(index), selected: index == selected,
-                    insets: NSEdgeInsets(top: 0, left: 10, bottom: 6, right: 10), icon: nil, theme: theme, equatable: UIEquatable(0))
+        var selection = PGSpace.all
+        folders.didChangeSelectedItem = { item in selection = spaces[item.index] }
+        func display(_ selected: PGSpace) {
+            folders.updateItems(spaces.enumerated().map { index, space in
+                ScrollableSegmentItem(title: space.title, index: index, uniqueId: -100 - Int64(space.rawValue), selected: space == selected,
+                    insets: NSEdgeInsets(top: 0, left: 10, bottom: 6, right: 10), leadingIcon: space.folderIcon,
+                    icon: nil, theme: theme, equatable: UIEquatable(0))
             }, animated: false)
             folders.layoutSubtreeIfNeeded()
-            precondition(folders.contains(Int32(-100 - selected)))
+        }
+        display(.all)
+        for folder in PGSpace.tabs + [.all, target] {
+            let controls = folders.scrollView.documentView!.subviews.compactMap { $0 as? Control }
+                .sorted { $0.frame.minX < $1.frame.minX }
+            guard controls.count == spaces.count else { throw PGFailure("Missing folder controls") }
+            let tab = controls[spaces.firstIndex(of: folder)!]
+            if PGSpace.sources.contains(folder) {
+                guard let icon = tab.subviews.compactMap({ $0 as? ImageView }).first(where: { $0.nsImage != nil }),
+                      icon.frame.width == 18, icon.isEventLess, tab.bounds.contains(icon.frame),
+                      let title = tab.subviews.first(where: { $0 is TextView }),
+                      title.frame.minX >= icon.frame.maxX + 5 else {
+                    throw PGFailure("Missing or overlapping source icon for " + folder.title)
+                }
+            }
+            tab.send(event: .Click)
+            guard selection == folder else { throw PGFailure("Wrong selected folder") }
+            display(selection)
         }
         for (index, label) in ["Design review", "Travel plans", "Budget meeting", "Follow up"].enumerated() {
             let text = NSTextField(labelWithString: label)
