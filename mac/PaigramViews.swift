@@ -7,14 +7,15 @@ import WebKit
 struct PGTopBarLayout {
     static let height: CGFloat = 34
     static let iconSize = NSSize(width: 14, height: 14)
-    let profile, contacts, calls, folders: NSRect
+    let profile, contacts, calls, search, folders: NSRect
 
     init(width: CGFloat, controlsInset: CGFloat, callsVisible: Bool) {
         let start = controlsInset + 4
         profile = NSMakeRect(start, 3, 28, 28)
         contacts = NSMakeRect(profile.maxX, 3, 28, 28)
         calls = NSMakeRect(contacts.maxX, 3, callsVisible ? 28 : 0, 28)
-        let left = calls.maxX + 4
+        search = NSMakeRect(calls.maxX, 3, 28, 28)
+        let left = search.maxX + 4
         let dragArea = min(90, max(24, width * 0.06))
         folders = NSMakeRect(left, 0, max(1, width - left - dragArea), Self.height)
     }
@@ -37,6 +38,60 @@ struct PGTopBarLayout {
             context.endTransparencyLayer()
             return true
         }
+    }
+}
+
+/// Only draws material. Telegram owns all input, gestures, text and accessibility.
+final class PGChatSurfaces: NSView {
+    private let surfaces = (0..<3).map { _ in NSVisualEffectView() }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        for surface in surfaces {
+            surface.blendingMode = .withinWindow
+            surface.material = .popover
+            surface.state = .active
+            surface.wantsLayer = true
+            surface.layer?.masksToBounds = true
+            surface.layer?.cornerCurve = .continuous
+            surface.isHidden = true
+            addSubview(surface)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private func apply(_ frames: [NSRect], tint: NSColor) {
+        let color = tint.withAlphaComponent(0.74).cgColor
+        for (surface, rect) in zip(surfaces, frames) {
+            surface.isHidden = rect.isEmpty
+            if rect.isEmpty { continue }
+            surface.frame = rect
+            surface.layer?.cornerRadius = min(20, rect.height / 2)
+            surface.layer?.backgroundColor = color
+        }
+    }
+
+    func composer(attachment: CGFloat, action: CGFloat, tint: NSColor) {
+        let diameter = min(40, max(0, bounds.height - 10))
+        let left = NSRect(x: attachment - diameter / 2, y: 5, width: diameter, height: diameter)
+        let right = NSRect(x: action - diameter / 2, y: 5, width: diameter, height: diameter)
+        let field = NSRect(x: left.maxX + 8, y: 5, width: max(0, right.minX - left.maxX - 16), height: max(0, bounds.height - 10))
+        apply([left, field, right], tint: tint)
+    }
+
+    static let inlinePinWidth: CGFloat = 630
+    static let titleWidth: CGFloat = 226
+
+    func header(actionsStart: CGFloat, pinned: Bool, tint: NSColor) {
+        let height = max(0, bounds.height - 10)
+        let end = max(10, actionsStart - 8)
+        let titleEnd = min(end, Self.titleWidth + 10)
+        let title = NSRect(x: 10, y: 5, width: titleEnd - 10, height: height)
+        let pin = NSRect(x: titleEnd + 8, y: 5, width: pinned ? max(0, end - titleEnd - 8) : 0, height: height)
+        let actions = NSRect(x: actionsStart, y: 5, width: max(0, bounds.width - actionsStart - 10), height: height)
+        apply([title, pin, actions], tint: tint)
     }
 }
 
@@ -64,6 +119,20 @@ extension PGSpace {
         cache.countLimit = 96
         return cache
     }()
+
+    var avatarBadge: NSImage {
+        let key = [NSNumber(value: rawValue), "badge"] as NSArray
+        if let image = Self.glyphs.object(forKey: key) { return image }
+        let glyph = folderIcon(NSColor(white: 0.32, alpha: 1))
+        let image = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { rect in
+            NSColor.white.setFill()
+            NSBezierPath(ovalIn: rect).fill()
+            glyph.draw(in: rect.insetBy(dx: 3, dy: 3))
+            return true
+        }
+        Self.glyphs.setObject(image, forKey: key)
+        return image
+    }
 
     func folderIcon(_ color: NSColor) -> NSImage {
         let key = [NSNumber(value: rawValue), color] as NSArray
@@ -207,8 +276,7 @@ private struct PGRow: View {
                 PGPortrait(item: item, service: service, palette: palette)
                     .overlay(alignment: .bottomTrailing) {
                         if [.all, .muted, .archive, .spam].contains(service.space) {
-                            Image(nsImage: item.source.folderIcon(NSColor(selected ? palette.selectedText : palette.secondary))).padding(3)
-                                .background(selected ? palette.selected : palette.background, in: Circle())
+                            Image(nsImage: item.source.avatarBadge)
                                 .accessibilityHidden(true)
                         }
                     }
@@ -374,7 +442,11 @@ private struct PGComposer: View {
                 }.buttonStyle(.plain).help("Send").accessibilityLabel("Send")
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }.padding(.horizontal, 15).padding(.vertical, 10).background(palette.background)
+        }
+        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 5)
+        .background(palette.input.opacity(0.90), in: RoundedRectangle(cornerRadius: 20))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .padding(.horizontal, 10).padding(.vertical, 6)
     }
 }
 
@@ -759,6 +831,7 @@ private struct PGLinkedFolders: View {
     @ObservedObject var service: PGService
     let palette: PGPalette
     let settings: () -> Void
+    let search: () -> Void
     let selected: () -> Void
     @Namespace private var tabs
 
@@ -770,6 +843,10 @@ private struct PGLinkedFolders: View {
                 Image(systemName: "person.crop.circle.fill").resizable().frame(width: 14, height: 14)
                     .frame(width: 28, height: 28).contentShape(Rectangle())
             }.buttonStyle(.plain).help("Pai controls").accessibilityLabel("Pai controls")
+            Button(action: search) {
+                Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium))
+                    .frame(width: 28, height: 28).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("Search").accessibilityLabel("Search")
             ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 20) {
@@ -853,8 +930,12 @@ struct PGHome: View {
                 Image(systemName: "magnifyingglass").foregroundColor(palette.secondary)
                 TextField("Search", text: $search).textFieldStyle(.plain).focused(searchFocus)
                     .onSubmit { if let first = matches.first { select(first.id) } }
+                Button { search = ""; searchFocus.wrappedValue = false } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }.buttonStyle(.plain).accessibilityLabel("Close search")
             }.padding(.horizontal, 12).frame(height: 30).background(palette.input, in: Capsule()).padding(10)
-            Divider()
+                .frame(height: searchFocus.wrappedValue || !search.isEmpty ? 50 : 0).clipped()
+                .onExitCommand { search = ""; searchFocus.wrappedValue = false }
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(matches, id: \.id) { choice in
@@ -889,16 +970,9 @@ struct PGHome: View {
                     }
                 }
             }.id(space)
+            .onChange(of: space) { _ in search = "" }
             .task(id: space) { await service.loadBox(space) }
         }.foregroundColor(palette.text).background(palette.background).ignoresSafeArea(.container, edges: .top)
-        .task {
-            var initial = service.inboxes.isEmpty
-            while !Task.isCancelled {
-                await service.refreshFolders(initial: initial)
-                initial = false
-                do { try await Task.sleep(nanoseconds: 45_000_000_000) } catch { break }
-            }
-        }
     }
 }
 
@@ -919,7 +993,8 @@ struct PGWelcome: View {
                     PGLinkedFolders(service: service, palette: palette, settings: {
                         service.selection = PGDestination.controls.id
                         detail = .controls
-                    }, selected: {
+                    }, search: { focusFolderSearch.send() }, selected: {
+                        searchFocused = false
                         if narrow || detail == .controls { service.selection = nil; detail = nil }
                     }).onReceive(focusFolderSearch) {
                         if narrow { service.selection = nil; detail = nil }
@@ -969,7 +1044,25 @@ struct PGWelcome: View {
         }.foregroundColor(palette.text).background(palette.background).tint(palette.accent)
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(palette.dark ? .dark : .light)
+        .task(id: service.signedIn ? service.generation : nil) {
+            guard service.signedIn else { return }
+            var initial = service.inboxes.isEmpty
+            while !Task.isCancelled {
+                await service.refreshFolders(initial: initial)
+                initial = false
+                do { try await Task.sleep(nanoseconds: 45_000_000_000) } catch { break }
+            }
+        }
         .onChange(of: service.generation) { _ in detail = nil }
+        #if !PAIGRAM_DEV
+        .onAppear { updateDock(service.folderData.unreadTotal()) }
+        .onChange(of: service.folderData.unreadTotal()) { updateDock($0) }
+        #endif
+    }
+
+    private func updateDock(_ count: Int32) {
+        guard service.standalone else { return }
+        NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
     }
 }
 

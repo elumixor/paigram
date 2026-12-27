@@ -201,6 +201,10 @@ final class PGDetailController: PGHostedController {
         super.viewDidLoad()
         updateBackgroundColor(theme.controllerBackgroundMode)
     }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        (navigationController as? MajorNavigationController)?.closeSidebar()
+    }
     override func didRemovedFromStack() {
         super.didRemovedFromStack()
         if service.selection == destination.id { service.selection = nil }

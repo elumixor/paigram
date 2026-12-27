@@ -27,8 +27,8 @@ struct Check {
         precondition(PGFolderChoice.matches("linkedin", in: choices).count == 2)
         precondition(PGFolderChoice.matches("", in: choices).isEmpty)
         precondition(PGFolderChoice.matches("https://t.me/example", in: choices).isEmpty)
-        if CommandLine.arguments.dropFirst().first == "live" {
-            try await checkLive()
+        if let mode = CommandLine.arguments.dropFirst().first, mode == "live" || mode == "live-folders" {
+            try await checkLive(foldersOnly: mode == "live-folders")
             return
         }
         let folder = CommandLine.arguments.dropFirst().first.map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -109,24 +109,34 @@ struct Check {
             service.configure { $0.toggle(flag, row: current) }
         }
         let all = rows(.all)
+        let total = service.folderData.unreadTotal()
+        let afterReading = total - Int32(email.unread)
+        precondition(total == 13 && service.folderData.unreadTotal(chats: true) == 7)
+        precondition(PGFolderData().unreadTotal() == 0)
         precondition(Set(all.map(\.id)).count == all.count && Set(all.map(\.source)) == Set(PGSpace.sources))
         precondition(service.folderData.visible(.all, query: "mIRA").count == 6)
         service.configure { $0.toggleSource(.email) }
         precondition(!included(.all) && included(.email))
+        precondition(service.folderData.unreadTotal() == total)
         service.configure { $0.toggleSource(.email) }
         change(.pinned)
         change(.muted)
         precondition(included(.muted) && service.folderData.count(.email) == 0)
+        precondition(service.folderData.unreadTotal() == afterReading)
+        precondition(service.folderData.unreadTotal(includeMuted: true) == total)
         service.configure { $0.hideMuted = true }
         precondition(!included(.all))
         change(.archived)
         precondition(included(.archive) && !included(.email) && !included(.muted))
+        precondition(service.folderData.unreadTotal(includeMuted: true) == afterReading)
         change(.spam)
         precondition(included(.spam) && !included(.archive))
+        precondition(service.folderData.unreadTotal(includeMuted: true) == afterReading)
         change(.spam)
         change(.archived)
         change(.muted)
         service.markRead(email)
+        precondition(service.folderData.unreadTotal() == afterReading)
         service.configure { $0.unreadOnly = true }
         precondition(!included(.all) && included(.email))
         var fresh = email
@@ -233,22 +243,25 @@ struct Check {
         }
     }
 
-    @MainActor static func checkLive() async throws {
+    @MainActor static func checkLive(foldersOnly: Bool) async throws {
         let service = PGService(preview: false, live: true)
         guard service.signedIn else { throw PGFailure("No linked Pai session.") }
         await service.refreshFolders(initial: true)
         let data = service.folderData
         guard data.failures.isEmpty else { throw PGFailure("Failed to refresh " + data.failures.map(\.title).joined(separator: ", ")) }
+        print(data.unreadTotal(), "unread messages and requests across", data.unreadTotal(chats: true), "loaded conversations")
         for source in [PGSpace.telegram] + PGSpace.channels {
             let channel = source.channel
             guard let inbox = service.inboxes[channel] else { throw PGFailure("Missing " + channel + " inbox") }
             let rows = data.visible(source)
             print(source.title, inbox.threads.count, "received,", rows.count, "visible,", data.count(source), "unread")
+            if foldersOnly { continue }
             if let first = rows.first, case let .thread(thread) = first.destination {
                 let history: PGHistory = try await service.read("/phone/messages", ["channel": channel, "t": thread.key])
                 print(history.messages.filter { $0.channel == channel }.count, "messages in first thread")
             }
         }
+        if foldersOnly { return }
         let agents = service.agents
         var portraits = 0
         for row in data.visible(.requests) {

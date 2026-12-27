@@ -5,6 +5,19 @@ import TGUIKit
 
 extension RLottieBridge: @retroactive R_LottieBridge {}
 
+private final class PickerProbe: ViewController {
+    var disappearances = 0
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        disappearances += 1
+    }
+}
+
+private final class PanelNavigation: MajorNavigationController {
+    let picker = PickerProbe(frame: .zero)
+    override var sidebar: ViewController? { picker }
+}
+
 /// Exercise the production Telegram controls without loading accounts or opening a window.
 @main
 struct NativeCheck {
@@ -34,6 +47,27 @@ struct NativeCheck {
                 throw PGFailure("Window button outside top bar: " + NSStringFromRect(frame))
             }
         }
+        let chat = ViewController(frame: bounds)
+        let navigation = PanelNavigation(ViewController.self, chat, window)
+        navigation.loadViewIfNeeded(bounds)
+        let split = navigation.genericView
+        func verify(_ width: CGFloat, docked: Bool) {
+            navigation.frame = NSRect(x: 0, y: 0, width: width, height: 310)
+            split.layout()
+            precondition(split.state == (docked ? .dual : .single))
+            precondition((navigation.picker.view.superview != nil) == docked)
+            precondition(chat.frame.width == width - (docked ? 350 : 0))
+            if docked {
+                precondition(navigation.picker.view.frame.maxX == width && navigation.picker.view.frame.width == 350)
+            }
+        }
+        navigation.setSidebarEnabled(true)
+        verify(980, docked: true)
+        verify(729, docked: false)
+        verify(730, docked: true)
+        navigation.closeSidebar()
+        verify(980, docked: false)
+        precondition(navigation.picker.disappearances == 2)
         tabs.hideTabView(true)
         let symbols = ["person.crop.circle.fill", "phone.fill", "bubble.left.and.bubble.right.fill", "gearshape"]
         for symbol in symbols {
@@ -58,13 +92,14 @@ struct NativeCheck {
                     let bar = PGTopBarLayout(width: CGFloat(size), controlsInset: inset, callsVisible: visible)
                     precondition(bar.profile.minX > inset && bar.contacts.minX >= bar.profile.maxX)
                     precondition(bar.folders.height == 34 && bar.profile.midY == 17 && bar.contacts.midY == 17 && bar.calls.midY == 17)
-                    precondition(bar.calls.minX >= bar.contacts.maxX && bar.folders.minX > bar.calls.maxX)
+                    precondition(bar.calls.minX >= bar.contacts.maxX && bar.search.minX >= bar.calls.maxX && bar.search.midY == 17 && bar.folders.minX > bar.search.maxX)
                     precondition(bar.folders.width > 140 && bar.folders.maxX < CGFloat(size))
                 }
             }
         }
         for (frame, symbol, index) in [(layout.profile, "person.crop.circle.fill", 3),
-                                       (layout.contacts, "person.crop.circle.fill", 0), (layout.calls, "phone.fill", 1)] {
+                                       (layout.contacts, "person.crop.circle.fill", 0), (layout.calls, "phone.fill", 1),
+                                       (layout.search, "magnifyingglass", 2)] {
             let item = ImageButton(frame: frame)
             let image = PGTopBarLayout.symbol(symbol, color: .lightGray)
             precondition(image.size == NSSize(width: 14, height: 14))
@@ -74,6 +109,27 @@ struct NativeCheck {
             item.send(event: .Click)
             precondition(tabs.current === tabs.tab(at: index).controller)
             tabs.select(index: 2)
+        }
+        for space in PGSpace.sources {
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 40, bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            rep.size = space.avatarBadge.size
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            space.avatarBadge.draw(in: CGRect(origin: .zero, size: rep.size))
+            NSGraphicsContext.restoreGraphicsState()
+            var white = 0, dark = 0
+            for y in 0..<rep.pixelsHigh {
+                for x in 0..<rep.pixelsWide {
+                    let color = rep.colorAt(x: x, y: y)!.usingColorSpace(.deviceRGB)!
+                    if x == 0 && y == 0 { precondition(color.alphaComponent < 0.01) }
+                    if color.alphaComponent < 0.99 { continue }
+                    if color.redComponent > 0.98 { white += 1 }
+                    if color.redComponent < 0.6 { dark += 1 }
+                }
+            }
+            let area = rep.pixelsWide * rep.pixelsHigh
+            precondition(white > area / 3 && dark > area / 80, "Bad foreground or backing for " + space.title)
         }
         let folders = ScrollableSegmentView(frame: layout.folders)
         content.addSubview(folders)
@@ -126,6 +182,33 @@ struct NativeCheck {
             content.addSubview(action)
             action.playRevealIfNeeded()
         }
+        let header = PGChatSurfaces(frame: .zero)
+        let composer = PGChatSurfaces(frame: .zero)
+        for w in [380, 629, 630, 900, 1200, max(380, width - 350)] {
+            let wide = CGFloat(w) >= PGChatSurfaces.inlinePinWidth
+            header.frame = NSRect(x: 350, y: 34, width: w, height: 50)
+            header.header(actionsStart: CGFloat(w - 148), pinned: wide, tint: .darkGray)
+            for h in [50, 106, 50] {
+                composer.frame = NSRect(x: 350, y: 260, width: w, height: h)
+                composer.composer(attachment: 30, action: CGFloat(w - 32), tint: .darkGray)
+                for view in [header, composer] {
+                    let frames = view.subviews.filter { !$0.isHidden }.map(\.frame)
+                    precondition(frames.count == ((view === header && !wide) ? 2 : 3))
+                    precondition(frames.allSatisfy { view.bounds.contains($0) })
+                    precondition(zip(frames, frames.dropFirst()).allSatisfy { $0.maxX + 8 <= $1.minX })
+                    precondition(view.hitTest(.zero) == nil)
+                }
+            }
+        }
+        if width >= 730 {
+            content.addSubview(header)
+            content.addSubview(composer)
+            for (index, space) in PGSpace.sources.enumerated() {
+                let badge = NSImageView(frame: NSRect(x: 374 + 34 * index, y: 130, width: 20, height: 20))
+                badge.image = space.avatarBadge
+                content.addSubview(badge)
+            }
+        }
         tabs.view.layoutSubtreeIfNeeded()
         try await Task.sleep(nanoseconds: 800_000_000)
         precondition(!window.isVisible && !window.isKeyWindow)
@@ -156,6 +239,6 @@ struct NativeCheck {
             tabs.view.layer!.render(in: bitmap)
             try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
         }
-        print("Top bar layout, native tab selection, full-height content, folder switching and swipe layout passed")
+        print("Top bar, picker split transitions, chat surfaces, source badges, folder switching and swipe layout passed")
     }
 }

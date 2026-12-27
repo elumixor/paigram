@@ -180,6 +180,18 @@ struct PGFolderData: Equatable {
         }
     }
 
+    /// Count each inbox thread once, independently of the visible tab and All Chats filters.
+    /// Native Telegram supplies its own total when connected.
+    func unreadTotal(includeMuted: Bool = false, chats: Bool = false) -> Int32 {
+        guard signedIn else { return 0 }
+        var total: Int64 = 0
+        for row in rows where row.canOrganize && !row.retry && row.unread > 0 {
+            if row.state.spam || row.state.archived || (row.state.muted && !includeMuted) { continue }
+            total += chats ? 1 : Int64(Int32(clamping: row.unread))
+        }
+        return Int32(clamping: total)
+    }
+
     func count(_ folder: PGSpace) -> Int {
         visible(folder).filter { $0.unread > 0 && (!$0.state.muted || folder == .muted) }.count
     }
