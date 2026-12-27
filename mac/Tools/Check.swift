@@ -12,6 +12,21 @@ struct Check {
               [PGSpace.archive, .muted, .spam].map(\.channel) == ["archived", "muted", "spam"] else {
             throw PGFailure("Unexpected folder label or API identifier.")
         }
+        let choices = PGSpace.folders.map { PGFolderChoice(id: .source($0), title: $0.title) } + [
+            PGFolderChoice(id: .personal(7), title: "Práce"),
+            PGFolderChoice(id: .personal(8), title: "LinkedIn Jobs")
+        ]
+        for choice in choices {
+            precondition(PGFolderChoice.matches(choice.title, in: choices).first == choice)
+        }
+        for (query, expected) in [("EMAILS", PGSpace.email), (" e-mail ", .email), ("mail", .email),
+                                  ("linked in", .linkedin), ("vib", .viber), ("wa", .whatsapp), ("tg", .telegram)] {
+            precondition(PGFolderChoice.matches(query, in: choices).first?.id == .source(expected))
+        }
+        precondition(PGFolderChoice.matches("prace", in: choices).first?.id == .personal(7))
+        precondition(PGFolderChoice.matches("linkedin", in: choices).count == 2)
+        precondition(PGFolderChoice.matches("", in: choices).isEmpty)
+        precondition(PGFolderChoice.matches("https://t.me/example", in: choices).isEmpty)
         if CommandLine.arguments.dropFirst().first == "live" {
             try await checkLive()
             return
@@ -31,7 +46,8 @@ struct Check {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 660),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
-        let root = NSHostingView(rootView: AnyView(PGWelcome(service: service, palette: palette, nativeTelegram: {})))
+        let welcome = PGWelcome(service: service, palette: palette, nativeTelegram: {})
+        let root = NSHostingView(rootView: AnyView(welcome))
         window.contentView = root
         @MainActor func render(_ name: String) async throws {
             try await Task.sleep(nanoseconds: 240_000_000)
@@ -50,6 +66,18 @@ struct Check {
             throw PGFailure("Pai-only login did not load the linked Telegram inbox in All Chats.")
         }
         guard notifications > 0 else { throw PGFailure("Loading conversations did not notify the chat list") }
+        for (text, destination) in [("emails", PGSpace.email), ("linked in", .linkedin)] {
+            welcome.focusFolderSearch.send()
+            try await Task.sleep(nanoseconds: 160_000_000)
+            guard !window.isVisible, !window.isKeyWindow, let editor = window.firstResponder as? NSTextView else {
+                throw PGFailure("Quick Switcher did not focus the offscreen folder search")
+            }
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            try await render("find " + text)
+            editor.insertNewline(nil)
+            try await render("switch " + text)
+            guard service.space == destination else { throw PGFailure("Return did not select " + text) }
+        }
         for tab in PGSpace.tabs + [.archive, .all] {
             let previous = notifications
             service.space = tab

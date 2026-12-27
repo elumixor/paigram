@@ -42,6 +42,47 @@ enum PGSpace: Int, CaseIterable, Identifiable, Codable {
     static let channels: [Self] = [.email, .whatsapp, .viber, .linkedin, .datovka]
     static let sources: [Self] = [.telegram, .agents, .requests] + channels
     static let tabs: [Self] = sources + [.muted, .spam]
+    static let folders: [Self] = [.all] + tabs
+}
+
+struct PGFolderChoice: Equatable {
+    enum ID: Hashable {
+        case source(PGSpace)
+        case personal(Int32)
+    }
+
+    let id: ID
+    let title: String
+
+    private var names: [String] {
+        switch id {
+        case .source(.email): return [title, "emails", "mail"]
+        case .source(.telegram): return [title, "tg"]
+        case .source(.whatsapp): return [title, "wa"]
+        case .source(let space): return [title, space.title]
+        case .personal: return [title]
+        }
+    }
+
+    static func matches(_ query: String, in choices: [Self]) -> [Self] {
+        func key(_ string: String) -> String {
+            string.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                .filter { !$0.isWhitespace && $0 != "-" }
+        }
+        let text = key(query)
+        guard !text.isEmpty else { return [] }
+        var exact = [Self]()
+        var partial = [Self]()
+        for choice in choices {
+            let names = choice.names.map(key)
+            if names.contains(text) {
+                exact.append(choice)
+            } else if names.contains(where: { $0.hasPrefix(text) }) {
+                partial.append(choice)
+            }
+        }
+        return exact + partial
+    }
 }
 
 enum PGFlag: String, Codable { case muted, archived, spam, pinned, unread }

@@ -5,10 +5,17 @@ import SwiftUI
 import TGUIKit
 
 func pgWelcomeView(window: NSWindow, connect: @escaping () -> Void) -> NSView {
+    (window as? AppWindow)?.controlsHeight = PGTopBarLayout.height
     let service = PGService(account: "standalone", window: window)
     let view = NSHostingView(rootView: PGWelcome(service: service, palette: pgPalette(), nativeTelegram: connect))
     view.sizingOptions = []
     return view
+}
+
+func pgFocusFolderSearch(in view: NSView?) {
+    guard let view = view as? NSHostingView<PGWelcome>, !view.isHiddenOrHasHiddenAncestor,
+          view.rootView.service.signedIn else { return }
+    view.rootView.focusFolderSearch.send()
 }
 
 /// Account-owned source of immutable snapshots for Telegram's list preparation queue.

@@ -1,65 +1,88 @@
 import AppKit
+import Combine
 import SwiftUI
 import WebKit
 
 /// Window controls, account switcher and navigation stay fixed while folders scroll.
 struct PGTopBarLayout {
-    static let height: CGFloat = 48
+    static let height: CGFloat = 34
+    static let iconSize = NSSize(width: 14, height: 14)
     let profile, contacts, calls, folders: NSRect
 
     init(width: CGFloat, controlsInset: CGFloat, callsVisible: Bool) {
-        let start = controlsInset + 10
-        profile = NSMakeRect(start, 11, 26, 26)
-        contacts = NSMakeRect(profile.maxX + 7, 6, 36, 36)
-        calls = NSMakeRect(contacts.maxX, 6, callsVisible ? 36 : 0, 36)
-        let left = calls.maxX + 6
+        let start = controlsInset + 4
+        profile = NSMakeRect(start, 3, 28, 28)
+        contacts = NSMakeRect(profile.maxX, 3, 28, 28)
+        calls = NSMakeRect(contacts.maxX, 3, callsVisible ? 28 : 0, 28)
+        let left = calls.maxX + 4
         let dragArea = min(90, max(24, width * 0.06))
-        folders = NSMakeRect(left, 1, max(1, width - left - dragArea), Self.height - 1)
+        folders = NSMakeRect(left, 0, max(1, width - left - dragArea), Self.height)
+    }
+
+    /// Keep a full-size hit area around the 14-point artwork.
+    static func symbol(_ name: String, color: NSColor) -> NSImage {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 16, weight: .semibold))?
+            .withSymbolConfiguration(.preferringMonochrome())
+        return NSImage(size: iconSize, flipped: false) { rect in
+            guard let image else { return false }
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            let scale = min(rect.width / image.size.width, rect.height / image.size.height)
+            let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                                  width: size.width, height: size.height))
+            color.setFill()
+            rect.fill(using: .sourceIn)
+            context.endTransparencyLayer()
+            return true
+        }
     }
 }
 
 extension PGSpace {
-    /// Match the source badges in PaiUI's DeskMessages on iOS.
-    var folderIcon: NSImage? { Self.folderIcons[self] }
+    // Same SF Symbols and LinkedIn wordmark as ChatListUI's ChatScopeIcon on iOS.
+    private var scopeSymbol: String? {
+        switch self {
+        case .all: return "square.grid.2x2.fill"
+        case .telegram: return "paperplane.fill"
+        case .agents: return "person.2.fill"
+        case .requests: return "checklist"
+        case .email: return "envelope.fill"
+        case .whatsapp: return "phone.fill"
+        case .viber: return "phone.bubble.fill"
+        case .datovka: return "building.columns.fill"
+        case .linkedin: return nil
+        case .muted: return "bell.slash.fill"
+        case .spam: return "exclamationmark.shield.fill"
+        case .archive: return "archivebox.fill"
+        }
+    }
 
-    private static let folderIcons: [Self: NSImage] = {
-        func badge(_ color: NSColor, _ symbol: String?) -> NSImage {
-            let size = NSSize(width: 18, height: 18)
-            let glyph = symbol.flatMap { name in
-                NSImage(systemSymbolName: name, accessibilityDescription: nil)
-                    ?? NSImage(systemSymbolName: name == "phone.bubble.fill" ? "phone.fill" : "bubble.left.fill", accessibilityDescription: nil)
-            }?
-                .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))?
-                .withSymbolConfiguration(.init(paletteColors: [.white]))
-            return NSImage(size: size, flipped: false) { rect in
-                let circle = NSBezierPath(ovalIn: rect)
-                let light = color.blended(withFraction: 0.18, of: .white) ?? color
-                NSGradient(starting: color, ending: light)?.draw(in: circle, angle: 90)
-                if let glyph {
-                    let scale = min(12 / glyph.size.width, 11 / glyph.size.height)
-                    let w = glyph.size.width * scale
-                    let h = glyph.size.height * scale
-                    glyph.draw(in: NSRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h))
-                } else if symbol == nil {
-                    let mark = NSAttributedString(string: "in", attributes: [
-                        .font: NSFont.systemFont(ofSize: 11, weight: .heavy), .foregroundColor: NSColor.white
-                    ])
-                    mark.draw(at: NSPoint(x: rect.midX - mark.size().width / 2, y: rect.midY - mark.size().height / 2))
-                }
+    private static let glyphs: NSCache<NSArray, NSImage> = {
+        let cache = NSCache<NSArray, NSImage>()
+        cache.countLimit = 96
+        return cache
+    }()
+
+    func folderIcon(_ color: NSColor) -> NSImage {
+        let key = [NSNumber(value: rawValue), color] as NSArray
+        if let icon = Self.glyphs.object(forKey: key) { return icon }
+        let icon: NSImage
+        if let symbol = scopeSymbol {
+            icon = PGTopBarLayout.symbol(symbol, color: color)
+        } else {
+            icon = NSImage(size: PGTopBarLayout.iconSize, flipped: false) { rect in
+                let mark = NSAttributedString(string: "in", attributes: [
+                    .font: NSFont.systemFont(ofSize: 14, weight: .heavy), .foregroundColor: color
+                ])
+                mark.draw(at: NSPoint(x: rect.midX - mark.size().width / 2, y: rect.midY - mark.size().height / 2 + 1))
                 return true
             }
         }
-        return [
-            .telegram: badge(.systemCyan, "paperplane.fill"),
-            .agents: badge(.systemBlue, "person.2.fill"),
-            .requests: badge(.systemOrange, "checklist"),
-            .email: badge(.systemRed, "envelope.fill"),
-            .whatsapp: badge(.systemGreen, "phone.fill"),
-            .viber: badge(.systemPurple, "phone.bubble.fill"),
-            .linkedin: badge(NSColor(srgbRed: 0.03, green: 0.4, blue: 0.76, alpha: 1), nil),
-            .datovka: badge(.systemIndigo, "building.columns.fill")
-        ]
-    }()
+        Self.glyphs.setObject(icon, forKey: key)
+        return icon
+    }
 }
 
 struct PGPalette {
@@ -183,8 +206,8 @@ private struct PGRow: View {
             HStack(spacing: 10) {
                 PGPortrait(item: item, service: service, palette: palette)
                     .overlay(alignment: .bottomTrailing) {
-                        if [.all, .muted, .archive, .spam].contains(service.space), let icon = item.source.folderIcon {
-                            Image(nsImage: icon).padding(1.5)
+                        if [.all, .muted, .archive, .spam].contains(service.space) {
+                            Image(nsImage: item.source.folderIcon(NSColor(selected ? palette.selectedText : palette.secondary))).padding(3)
                                 .background(selected ? palette.selected : palette.background, in: Circle())
                                 .accessibilityHidden(true)
                         }
@@ -744,44 +767,48 @@ private struct PGLinkedFolders: View {
         let space = service.space
         HStack(spacing: 6) {
             Button(action: settings) {
-                Image(systemName: "person.crop.circle").font(.system(size: 24)).frame(width: 32, height: 36)
+                Image(systemName: "person.crop.circle.fill").resizable().frame(width: 14, height: 14)
+                    .frame(width: 28, height: 28).contentShape(Rectangle())
             }.buttonStyle(.plain).help("Pai controls").accessibilityLabel("Pai controls")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 20) {
-                    ForEach([PGSpace.all] + PGSpace.tabs + [.archive]) { tab in
-                        Button {
-                            selected()
-                            withAnimation(.easeOut(duration: 0.18)) { service.space = tab }
-                        } label: {
-                            HStack(spacing: 5) {
-                                if let icon = tab.folderIcon {
-                                    Image(nsImage: icon).accessibilityHidden(true)
-                                }
-                                Text(tab.title).font(.system(size: 14))
-                            }.frame(height: PGTopBarLayout.height)
-                                .overlay(alignment: .bottom) {
-                                    if tab == space {
-                                        Capsule().fill(palette.accent).frame(height: 2).matchedGeometryEffect(id: "tab", in: tabs)
+            ScrollViewReader { reader in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 20) {
+                        ForEach(PGSpace.folders + [.archive]) { tab in
+                            Button {
+                                selected()
+                                withAnimation(.easeOut(duration: 0.18)) { service.space = tab }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(nsImage: tab.folderIcon(NSColor(tab == space ? palette.accent : palette.secondary)))
+                                        .accessibilityHidden(true)
+                                    Text(tab.title).font(.system(size: 14))
+                                }.frame(height: PGTopBarLayout.height)
+                                    .overlay(alignment: .bottom) {
+                                        if tab == space {
+                                            Capsule().fill(palette.accent).frame(height: 2).matchedGeometryEffect(id: "tab", in: tabs)
+                                        }
                                     }
-                                }
-                        }.buttonStyle(.plain).foregroundColor(tab == space ? palette.accent : palette.secondary)
-                        .accessibilityAddTraits(tab == space ? .isSelected : [])
-                        .contextMenu {
-                            if tab == .all {
-                                ForEach(PGSpace.sources) { source in
-                                    Button { service.configure { $0.toggleSource(source) } } label: {
-                                        Label(source.title, systemImage: data.preferences.excluded.contains(source) ? "circle" : "checkmark")
+                            }.buttonStyle(.plain).foregroundColor(tab == space ? palette.accent : palette.secondary)
+                            .accessibilityAddTraits(tab == space ? .isSelected : [])
+                            .contextMenu {
+                                if tab == .all {
+                                    ForEach(PGSpace.sources) { source in
+                                        Button { service.configure { $0.toggleSource(source) } } label: {
+                                            Label(source.title, systemImage: data.preferences.excluded.contains(source) ? "circle" : "checkmark")
+                                        }
                                     }
+                                    Divider()
+                                    Toggle("Exclude Muted", isOn: Binding(get: { service.preferences.hideMuted },
+                                        set: { value in service.configure { $0.hideMuted = value } }))
+                                    Toggle("Unread Only", isOn: Binding(get: { service.preferences.unreadOnly },
+                                        set: { value in service.configure { $0.unreadOnly = value } }))
                                 }
-                                Divider()
-                                Toggle("Exclude Muted", isOn: Binding(get: { service.preferences.hideMuted },
-                                    set: { value in service.configure { $0.hideMuted = value } }))
-                                Toggle("Unread Only", isOn: Binding(get: { service.preferences.unreadOnly },
-                                    set: { value in service.configure { $0.unreadOnly = value } }))
                             }
                         }
-                    }
-                }.padding(.horizontal, 10)
+                    }.padding(.horizontal, 10)
+                }.onChange(of: space) { tab in
+                    withAnimation(.easeOut(duration: 0.18)) { reader.scrollTo(tab) }
+                }
             }.fixedSize(horizontal: false, vertical: true)
             .mask {
                 HStack(spacing: 0) {
@@ -791,7 +818,7 @@ private struct PGLinkedFolders: View {
                 }
             }
         }
-        .padding(.leading, 94).padding(.trailing, 24)
+        .padding(.leading, 88).padding(.trailing, 24)
         .frame(height: PGTopBarLayout.height)
     }
 }
@@ -800,11 +827,22 @@ private struct PGLinkedFolders: View {
 struct PGHome: View {
     @ObservedObject var service: PGService
     let palette: PGPalette
+    let searchFocus: FocusState<Bool>.Binding
     let open: (PGDestination) -> Void
     @State private var search = ""
+
+    private func select(_ id: PGFolderChoice.ID) {
+        guard case let .source(space) = id else { return }
+        service.space = space
+        search = ""
+        searchFocus.wrappedValue = false
+    }
     var body: some View {
         let data = service.folderData
         let space = service.space
+        let matches = PGFolderChoice.matches(search, in: (PGSpace.folders + [.archive]).map {
+            PGFolderChoice(id: .source($0), title: $0.title)
+        })
         let list = data.visible(space, query: search).sorted {
             if $0.canOrganize != $1.canOrganize { return !$0.canOrganize }
             if $0.state.pinned != $1.state.pinned { return $0.state.pinned }
@@ -813,12 +851,24 @@ struct PGHome: View {
         VStack(spacing: 0) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundColor(palette.secondary)
-                TextField("Search", text: $search).textFieldStyle(.plain)
+                TextField("Search", text: $search).textFieldStyle(.plain).focused(searchFocus)
+                    .onSubmit { if let first = matches.first { select(first.id) } }
             }.padding(.horizontal, 12).frame(height: 30).background(palette.input, in: Capsule()).padding(10)
             Divider()
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if list.isEmpty {
+                    ForEach(matches, id: \.id) { choice in
+                        if case let .source(tab) = choice.id {
+                            Button { select(choice.id) } label: {
+                                HStack(spacing: 10) {
+                                    Image(nsImage: tab.folderIcon(NSColor(palette.secondary)))
+                                    Text(choice.title)
+                                }.padding(.horizontal, 18).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    if matches.isEmpty && list.isEmpty {
                         if data.loading.contains(space) || (space == .all && !data.loading.isEmpty) {
                             ProgressView().controlSize(.small).padding()
                         } else if data.failures.contains(space) {
@@ -857,6 +907,8 @@ struct PGWelcome: View {
     @ObservedObject var service: PGService
     let palette: PGPalette
     let nativeTelegram: () -> Void
+    let focusFolderSearch = PassthroughSubject<Void, Never>()
+    @FocusState private var searchFocused: Bool
     @State private var detail: PGDestination?
 
     var body: some View {
@@ -869,12 +921,15 @@ struct PGWelcome: View {
                         detail = .controls
                     }, selected: {
                         if narrow || detail == .controls { service.selection = nil; detail = nil }
-                    })
+                    }).onReceive(focusFolderSearch) {
+                        if narrow { service.selection = nil; detail = nil }
+                        DispatchQueue.main.async { searchFocused = true }
+                    }
                     Divider()
                     HStack(spacing: 0) {
                         if !narrow || detail == nil {
                             VStack(spacing: 0) {
-                                PGHome(service: service, palette: palette) { item in
+                                PGHome(service: service, palette: palette, searchFocus: $searchFocused) { item in
                                     service.selection = item.id
                                     detail = item
                                 }

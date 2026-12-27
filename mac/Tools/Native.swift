@@ -12,15 +12,28 @@ struct NativeCheck {
         NSApplication.shared.setActivationPolicy(.prohibited)
         makeRLottie = { RLottieBridge(json: $0, key: $1) }
         let args = Array(CommandLine.arguments.dropFirst())
-        let spaces = [PGSpace.all] + PGSpace.tabs
+        let spaces = PGSpace.folders
         let target = args.count > 1 ? spaces.first { $0.channel == args[1] } : .all
         guard let target else { throw PGFailure("Unknown source folder") }
         let width = args.count > 2 ? max(380, min(2000, Int(args[2]) ?? 980)) : 980
         let bounds = NSRect(x: 0, y: 0, width: width, height: 310)
-        let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = AppWindow(contentRect: bounds,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.controlsHeight = PGTopBarLayout.height
         window.appearance = NSAppearance(named: .darkAqua)
         let tabs = TabBarController(frame: bounds)
         window.contentView = tabs.view
+        window.layoutIfNeeded()
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let control = window.standardWindowButton(kind) else { throw PGFailure("Missing window control") }
+            let frame = control.convert(control.bounds, to: tabs.view)
+            guard abs(frame.midY - 17) < 1, frame.maxX <= Window.controlsInset else {
+                throw PGFailure("Window button outside top bar: " + NSStringFromRect(frame))
+            }
+        }
         tabs.hideTabView(true)
         let symbols = ["person.crop.circle.fill", "phone.fill", "bubble.left.and.bubble.right.fill", "gearshape"]
         for symbol in symbols {
@@ -43,19 +56,19 @@ struct NativeCheck {
             for inset in [CGFloat.zero, Window.controlsInset] {
                 for visible in [true, false] {
                     let bar = PGTopBarLayout(width: CGFloat(size), controlsInset: inset, callsVisible: visible)
-                    precondition(bar.profile.minX > inset && bar.contacts.minX > bar.profile.maxX)
+                    precondition(bar.profile.minX > inset && bar.contacts.minX >= bar.profile.maxX)
+                    precondition(bar.folders.height == 34 && bar.profile.midY == 17 && bar.contacts.midY == 17 && bar.calls.midY == 17)
                     precondition(bar.calls.minX >= bar.contacts.maxX && bar.folders.minX > bar.calls.maxX)
                     precondition(bar.folders.width > 140 && bar.folders.maxX < CGFloat(size))
                 }
             }
         }
         for (frame, symbol, index) in [(layout.profile, "person.crop.circle.fill", 3),
-                                       (layout.contacts, "person.2.fill", 0), (layout.calls, "phone.fill", 1)] {
+                                       (layout.contacts, "person.crop.circle.fill", 0), (layout.calls, "phone.fill", 1)] {
             let item = ImageButton(frame: frame)
-            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!
-                .withSymbolConfiguration(.init(pointSize: 17, weight: .medium))!
-                .withSymbolConfiguration(.init(paletteColors: [.lightGray]))!
-            item.set(image: image.cgImage(forProposedRect: nil, context: nil, hints: nil)!, for: .Normal)
+            let image = PGTopBarLayout.symbol(symbol, color: .lightGray)
+            precondition(image.size == NSSize(width: 14, height: 14))
+            item.set(image: image.precomposed(), for: .Normal)
             item.set(handler: { _ in tabs.select(index: index) }, for: .Click)
             content.addSubview(item)
             item.send(event: .Click)
@@ -72,7 +85,7 @@ struct NativeCheck {
         func display(_ selected: PGSpace) {
             folders.updateItems(spaces.enumerated().map { index, space in
                 ScrollableSegmentItem(title: space.title, index: index, uniqueId: -100 - Int64(space.rawValue), selected: space == selected,
-                    insets: NSEdgeInsets(top: 0, left: 10, bottom: 1, right: 10), leadingIcon: space.folderIcon,
+                    insets: NSEdgeInsets(top: 0, left: 10, bottom: 1, right: 10), leadingIcon: space.folderIcon(space == selected ? theme.activeText : theme.inactiveText),
                     icon: nil, theme: theme, equatable: UIEquatable(0))
             }, animated: false)
             folders.layoutSubtreeIfNeeded()
@@ -83,9 +96,9 @@ struct NativeCheck {
                 .sorted { $0.frame.minX < $1.frame.minX }
             guard controls.count == spaces.count else { throw PGFailure("Missing folder controls") }
             let tab = controls[spaces.firstIndex(of: folder)!]
-            if PGSpace.sources.contains(folder) {
+            if spaces.contains(folder) {
                 guard let icon = tab.subviews.compactMap({ $0 as? ImageView }).first(where: { $0.nsImage != nil }),
-                      icon.frame.width == 18, icon.isEventLess, tab.bounds.contains(icon.frame),
+                      icon.frame.size == PGTopBarLayout.iconSize, icon.isEventLess, tab.bounds.contains(icon.frame),
                       let title = tab.subviews.first(where: { $0 is TextView }),
                       title.frame.minX >= icon.frame.maxX + 5 else {
                     throw PGFailure("Missing or overlapping source icon for " + folder.title)
