@@ -1264,70 +1264,116 @@ index af678e0..bbfdf24 100644
 +            }
 +            return
 diff --git a/Telegram-Mac/QuickSwitcherModalController.swift b/Telegram-Mac/QuickSwitcherModalController.swift
-index d9c2784..970cdf4 100644
+index d9c2784..142466b 100644
 --- a/Telegram-Mac/QuickSwitcherModalController.swift
 +++ b/Telegram-Mac/QuickSwitcherModalController.swift
-@@ -16,0 +17 @@ private class QuickSwitcherArguments {
+@@ -15,0 +16,32 @@ import SwiftSignalKit
++private enum QuickSwitcherLayout {
++    static let rowHeight: CGFloat = 40
++    static let headerHeight: CGFloat = 50
++    static let footerHeight: CGFloat = 50
++    static let size = NSSize(width: 340, height: headerHeight + 7 * rowHeight + footerHeight)
++    static let avatarSize = NSSize(width: 30, height: 30)
++    static let inset: CGFloat = 10
++
++    static func folderRow(_ choice: PGFolderChoice, size: NSSize, stableId: AnyHashable,
++                          action: @escaping () -> Void) -> GeneralInteractedRowItem {
++        func icon(_ color: NSColor) -> CGImage {
++            let glyph: NSImage
++            switch choice.id {
++            case .source(let space): glyph = space.folderIcon(color)
++            case .personal: glyph = PGTopBarLayout.symbol("folder.fill", color: color)
++            }
++            // The legacy row draws directly into a flipped layer. Keep its selection full width
++            // and pad the glyph into the same leading column as a peer avatar.
++            let column = NSSize(width: inset + avatarSize.width, height: rowHeight)
++            return NSImage(size: column, flipped: false) { _ in
++                glyph.draw(in: NSRect(origin: NSPoint(x: inset, y: (rowHeight - avatarSize.height) / 2),
++                                      size: avatarSize).insetBy(dx: 5, dy: 5))
++                return true
++            }.precomposed(flipVertical: true)
++        }
++        return GeneralInteractedRowItem(size, stableId: stableId, name: choice.title,
++            icon: icon(theme.colors.grayText), activeIcon: icon(theme.colors.underSelectedColor),
++            nameStyle: ControlStyle(font: .medium(.text), foregroundColor: theme.colors.text),
++            action: action, inset: NSEdgeInsets())
++    }
++}
++
+@@ -16,0 +49 @@ private class QuickSwitcherArguments {
 +    var openFolder: ((PGFolderChoice.ID) -> Void)?
-@@ -28,0 +30 @@ private enum QuickSwitcherStableId : Hashable {
+@@ -28,0 +62 @@ private enum QuickSwitcherStableId : Hashable {
 +    case folder(PGFolderChoice.ID)
-@@ -49,0 +52 @@ private enum QuickSwitcherEntry : TableItemListNodeEntry {
+@@ -49,0 +84 @@ private enum QuickSwitcherEntry : TableItemListNodeEntry {
 +    case folder(Int32, PGFolderChoice)
-@@ -54,0 +58,2 @@ private enum QuickSwitcherEntry : TableItemListNodeEntry {
+@@ -54,0 +90,2 @@ private enum QuickSwitcherEntry : TableItemListNodeEntry {
 +        case let .folder(_, choice):
 +            return .folder(choice.id)
-@@ -66 +71 @@ private enum QuickSwitcherEntry : TableItemListNodeEntry {
+@@ -66 +103 @@ private enum QuickSwitcherEntry : TableItemListNodeEntry {
 -        case .peer(let index, _, _, _):
 +        case .folder(let index, _), .peer(let index, _, _, _):
-@@ -76,0 +82,11 @@ private enum QuickSwitcherEntry : TableItemListNodeEntry {
+@@ -76,0 +114,4 @@ private enum QuickSwitcherEntry : TableItemListNodeEntry {
 +        case let .folder(_, choice):
-+            func icon(_ color: NSColor) -> CGImage {
-+                switch choice.id {
-+                case .source(let space): return space.folderIcon(color).precomposed()
-+                case .personal: return PGTopBarLayout.symbol("folder.fill", color: color).precomposed()
-+                }
++            return QuickSwitcherLayout.folderRow(choice, size: initialSize, stableId: stableId) {
++                arguments.openFolder?(choice.id)
 +            }
-+            return GeneralInteractedRowItem(initialSize, stableId: stableId, name: choice.title,
-+                icon: icon(theme.colors.grayText), activeIcon: icon(theme.colors.underSelectedColor),
-+                nameStyle: ControlStyle(font: .medium(.text), foregroundColor: theme.colors.text),
-+                action: { arguments.openFolder?(choice.id) })
-@@ -97,0 +114,3 @@ private func ==(lhs: QuickSwitcherEntry, rhs: QuickSwitcherEntry) -> Bool {
+@@ -78 +119 @@ private enum QuickSwitcherEntry : TableItemListNodeEntry {
+-            return ShortPeerRowItem(initialSize, peer: peer, account: arguments.context.account, context: arguments.context, stableId: stableId, height: 40, photoSize: NSMakeSize(30, 30), titleStyle: ControlStyle(font: .medium(.text), foregroundColor: secretChat != nil ? theme.colors.accent : theme.colors.text, highlightColor:.white), drawCustomSeparator: drawSeparator, isLookSavedMessage: true, action: {
++            return ShortPeerRowItem(initialSize, peer: peer, account: arguments.context.account, context: arguments.context, stableId: stableId, height: QuickSwitcherLayout.rowHeight, photoSize: QuickSwitcherLayout.avatarSize, titleStyle: ControlStyle(font: .medium(.text), foregroundColor: secretChat != nil ? theme.colors.accent : theme.colors.text, highlightColor:.white), drawCustomSeparator: drawSeparator, isLookSavedMessage: true, action: {
+@@ -97,0 +139,3 @@ private func ==(lhs: QuickSwitcherEntry, rhs: QuickSwitcherEntry) -> Bool {
 +    case let .folder(index, choice):
 +        guard case let .folder(otherIndex, other) = rhs else { return false }
 +        return index == otherIndex && choice == other
-@@ -174 +193 @@ private class QuickSwitcherView : View {
+@@ -139 +183 @@ private class QuickSwitcherView : View {
+-    let searchView:SearchView = SearchView(frame: NSMakeRect(0,0, 280, 30))
++    let searchView:SearchView = SearchView(frame: NSMakeRect(0, 0, QuickSwitcherLayout.size.width - 2 * QuickSwitcherLayout.inset, 30))
+@@ -162,4 +206,6 @@ private class QuickSwitcherView : View {
+-        searchView.centerX(y: floorToScreenPixels(backingScaleFactor, (50 - 30)/2))
+-        tableView.frame = NSMakeRect(0, 50, frame.width, frame.height - 100)
+-        textView.centerX(y: frame.height - floorToScreenPixels(backingScaleFactor, (50 - textView.frame.height)/2) - textView.frame.height)
+-        separator.frame = NSMakeRect(0, frame.height - 50, frame.width, .borderSize)
++        let header = QuickSwitcherLayout.headerHeight
++        let footer = QuickSwitcherLayout.footerHeight
++        searchView.centerX(y: floorToScreenPixels(backingScaleFactor, (header - searchView.frame.height) / 2))
++        tableView.frame = NSMakeRect(0, header, bounds.width, bounds.height - header - footer)
++        textView.centerX(y: tableView.frame.maxY + floorToScreenPixels(backingScaleFactor, (footer - textView.frame.height) / 2))
++        separator.frame = NSMakeRect(0, tableView.frame.maxY, bounds.width, .borderSize)
+@@ -174 +220 @@ private class QuickSwitcherView : View {
 -private func searchEntriesForPeers(_ peers:[Peer], account:Account, recentlyUsed:[(Peer, SecretChatWrapper?)], isLoading: Bool) -> [QuickSwitcherEntry] {
 +private func searchEntriesForPeers(_ peers:[Peer], account:Account, recentlyUsed:[(Peer, SecretChatWrapper?)], isLoading: Bool, folders: [PGFolderChoice] = []) -> [QuickSwitcherEntry] {
-@@ -177,0 +197,4 @@ private func searchEntriesForPeers(_ peers:[Peer], account:Account, recentlyUsed
+@@ -177,0 +224,4 @@ private func searchEntriesForPeers(_ peers:[Peer], account:Account, recentlyUsed
 +    for folder in folders {
 +        entries.append(.folder(index, folder))
 +        index += 1
 +    }
-@@ -233,0 +257 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
+@@ -233,0 +284 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
 +        let folders = context.paigram.topBar?.folderItem?.switcherFolders ?? []
-@@ -280,0 +305 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
+@@ -280,0 +332 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
 +                let matches = PGFolderChoice.matches(search.request, in: folders)
-@@ -311 +336 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
+@@ -311 +363 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
 -                    return (searchEntriesForPeers(values.0, account: context.account, recentlyUsed: [], isLoading: values.1), values.1)
 +                    return (searchEntriesForPeers(values.0, account: context.account, recentlyUsed: [], isLoading: values.1, folders: matches), values.1)
-@@ -349 +374 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
+@@ -320 +372 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
+-        super.init(frame: NSMakeRect(0, 0, 300, 360))
++        super.init(frame: NSRect(origin: .zero, size: QuickSwitcherLayout.size))
+@@ -349 +401 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
 -        return item is ShortPeerRowItem
 +        return item is ShortPeerRowItem || item is GeneralInteractedRowItem
-@@ -373,0 +399 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
+@@ -373,0 +426 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
 +        arguments.openFolder = { [weak self] id in self?.openFolder(id) }
-@@ -382 +408,3 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
+@@ -382 +435,3 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
 -        disposable.set((combineLatest(start(context: context, recentlyUsed: Array(context.recentlyPeerUsed.prefix(3)), search: search.get()), appearanceSignal) |> map { value, appearance -> (TableUpdateTransition, Bool) in
 +        disposable.set((combineLatest(start(context: context, recentlyUsed: Array(context.recentlyPeerUsed.prefix(3)), search: search.get() |> beforeNext { [weak self] _ in
 +            self?.genericView.tableView.cancelSelection()
 +        }), appearanceSignal) |> map { value, appearance -> (TableUpdateTransition, Bool) in
-@@ -388,2 +416,4 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
+@@ -388,2 +443,4 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
 -            self?.genericView.tableView.cancelSelection()
 -            self?.genericView.tableView.selectNext(false)
 +            if self?.genericView.tableView.selectedItem() == nil {
 +                self?.genericView.tableView.cancelSelection()
 +                self?.genericView.tableView.selectNext(false)
 +            }
-@@ -394,0 +425,9 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
+@@ -394,0 +452,9 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
 +    private var openingFolder = false
 +
 +    private func openFolder(_ id: PGFolderChoice.ID) {
@@ -1337,7 +1383,7 @@ index d9c2784..970cdf4 100644
 +        context.paigram.topBar?.folderItem?.openFolder(id)
 +    }
 +
-@@ -395,0 +435,5 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
+@@ -395,0 +462,5 @@ class QuickSwitcherModalController: ModalViewController, TableViewDelegate {
 +        if let stableId = genericView.tableView.selectedItem()?.stableId as? QuickSwitcherStableId,
 +           case let .folder(id) = stableId {
 +            openFolder(id)
