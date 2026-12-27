@@ -15,12 +15,13 @@ struct NativeCheck {
         let spaces = [PGSpace.all] + PGSpace.tabs
         let target = args.count > 1 ? spaces.first { $0.channel == args[1] } : .all
         guard let target else { throw PGFailure("Unknown source folder") }
-        let width = args.count > 2 ? max(300, min(1600, Int(args[2]) ?? 330)) : 330
+        let width = args.count > 2 ? max(380, min(2000, Int(args[2]) ?? 980)) : 980
         let bounds = NSRect(x: 0, y: 0, width: width, height: 310)
         let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
         let tabs = TabBarController(frame: bounds)
         window.contentView = tabs.view
+        tabs.hideTabView(true)
         let symbols = ["person.crop.circle.fill", "phone.fill", "bubble.left.and.bubble.right.fill", "gearshape"]
         for symbol in symbols {
             let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!
@@ -37,7 +38,31 @@ struct NativeCheck {
         content.wantsLayer = true
         let bg = NSColor(red: 0.095, green: 0.14, blue: 0.19, alpha: 1)
         content.layer?.backgroundColor = bg.cgColor
-        let folders = ScrollableSegmentView(frame: NSRect(x: 0, y: 0, width: width, height: 40))
+        let layout = PGTopBarLayout(width: CGFloat(width), controlsInset: Window.controlsInset, callsVisible: true)
+        for size in [380, 650, 980, 1450] {
+            for inset in [CGFloat.zero, Window.controlsInset] {
+                for visible in [true, false] {
+                    let bar = PGTopBarLayout(width: CGFloat(size), controlsInset: inset, callsVisible: visible)
+                    precondition(bar.profile.minX > inset && bar.contacts.minX > bar.profile.maxX)
+                    precondition(bar.calls.minX >= bar.contacts.maxX && bar.folders.minX > bar.calls.maxX)
+                    precondition(bar.folders.width > 140 && bar.folders.maxX < CGFloat(size))
+                }
+            }
+        }
+        for (frame, symbol, index) in [(layout.profile, "person.crop.circle.fill", 3),
+                                       (layout.contacts, "person.2.fill", 0), (layout.calls, "phone.fill", 1)] {
+            let item = ImageButton(frame: frame)
+            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!
+                .withSymbolConfiguration(.init(pointSize: 17, weight: .medium))!
+                .withSymbolConfiguration(.init(paletteColors: [.lightGray]))!
+            item.set(image: image.cgImage(forProposedRect: nil, context: nil, hints: nil)!, for: .Normal)
+            item.set(handler: { _ in tabs.select(index: index) }, for: .Click)
+            content.addSubview(item)
+            item.send(event: .Click)
+            precondition(tabs.current === tabs.tab(at: index).controller)
+            tabs.select(index: 2)
+        }
+        let folders = ScrollableSegmentView(frame: layout.folders)
         content.addSubview(folders)
         let theme = ScrollableSegmentTheme(background: bg, border: .darkGray, selector: .systemBlue,
             inactiveText: .lightGray, activeText: .systemBlue, textFont: .systemFont(ofSize: 14))
@@ -47,7 +72,7 @@ struct NativeCheck {
         func display(_ selected: PGSpace) {
             folders.updateItems(spaces.enumerated().map { index, space in
                 ScrollableSegmentItem(title: space.title, index: index, uniqueId: -100 - Int64(space.rawValue), selected: space == selected,
-                    insets: NSEdgeInsets(top: 0, left: 10, bottom: 6, right: 10), leadingIcon: space.folderIcon,
+                    insets: NSEdgeInsets(top: 0, left: 10, bottom: 1, right: 10), leadingIcon: space.folderIcon,
                     icon: nil, theme: theme, equatable: UIEquatable(0))
             }, animated: false)
             folders.layoutSubtreeIfNeeded()
@@ -118,6 +143,6 @@ struct NativeCheck {
             tabs.view.layer!.render(in: bitmap)
             try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
         }
-        print("Native tab selection, full-height content, folder switching and swipe layout passed")
+        print("Top bar layout, native tab selection, full-height content, folder switching and swipe layout passed")
     }
 }

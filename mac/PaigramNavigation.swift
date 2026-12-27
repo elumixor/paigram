@@ -13,6 +13,7 @@ func pgWelcomeView(window: NSWindow, connect: @escaping () -> Void) -> NSView {
 
 /// Account-owned source of immutable snapshots for Telegram's list preparation queue.
 final class PGNavigation {
+    weak var topBar: PGTopBar?
     let service: PGService
     private weak var context: AccountContext?
     let folders = ValuePromise(PGFolderData(), ignoreRepeated: true)
@@ -61,8 +62,7 @@ final class PGNavigation {
         if previous?.destination.id == destination.id { return }
         let detail = PGDetailController(context, service: service, destination: destination)
         service.selection = destination.id
-        root.push(detail, context.layout == .single || previous == nil)
-        if let previous { root.removeImmediately(previous, depencyReady: detail) }
+        root.push(detail, context.layout == .single)
     }
 
     func loadBox(_ folder: PGSpace) {
@@ -114,12 +114,7 @@ extension PGConversation {
             |> map { ($0, false) }
         let portrait = Signal<(CGImage?, Bool), NoError> { subscriber in
             let task = Task { @MainActor in
-                let image: NSImage?
-                switch self.destination {
-                case let .thread(thread): image = await service.portrait(thread.avatar, agent: nil)
-                case let .agent(agent): image = await service.portrait(nil, agent: agent?.avatar)
-                default: image = nil
-                }
+                let image = await service.portrait(for: self.destination)
                 if !Task.isCancelled, let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
                     let avatar = generateImage(size, contextGenerator: { size, ctx in
                         let rect = CGRect(origin: .zero, size: size)
@@ -174,12 +169,15 @@ class PGHostedController: TelegramViewController {
     }
 }
 
-private final class PGDetailController: PGHostedController {
+final class PGDetailController: PGHostedController {
     let destination: PGDestination
     private let generation: UUID
     private let service: PGService
     override var defaultBarTitle: String { service.signedIn ? destination.title : "Connect Pai" }
-    override var defaultBarStatus: String? { destination.subtitle }
+    override var defaultBarStatus: String? {
+        if case .thread = destination { return nil }
+        return destination.subtitle
+    }
     init(_ context: AccountContext, service: PGService, destination: PGDestination) {
         self.generation = service.generation
         self.service = service

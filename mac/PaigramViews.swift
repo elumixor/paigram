@@ -1,5 +1,22 @@
 import AppKit
 import SwiftUI
+import WebKit
+
+/// Window controls, account switcher and navigation stay fixed while folders scroll.
+struct PGTopBarLayout {
+    static let height: CGFloat = 48
+    let profile, contacts, calls, folders: NSRect
+
+    init(width: CGFloat, controlsInset: CGFloat, callsVisible: Bool) {
+        let start = controlsInset + 10
+        profile = NSMakeRect(start, 11, 26, 26)
+        contacts = NSMakeRect(profile.maxX + 7, 6, 36, 36)
+        calls = NSMakeRect(contacts.maxX, 6, callsVisible ? 36 : 0, 36)
+        let left = calls.maxX + 6
+        let dragArea = min(90, max(24, width * 0.06))
+        folders = NSMakeRect(left, 1, max(1, width - left - dragArea), Self.height - 1)
+    }
+}
 
 extension PGSpace {
     /// Match the source badges in PaiUI's DeskMessages on iOS.
@@ -146,12 +163,9 @@ private struct PGPortrait: View {
                 }
             }
         }.frame(width: 50, height: 50).clipShape(Circle()).foregroundColor(.white).accessibilityHidden(true)
-        .task(id: item.id) {
-            switch item.destination {
-            case .thread(let thread): image = await service.portrait(thread.avatar, agent: nil)
-            case .agent(let agent): image = await service.portrait(nil, agent: agent?.avatar)
-            default: break
-            }
+        .task(id: item.destination) {
+            let portrait = await service.portrait(for: item.destination)
+            if !Task.isCancelled { image = portrait }
         }
     }
 }
@@ -168,6 +182,13 @@ private struct PGRow: View {
         Button(action: open) {
             HStack(spacing: 10) {
                 PGPortrait(item: item, service: service, palette: palette)
+                    .overlay(alignment: .bottomTrailing) {
+                        if [.all, .muted, .archive, .spam].contains(service.space), let icon = item.source.folderIcon {
+                            Image(nsImage: icon).padding(1.5)
+                                .background(selected ? palette.selected : palette.background, in: Circle())
+                                .accessibilityHidden(true)
+                        }
+                    }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(verbatim: item.destination.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
@@ -177,8 +198,7 @@ private struct PGRow: View {
                         }
                     }
                     HStack(alignment: .center, spacing: 6) {
-                        (Text(verbatim: [.all, .muted, .archive, .spam].contains(service.space) ? item.source.title + " · " : "")
-                            .foregroundColor(selected ? palette.selectedText : palette.accent) + Text(verbatim: item.preview))
+                        Text(verbatim: item.preview).accessibilityLabel(item.source.title + ", " + item.preview)
                             .font(.system(size: 13)).lineLimit(2).multilineTextAlignment(.leading)
                             .foregroundColor(selected ? palette.selectedText : palette.secondary).frame(maxWidth: .infinity, alignment: .leading)
                         if item.unread > 0 {
@@ -204,6 +224,7 @@ private struct PGChatBubble: View {
     let width: CGFloat
     let agent: Bool
     let expanded: Bool
+    let reply: (() -> Void)?
     let toggle: () -> Void
 
     private var summary: String? {
@@ -261,6 +282,7 @@ private struct PGChatBubble: View {
             .background(outgoing ? palette.outgoing : palette.incoming, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             .frame(maxWidth: min(660, max(160, width - 72)), alignment: outgoing ? .trailing : .leading)
             .contextMenu {
+                if let reply { Button("Reply", action: reply) }
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(message.text, forType: .string)
@@ -275,6 +297,7 @@ private struct PGTimeline: View {
     let messages: [PGHistory.Message]
     let palette: PGPalette
     let agent: Bool
+    let reply: ((PGHistory.Message) -> Void)?
     @State private var expanded = Set<String>()
     @State private var atEnd = true
 
@@ -290,7 +313,8 @@ private struct PGTimeline: View {
                                     .foregroundColor(.white).padding(.horizontal, 10).padding(.vertical, 4)
                                     .background(Color.black.opacity(0.28), in: Capsule()).padding(.vertical, 6)
                             }
-                            PGChatBubble(message: message, palette: palette, width: geo.size.width, agent: agent, expanded: expanded.contains(message.id)) {
+                            PGChatBubble(message: message, palette: palette, width: geo.size.width, agent: agent, expanded: expanded.contains(message.id),
+                                reply: reply.map { callback in { callback(message) } }) {
                                 if !expanded.insert(message.id).inserted { expanded.remove(message.id) }
                                 DispatchQueue.main.async { reader.scrollTo(message.id, anchor: .top) }
                             }.id(message.id)
@@ -338,6 +362,12 @@ private struct PGCommand: Identifiable {
     var id: String { title }
 }
 
+private struct PGReplySignIn: NSViewRepresentable {
+    let session: PGReplySession
+    func makeNSView(context: Context) -> WKWebView { session.web }
+    func updateNSView(_ nsView: WKWebView, context: Context) {}
+}
+
 struct PGDetailView: View {
     @ObservedObject var service: PGService
     let destination: PGDestination
@@ -347,6 +377,8 @@ struct PGDetailView: View {
     @State private var error: String?
     @State private var draft = ""
     @State private var sending = false
+    @State private var authorizing = false
+    @State private var target: PGHistory.Message?
     @State private var command: PGCommand?
     @State private var refreshKey = 0
     @State private var health: PGHealth?
@@ -420,6 +452,101 @@ struct PGDetailView: View {
                 then()
                 refreshKey += 1
             } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private var replyAction: ((PGHistory.Message) -> Void)? {
+        guard case .thread(let thread) = destination, thread.canReply, !service.replying.contains(thread.id) else { return nil }
+        return { selectReply($0) }
+    }
+
+    private func selectReply(_ message: PGHistory.Message?) {
+        target = message
+        service.replyTargets[destination.id] = message
+    }
+
+    private func sendReply(_ thread: PGInbox.Thread, to message: PGHistory.Message) {
+        let input = draft
+        let generation = service.generation
+        guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !service.replying.contains(thread.id) else { return }
+        selectReply(message)
+        service.replyNotice[thread.id] = nil
+        Task { @MainActor in
+            do {
+                let result = try await service.reply(thread, to: message, input: input)
+                guard service.generation == generation else { return }
+                if result == .signIn {
+                    if service.replySession == nil { service.replySession = PGReplySession() }
+                    authorizing = true
+                    return
+                }
+                if result == .verified, draft == input { draft = ""; selectReply(nil) }
+                service.replyNotice[thread.id] = result == .verified ? "Sent" : "Delivery unknown. Check the conversation before resending."
+                refreshKey += 1
+            } catch is CancellationError {
+            } catch {
+                guard service.generation == generation else { return }
+                service.replyNotice[thread.id] = (error as? PGFailure)?.errorDescription ?? "Delivery unknown. Check the conversation before resending."
+            }
+        }
+    }
+
+    @ViewBuilder private func threadComposer(_ thread: PGInbox.Thread) -> some View {
+        if thread.canReply {
+            let current = target ?? thread.replyTarget(in: messages)
+            let busy = service.replying.contains(thread.id)
+            VStack(spacing: 0) {
+                if let notice = service.replyNotice[thread.id] {
+                    Button(notice) { service.replyNotice[thread.id] = nil }
+                        .buttonStyle(.plain).font(.callout).padding(.top, 8)
+                }
+                if let current, thread.channel == "email" || target != nil {
+                    HStack {
+                        Image(systemName: "arrowshape.turn.up.left")
+                        Text(verbatim: current.subject?.isEmpty == false ? current.subject! : PGRich.preview(current.text))
+                            .lineLimit(1)
+                        Spacer()
+                        if target != nil {
+                            Button { selectReply(nil) } label: { Image(systemName: "xmark.circle.fill") }
+                                .buttonStyle(.plain).help("Reply to latest message").disabled(busy)
+                        }
+                    }.font(.callout).foregroundColor(palette.secondary).padding(.horizontal, 15).padding(.top, 8)
+                }
+                PGComposer(text: $draft, placeholder: "Reply to " + thread.displayTitle, palette: palette, busy: busy) {
+                    if let current { sendReply(thread, to: current) }
+                }.disabled(current == nil || busy)
+            }.background(palette.background)
+            .onChange(of: busy) { active in
+                // A new detail view may have opened while the original view was awaiting its receipt.
+                if !active {
+                    draft = service.drafts[thread.id] ?? ""
+                    target = service.replyTargets[thread.id]
+                }
+            }
+            .sheet(isPresented: $authorizing) {
+                if let session = service.replySession {
+                    VStack {
+                        HStack {
+                            Button("Cancel") { authorizing = false }.keyboardShortcut(.cancelAction)
+                            Spacer()
+                            Text("Sign in to send replies").font(.headline)
+                            Spacer()
+                            Button("Reload") { session.load() }
+                        }.padding()
+                        PGReplySignIn(session: session)
+                    }.frame(width: 370, height: 490)
+                    .task {
+                        while !Task.isCancelled {
+                            if await session.token() != nil {
+                                authorizing = false
+                                return
+                            }
+                            try? await Task.sleep(nanoseconds: 500_000_000)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -551,7 +678,7 @@ struct PGDetailView: View {
             }.buttonStyle(.link).disabled(older).padding(5).frame(maxWidth: .infinity).background(palette.background)
         }
         if !messages.isEmpty {
-            PGTimeline(messages: messages, palette: palette, agent: isAgent)
+            PGTimeline(messages: messages, palette: palette, agent: isAgent, reply: replyAction)
         } else {
             Spacer()
             if !loaded && error == nil { ProgressView().controlSize(.small) }
@@ -561,12 +688,7 @@ struct PGDetailView: View {
         if isAgent {
             PGComposer(text: $draft, placeholder: "Message " + destination.title, palette: palette, busy: sending) { sendAgent(agent) }
         } else if case let .thread(thread) = destination {
-            Button {
-                var url = URLComponents(string: "https://messages.desk.atmagaming.com/")
-                url?.queryItems = [URLQueryItem(name:"t", value: thread.key)]
-                if let target = url?.url { NSWorkspace.shared.open(target) }
-            } label: { Label("Reply in Messages", systemImage: "arrowshape.turn.up.left") }
-            .buttonStyle(.link).frame(maxWidth: .infinity).padding(.vertical, 14).background(palette.background)
+            threadComposer(thread)
         }
     }
 
@@ -581,7 +703,7 @@ struct PGDetailView: View {
                 case .controls: controls
                 case .thread: conversation(false)
                 case .agent: conversation(true)
-                case .request(let n): request(n)
+                case .request(let n, _): request(n)
                 }
             } else { PGSignIn(service: service, palette: palette).background(palette.background) }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -592,9 +714,15 @@ struct PGDetailView: View {
         } message: { action in Text(verbatim: action.detail) }
         .onAppear {
             draft = service.drafts[destination.id] ?? ""
+            target = service.replyTargets[destination.id]
             messages = service.history[destination.id] ?? renderLog(service.logs[destination.id] ?? [])
         }
-        .onChange(of: draft) { value in service.drafts[destination.id] = value }
+        .onChange(of: draft) { value in
+            service.drafts[destination.id] = value
+            if !value.isEmpty, target == nil, case .thread(let thread) = destination {
+                selectReply(thread.replyTarget(in: messages))
+            }
+        }
         .task(id: String(service.signedIn) + String(refreshKey)) {
             while service.signedIn && !Task.isCancelled {
                 if !older { await load() }
@@ -604,37 +732,25 @@ struct PGDetailView: View {
     }
 }
 
-/// Before Telegram authorization there is no AccountContext. Reuse the same folder data and actions.
-struct PGHome: View {
+private struct PGLinkedFolders: View {
     @ObservedObject var service: PGService
     let palette: PGPalette
-    let open: (PGDestination) -> Void
-    @State private var search = ""
+    let settings: () -> Void
+    let selected: () -> Void
     @Namespace private var tabs
 
     var body: some View {
         let data = service.folderData
         let space = service.space
-        let list = data.visible(space, query: search).sorted {
-            if $0.canOrganize != $1.canOrganize { return !$0.canOrganize }
-            if $0.state.pinned != $1.state.pinned { return $0.state.pinned }
-            return $0.last > $1.last
-        }
-        VStack(spacing: 0) {
-            ZStack(alignment: .trailing) {
-                Text("Chats").font(.system(size: 15, weight: .medium)).frame(maxWidth: .infinity)
-                Button { open(.controls) } label: {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 17)).frame(width: 38, height: 38)
-                }.buttonStyle(.plain).foregroundColor(palette.accent).help("Pai controls").padding(.trailing, 7)
-            }.frame(height: 50)
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundColor(palette.secondary)
-                TextField("Search", text: $search).textFieldStyle(.plain)
-            }.padding(.horizontal, 12).frame(height: 30).background(palette.input, in: Capsule()).padding(.horizontal, 10)
+        HStack(spacing: 6) {
+            Button(action: settings) {
+                Image(systemName: "person.crop.circle").font(.system(size: 24)).frame(width: 32, height: 36)
+            }.buttonStyle(.plain).help("Pai controls").accessibilityLabel("Pai controls")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 20) {
                     ForEach([PGSpace.all] + PGSpace.tabs + [.archive]) { tab in
                         Button {
+                            selected()
                             withAnimation(.easeOut(duration: 0.18)) { service.space = tab }
                         } label: {
                             HStack(spacing: 5) {
@@ -642,7 +758,7 @@ struct PGHome: View {
                                     Image(nsImage: icon).accessibilityHidden(true)
                                 }
                                 Text(tab.title).font(.system(size: 14))
-                            }.frame(height: 42)
+                            }.frame(height: PGTopBarLayout.height)
                                 .overlay(alignment: .bottom) {
                                     if tab == space {
                                         Capsule().fill(palette.accent).frame(height: 2).matchedGeometryEffect(id: "tab", in: tabs)
@@ -667,6 +783,38 @@ struct PGHome: View {
                     }
                 }.padding(.horizontal, 10)
             }.fixedSize(horizontal: false, vertical: true)
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 10)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 10)
+                }
+            }
+        }
+        .padding(.leading, 94).padding(.trailing, 24)
+        .frame(height: PGTopBarLayout.height)
+    }
+}
+
+/// Before Telegram authorization there is no AccountContext. Reuse the same folder data and actions.
+struct PGHome: View {
+    @ObservedObject var service: PGService
+    let palette: PGPalette
+    let open: (PGDestination) -> Void
+    @State private var search = ""
+    var body: some View {
+        let data = service.folderData
+        let space = service.space
+        let list = data.visible(space, query: search).sorted {
+            if $0.canOrganize != $1.canOrganize { return !$0.canOrganize }
+            if $0.state.pinned != $1.state.pinned { return $0.state.pinned }
+            return $0.last > $1.last
+        }
+        VStack(spacing: 0) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundColor(palette.secondary)
+                TextField("Search", text: $search).textFieldStyle(.plain)
+            }.padding(.horizontal, 12).frame(height: 30).background(palette.input, in: Capsule()).padding(10)
             Divider()
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -715,37 +863,46 @@ struct PGWelcome: View {
         GeometryReader { geo in
             let narrow = geo.size.width < 670
             if service.signedIn {
-                HStack(spacing: 0) {
-                    if !narrow || detail == nil {
-                        VStack(spacing: 0) {
-                            PGHome(service: service, palette: palette) { item in
-                                service.selection = item.id
-                                detail = item
-                            }
-                            Divider()
-                            Button("Connect native Telegram") { service.prepareTransfer(); nativeTelegram() }.buttonStyle(.link).padding()
-                        }.frame(width: narrow ? geo.size.width : 330)
-                        Divider()
-                    }
-                    if let detail {
-                        VStack(spacing: 0) {
-                            HStack {
-                                if narrow {
-                                    Button { self.detail = nil; service.selection = nil } label: {
-                                        Image(systemName: "chevron.left")
-                                    }.buttonStyle(.plain).padding(.leading, 94)
+                VStack(spacing: 0) {
+                    PGLinkedFolders(service: service, palette: palette, settings: {
+                        service.selection = PGDestination.controls.id
+                        detail = .controls
+                    }, selected: {
+                        if narrow || detail == .controls { service.selection = nil; detail = nil }
+                    })
+                    Divider()
+                    HStack(spacing: 0) {
+                        if !narrow || detail == nil {
+                            VStack(spacing: 0) {
+                                PGHome(service: service, palette: palette) { item in
+                                    service.selection = item.id
+                                    detail = item
                                 }
-                                Text(detail.title).font(.headline).lineLimit(1).frame(maxWidth: .infinity)
-                            }.frame(height: 50)
+                                Divider()
+                                Button("Connect native Telegram") { service.prepareTransfer(); nativeTelegram() }.buttonStyle(.link).padding()
+                            }.frame(width: narrow ? geo.size.width : 330)
                             Divider()
-                            PGDetailView(service: service, destination: detail, palette: palette).id(detail.id)
                         }
-                    } else if !narrow {
-                        Text("Select a chat to start messaging").foregroundColor(palette.secondary)
-                            .padding(.vertical, 4).padding(.horizontal, 10)
-                            .background(palette.background.opacity(0.65), in: Capsule())
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(LinearGradient(colors: [palette.input, palette.background, palette.accent.opacity(0.08)], startPoint: .topTrailing, endPoint: .bottomLeading))
+                        if let detail {
+                            VStack(spacing: 0) {
+                                HStack {
+                                    if narrow {
+                                        Button { self.detail = nil; service.selection = nil } label: {
+                                            Image(systemName: "chevron.left")
+                                        }.buttonStyle(.plain).padding(.leading, 14)
+                                    }
+                                    Text(detail.title).font(.headline).lineLimit(1).frame(maxWidth: .infinity)
+                                }.frame(height: 50)
+                                Divider()
+                                PGDetailView(service: service, destination: detail, palette: palette).id(detail.id)
+                            }
+                        } else if !narrow {
+                            Text("Select a chat to start messaging").foregroundColor(palette.secondary)
+                                .padding(.vertical, 4).padding(.horizontal, 10)
+                                .background(palette.background.opacity(0.65), in: Capsule())
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(LinearGradient(colors: [palette.input, palette.background, palette.accent.opacity(0.08)], startPoint: .topTrailing, endPoint: .bottomLeading))
+                        }
                     }
                 }
             } else {

@@ -15,6 +15,7 @@ rsync -a --exclude='/Contents/PlugIns' --exclude='/Contents/Extensions' "$source
 mkdir "$work/icon"
 xcrun actool "$root/Telegram/Telegram-iOS/Telegram.icon" --app-icon Telegram --platform macosx \
     --minimum-deployment-target 13.0 --compile "$work/icon" --output-partial-info-plist "$work/icon.plist" >/dev/null
+cp "$root/Telegram/Telegram-iOS/Telegram.icon/Assets/Pai.svg" "$app/Contents/Resources/PaigramStatus.svg"
 cp "$work/icon/Telegram.icns" "$app/Contents/Resources/Paigram.icns"
 python3 - "$app/Contents" "$root/build-system/paigram.json" <<'PY'
 import json, plistlib, sys

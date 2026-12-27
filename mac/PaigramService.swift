@@ -3,6 +3,7 @@ import AuthenticationServices
 import Combine
 import Foundation
 import Security
+import WebKit
 
 enum PGSpace: Int, CaseIterable, Identifiable, Codable {
     case all, telegram, agents, requests, email, whatsapp, viber, linkedin, datovka, muted, spam, archive
@@ -152,6 +153,39 @@ struct PGInbox: Decodable {
         let last: Double
         let avatar: Avatar?
         let state: PGThreadState?
+        let correspondent: String?
+
+        var canReply: Bool { ["email", "telegram", "whatsapp", "linkedin", "viber"].contains(channel) }
+
+        func replyTarget(in messages: [PGHistory.Message]) -> PGHistory.Message? {
+            guard canReply else { return nil }
+            let candidates = messages.filter { $0.channel == channel && !$0.id.isEmpty }
+            return candidates.last(where: { $0.direction == "in" }) ?? candidates.last
+        }
+
+        // Match Messages' threadPath. Always pin the message, even on a multi-channel person thread.
+        func replyRequest(to message: PGHistory.Message, text: String, session: String) throws -> URLRequest {
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard canReply, message.channel == channel, !message.id.isEmpty, !text.isEmpty,
+                  !key.isEmpty, key != ".", key != "..", !session.isEmpty,
+                  let path = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))),
+                  let url = URL(string: "https://messages.desk.atmagaming.com/api/threads/" + path + "/reply")
+            else { throw PGFailure("Select a message to reply to.") }
+            guard text.utf16.count <= 20_000 else { throw PGFailure("Shorten your reply to 20,000 characters.") }
+            var request = URLRequest(url: url, timeoutInterval: 270)
+            request.httpMethod = "POST"
+            request.setValue("Bearer " + session, forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text, "via": message.id])
+            return request
+        }
+
+        var displayTitle: String {
+            guard channel == "email" else { return title }
+            if let name = correspondent?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+            if key.hasPrefix("email:"), key.contains("@") { return String(key.dropFirst(6)) }
+            return title
+        }
         var id: String { channel + ":" + key }
     }
     let channels: [Channel]
@@ -192,6 +226,13 @@ struct PGNeed: Decodable, Identifiable, Equatable {
     let options: [String]
     let createdAt: Double
     let freeText: Bool?
+    let agent: String?
+
+    func owner(in agents: [PGAgent]) -> PGAgent? {
+        if let agent, !agent.isEmpty { return agents.first { $0.slug == agent } }
+        let matches = agents.filter { $0.name == from }
+        return matches.count == 1 ? matches.first : nil
+    }
 }
 struct PGHealth: Decodable { let version: String; let uptime: Double }
 struct PGPause: Decodable { struct Soft: Decodable { let paused: Bool }; let soft: Soft }
@@ -211,20 +252,27 @@ struct PGRoutine: Decodable, Identifiable {
 }
 
 enum PGDestination: Identifiable, Equatable {
-    case thread(PGInbox.Thread), agent(PGAgent?), request(PGNeed), controls
+    case thread(PGInbox.Thread), agent(PGAgent?), request(PGNeed, avatar: String?), controls
+    var agentAvatar: String? {
+        switch self {
+        case .agent(let agent): return agent?.avatar
+        case .request(_, let avatar): return avatar
+        default: return nil
+        }
+    }
     var id: String {
         switch self {
         case .thread(let t): return t.id
         case .agent(let a): return "agent:" + (a?.slug ?? "*")
-        case .request(let n): return "need:" + n.id
+        case .request(let n, _): return "need:" + n.id
         case .controls: return "controls"
         }
     }
     var title: String {
         switch self {
-        case .thread(let t): return t.title
+        case .thread(let t): return t.displayTitle
         case .agent(let a): return a?.name ?? "All agents"
-        case .request(let n): return n.from
+        case .request(let n, _): return n.from
         case .controls: return "Pai controls"
         }
     }
@@ -249,6 +297,37 @@ private final class PGNoRedirect: NSObject, URLSessionTaskDelegate {
         completionHandler(nil)
     }
 }
+
+/// Only the Desk sign-in runs in WebKit. Each linked account has an isolated, memory-only Clerk session.
+@MainActor final class PGReplySession {
+    let web: WKWebView
+
+    init() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        web = WKWebView(frame: .zero, configuration: config)
+        #if !PAIGRAM_DEV
+        load()
+        #endif
+    }
+
+    func load() {
+        web.load(URLRequest(url: URL(string: "https://pai.desk.atmagaming.com/link")!))
+    }
+
+    func token() async -> String? {
+        guard !web.isLoading, web.url?.host == "pai.desk.atmagaming.com", web.url?.path == "/link" else { return nil }
+        // Desk's startClerk publishes the session on the page. Ask for a fresh short-lived API token per send.
+        let result = try? await web.callAsyncJavaScript("""
+            if (location.origin !== "https://pai.desk.atmagaming.com" || location.pathname !== "/link") return null;
+            return await window.Clerk?.session?.getToken() ?? null;
+            """, arguments: [:], in: nil, contentWorld: .page)
+        guard let value = result as? String, !value.isEmpty else { return nil }
+        return value
+    }
+}
+
+enum PGReplyResult { case signIn, verified, unverified }
 
 /// One session per Telegram account. Never send a device credential to a URL supplied by a message.
 final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
@@ -286,12 +365,17 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
     @Published var inboxes = [String: PGInbox]()
     @Published var answers = [String: String]()
     var drafts = [String: String]()
+    var replyTargets = [String: PGHistory.Message]()
+    var replySession: PGReplySession?
+    @Published private(set) var replying = Set<String>()
+    @Published var replyNotice = [String: String]()
     var history = [String: [PGHistory.Message]]()
     var logs = [String: [PGLog]]()
     var onDisconnect: (() -> Void)?
 
     #if PAIGRAM_DEV
     var fixture: ((String, [String: String]) throws -> Data)?
+    var fixtureReply: ((URLRequest) async throws -> (Data, Int))?
     init(preview: Bool, live: Bool = false) {
         account = "standalone"
         space = .all
@@ -417,6 +501,10 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
         needs = []
         answers = [:]
         drafts = [:]
+        replyTargets = [:]
+        replySession = nil
+        replying = []
+        replyNotice = [:]
         inboxes = [:]
         boxes = [:]
         history = [:]
@@ -463,6 +551,43 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
         }
         guard (200..<300).contains(code) else { throw PGFailure("Pai could not complete the request (HTTP " + String(code) + ").") }
         return data
+    }
+
+    @MainActor func reply(_ thread: PGInbox.Thread, to message: PGHistory.Message, input: String) async throws -> PGReplyResult {
+        let id = thread.id
+        guard signedIn, replying.insert(id).inserted else { throw CancellationError() }
+        let start = generation
+        defer { if start == generation { replying.remove(id) } }
+        #if PAIGRAM_DEV
+        guard let fixtureReply, credential == "fixture" else { throw PGFailure("Development checks are read-only.") }
+        let session = "fixture-person"
+        #else
+        guard let session = await replySession?.token() else { return .signIn }
+        #endif
+        guard generation == start else { throw CancellationError() }
+        let request = try thread.replyRequest(to: message, text: input, session: session)
+        let data: Data
+        let status: Int
+        #if PAIGRAM_DEV
+        (data, status) = try await fixtureReply(request)
+        #else
+        let response: URLResponse
+        (data, response) = try await Self.transport.data(for: request)
+        status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        #endif
+        guard start == generation else { throw CancellationError() }
+        if status == 401 || status == 403 { replySession = nil; return .signIn }
+        struct Receipt: Decodable { let ok: Bool?; let state, message, error: String? }
+        let receipt = try? JSONDecoder().decode(Receipt.self, from: data)
+        guard (200..<300).contains(status), receipt?.ok == true else {
+            throw PGFailure(receipt?.message ?? receipt?.error ?? "Delivery unknown. Check the conversation before resending.")
+        }
+        guard receipt?.state == "verified" else { return .unverified }
+        if drafts[id] == input {
+            drafts[id] = nil
+            replyTargets[id] = nil
+        }
+        return .verified
     }
 
     @MainActor func read<T: Decodable>(_ path: String, _ query: [String:String] = [:]) async throws -> T {
@@ -533,7 +658,7 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
                 rows.append(PGConversation(source: .agents, destination: .agent(agent), preview: detail, last: agent.lastActive ?? 0))
             }
             for need in needs {
-                rows.append(PGConversation(source: .requests, destination: .request(need), preview: PGRich.preview(need.question), last: need.createdAt, unread: 1))
+                rows.append(PGConversation(source: .requests, destination: .request(need, avatar: need.owner(in: agents)?.avatar), preview: PGRich.preview(need.question), last: need.createdAt, unread: 1))
             }
             for source in PGSpace.channels + (standalone ? [.telegram] : []) {
                 let recent = inboxes[source.channel]?.threads ?? []
@@ -580,7 +705,12 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
         loading.remove(source)
     }
 
-    @MainActor func portrait(_ avatar: PGInbox.Avatar?, agent: String?) async -> NSImage? {
+    @MainActor func portrait(for destination: PGDestination) async -> NSImage? {
+        if case .thread(let thread) = destination { return await portrait(thread.avatar, agent: nil) }
+        return await portrait(nil, agent: destination.agentAvatar)
+    }
+
+    @MainActor private func portrait(_ avatar: PGInbox.Avatar?, agent: String?) async -> NSImage? {
         let key: String
         let path: String
         var query = [String:String]()

@@ -4,12 +4,6 @@ index afb3168..9dfbc88 100644
 +++ b/Telegram-Mac/AccountContext.swift
 @@ -441,0 +442 @@ final class AccountContext {
 +    lazy var paigram = PGNavigation(self)
-diff --git a/Telegram-Mac/AccountViewController.swift b/Telegram-Mac/AccountViewController.swift
-index 8da235b..7ac2ccf 100644
---- a/Telegram-Mac/AccountViewController.swift
-+++ b/Telegram-Mac/AccountViewController.swift
-@@ -887,0 +888 @@ class AccountViewController : TelegramGenericViewController<AccountControllerVie
-+        tableView.contentInsets.bottom = TabBarController.bottomClearance
 diff --git a/Telegram-Mac/AppDelegate.swift b/Telegram-Mac/AppDelegate.swift
 index 978c2c0..a9ac45c 100644
 --- a/Telegram-Mac/AppDelegate.swift
@@ -53,6 +47,146 @@ index d8af116..1854df4 100644
 +    guard Bundle.main.bundleIdentifier != "com.elumixor.paigram.mac" else { return }
 @@ -596,0 +598 @@ func updater_resetWithUpdaterSource(_ source: UpdaterSource, force: Bool = true)
 +    guard Bundle.main.bundleIdentifier != "com.elumixor.paigram.mac" else { return }
+diff --git a/Telegram-Mac/ApplicationContext.swift b/Telegram-Mac/ApplicationContext.swift
+index a58f4fd..7d46543 100644
+--- a/Telegram-Mac/ApplicationContext.swift
++++ b/Telegram-Mac/ApplicationContext.swift
+@@ -141,0 +142,101 @@ let leftSidebarWidth: CGFloat = 72
++/// Window-level navigation shares the chat list's folder items, selection and context menus.
++final class PGTopBar: View {
++    private weak var main: MainViewController?
++    private let profile = AvatarStoryControl(font: .avatar(12), size: NSMakeSize(26, 26))
++    private let contacts = ImageButton()
++    private let calls = ImageButton()
++    private let folders = ChatListRevealView(frame: .zero)
++    private var folderItem: ChatListRevealItem?
++    private let edges = CAGradientLayer()
++
++    func bind(_ controller: MainViewController) {
++        main = controller
++        border = [.Bottom]
++        addSubview(profile)
++        addSubview(contacts)
++        addSubview(calls)
++        addSubview(folders)
++        edges.startPoint = CGPoint(x: 0, y: 0.5)
++        edges.endPoint = CGPoint(x: 1, y: 0.5)
++        edges.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
++        folders.layer?.mask = edges
++        backgroundColor = theme.colors.background
++        profile.scaleOnClick = true
++        profile.toolTip = "Settings"
++        contacts.toolTip = strings().peerListTitleContacts
++        calls.toolTip = strings().recentCallsRecentCalls
++        for button in [profile as Control, contacts, calls] {
++            button.setAccessibilityElement(true)
++            button.setAccessibilityRole(.button)
++            button.setAccessibilityLabel(button.toolTip)
++        }
++        profile.set(handler: { [weak self] _ in
++            guard let main = self?.main else { return }
++            self?.selectTab(main.settingsIndex)
++        }, for: .Click)
++        profile.set(handler: { [weak controller] control in controller?.showFastSettings(control) }, for: .RightClick)
++        contacts.set(handler: { [weak self] _ in self?.selectTab(0) }, for: .Click)
++        calls.set(handler: { [weak self] _ in self?.selectTab(1) }, for: .Click)
++        updateButtons()
++    }
++
++    private func selectTab(_ index: Int) {
++        guard let main else { return }
++        if main.context.layout == .minimisize { main.context.bindings.needFullsize() }
++        if main.context.layout == .single { main.context.bindings.rootNavigation().gotoEmpty(false) }
++        main.tabController.select(index: index)
++    }
++
++    func selectChats() {
++        guard let main else { return }
++        selectTab(main.chatIndex)
++        main.navigation.gotoEmpty(false)
++    }
++
++    func updateButtons() {
++        guard let main, main.tabController.isLoaded() else { return }
++        let current = main.tabController.current
++        let settings = current === main.settings
++        profile.setPeer(account: main.context.account, peer: main.context.myPeer, size: NSMakeSize(26, 26))
++        profile.layer?.cornerRadius = 13
++        profile.layer?.borderWidth = settings ? 2 : 0
++        profile.layer?.borderColor = theme.colors.accent.cgColor
++        contacts.set(image: current === main.contacts ? theme.icons.tab_contacts_active : theme.icons.tab_contacts, for: .Normal)
++        calls.isHidden = main.chatIndex == 1
++        calls.set(image: current != nil && current !== main.navigation && current !== main.contacts && !settings
++            ? theme.icons.tab_calls_active : theme.icons.tab_calls, for: .Normal)
++        folders.alphaValue = current === main.navigation ? 1 : 0.78
++        needsLayout = true
++    }
++
++    func update(_ item: ChatListRevealItem, animated: Bool) {
++        folderItem = item
++        folders.set(item: item, animated: animated)
++        updateButtons()
++    }
++
++    override func updateLocalizationAndTheme(theme: PresentationTheme) {
++        super.updateLocalizationAndTheme(theme: theme)
++        backgroundColor = theme.colors.background
++        updateButtons()
++    }
++
++    override var mouseDownCanMoveWindow: Bool { true }
++
++    override func layout() {
++        super.layout()
++        let inset = window?.styleMask.contains(.fullScreen) == true ? 0 : Window.controlsInset
++        let layout = PGTopBarLayout(width: bounds.width, controlsInset: inset, callsVisible: !calls.isHidden)
++        profile.frame = layout.profile
++        contacts.frame = layout.contacts
++        calls.frame = layout.calls
++        folders.frame = layout.folders
++        let fade = NSNumber(value: Double(10 / max(30, layout.folders.width)))
++        CATransaction.begin()
++        CATransaction.setDisableActions(true)
++        edges.frame = folders.bounds
++        edges.locations = [0, fade, NSNumber(value: 1 - fade.doubleValue), 1]
++        CATransaction.commit()
++    }
++}
++
+@@ -142,0 +244 @@ private final class ApplicationContainerView: View {
++    let topBar = PGTopBar(frame: .zero)
+@@ -150,0 +253 @@ private final class ApplicationContainerView: View {
++        addSubview(topBar)
+@@ -177,7 +280,5 @@ private final class ApplicationContainerView: View {
+-        if let leftSideView = leftSideView {
+-            leftSideView.frame = NSMakeRect(0, 0, leftSidebarWidth, frame.height)
+-            splitView.frame = NSMakeRect(leftSideView.frame.maxX, 0, frame.width - leftSideView.frame.maxX, frame.height)
+-        } else {
+-            splitView.frame = bounds
+-        }
+-        
++        let height = PGTopBarLayout.height
++        topBar.frame = NSMakeRect(0, 0, bounds.width, height)
++        let left: CGFloat = leftSideView == nil ? 0 : leftSidebarWidth
++        leftSideView?.frame = NSMakeRect(0, height, left, bounds.height - height)
++        splitView.frame = NSMakeRect(left, height, bounds.width - left, bounds.height - height)
+@@ -354,0 +456,2 @@ final class AuthorizedApplicationContext: NSObject, SplitViewDelegate {
++        context.paigram.topBar = self.view.topBar
++        self.view.topBar.bind(leftController)
+@@ -734,9 +837,2 @@ final class AuthorizedApplicationContext: NSObject, SplitViewDelegate {
+-        if let window = self.window as? AppWindow {
+-            if (folders.sidebar && !folders.isEmpty) || layout == .minimisize {
+-                self.context.bindings.rootNavigation().navigationBarLeftPosition = 0
+-                window.initialButtonPoint = .system
+-            } else {
+-                self.context.bindings.rootNavigation().navigationBarLeftPosition = layout == .single ? Window.controlsInset : 0
+-                window.initialButtonPoint = .app
+-            }
+-        }
++        self.context.bindings.rootNavigation().navigationBarLeftPosition = 0
++        (self.window as? AppWindow)?.initialButtonPoint = .app
+@@ -744 +839,0 @@ final class AuthorizedApplicationContext: NSObject, SplitViewDelegate {
+-                
 diff --git a/Telegram-Mac/AuthController.swift b/Telegram-Mac/AuthController.swift
 index ccee489..afb77e3 100644
 --- a/Telegram-Mac/AuthController.swift
@@ -268,7 +402,7 @@ index de09577..22b509c 100644
 +            return
 +        }
 diff --git a/Telegram-Mac/ChatListRevealItem.swift b/Telegram-Mac/ChatListRevealItem.swift
-index 12f5df0..3b33f52 100644
+index 12f5df0..5441e32 100644
 --- a/Telegram-Mac/ChatListRevealItem.swift
 +++ b/Telegram-Mac/ChatListRevealItem.swift
 @@ -16,0 +17,3 @@ class ChatListRevealItem: TableStickItem {
@@ -297,6 +431,9 @@ index 12f5df0..3b33f52 100644
 -            } else if let _ = tab {
 -                icon = nil
 +
+@@ -244 +248 @@ final class ChatListRevealView : TableStickView {
+-        let insets = NSEdgeInsets(left: 10, right: 10, bottom: 6)
++        let insets = NSEdgeInsets(left: 10, right: 10, bottom: item.spaces == nil ? 6 : 1)
 @@ -246 +250,12 @@ final class ChatListRevealView : TableStickView {
 -        for tab in item.tabs {
 +        let personal = item.spaces == nil ? item.tabs : item.tabs.filter { $0 != .allChats }
@@ -361,75 +498,74 @@ index 12f5df0..3b33f52 100644
 +                let tab = personal[selected.index - local.count]
 +                return item.menuItems(for: tab, unreadCount: item.counters.count(for: tab)?.count)
 diff --git a/Telegram-Mac/ChatListRowItem.swift b/Telegram-Mac/ChatListRowItem.swift
-index 6833c35..4dbad31 100644
+index 6833c35..47ee029 100644
 --- a/Telegram-Mac/ChatListRowItem.swift
 +++ b/Telegram-Mac/ChatListRowItem.swift
 @@ -294,0 +295 @@ class ChatListRowItem: TableRowItem {
 +        if let conversation { return conversation.canOrganize }
-@@ -457,0 +459 @@ class ChatListRowItem: TableRowItem {
+@@ -457,0 +459,2 @@ class ChatListRowItem: TableRowItem {
 +    private(set) var conversation: PGConversation?
-@@ -460 +462,2 @@ class ChatListRowItem: TableRowItem {
++    private(set) var sourceBadge: PGSpace?
+@@ -460 +463,2 @@ class ChatListRowItem: TableRowItem {
 -    init(_ initialSize:NSSize, context: AccountContext, stableId: UIChatListEntryId, pinnedType: ChatListPinnedType, groupId: EngineChatList.Group, groupItems: [EngineChatList.GroupItem.Item], messages: [Message], unreadCount: Int, activities: [PeerListState.InputActivities.Activity] = [], animateGroup: Bool = false, hideStatus: ItemHideStatus = .normal, hasFailed: Bool = false, filter: ChatListFilter = .allChats, appearMode: PeerListState.AppearMode = .normal, hideContent: Bool = false, getHideProgress:(()->CGFloat?)? = nil, openStory: @escaping(StoryInitialIndex?, Bool, Bool)->Void = { _, _, _ in }, storyState: EngineStorySubscriptions? = nil, isContact: Bool = false) {
 +    init(_ initialSize:NSSize, context: AccountContext, stableId: UIChatListEntryId, pinnedType: ChatListPinnedType, groupId: EngineChatList.Group, groupItems: [EngineChatList.GroupItem.Item], messages: [Message], unreadCount: Int, activities: [PeerListState.InputActivities.Activity] = [], animateGroup: Bool = false, hideStatus: ItemHideStatus = .normal, hasFailed: Bool = false, filter: ChatListFilter = .allChats, appearMode: PeerListState.AppearMode = .normal, hideContent: Bool = false, getHideProgress:(()->CGFloat?)? = nil, openStory: @escaping(StoryInitialIndex?, Bool, Bool)->Void = { _, _, _ in }, storyState: EngineStorySubscriptions? = nil, isContact: Bool = false, conversation: PGConversation? = nil, showSource: Bool = false) {
 +        self.conversation = conversation
-@@ -481 +484 @@ class ChatListRowItem: TableRowItem {
+@@ -481 +485 @@ class ChatListRowItem: TableRowItem {
 -        self.associatedGroupId = .root
 +        self.associatedGroupId = conversation?.state.archived == true ? .archive : .root
-@@ -483 +486 @@ class ChatListRowItem: TableRowItem {
+@@ -483 +487 @@ class ChatListRowItem: TableRowItem {
 -        self.isMuted = false
 +        self.isMuted = conversation?.state.muted ?? false
-@@ -487 +490 @@ class ChatListRowItem: TableRowItem {
+@@ -487 +491 @@ class ChatListRowItem: TableRowItem {
 -        self.hideStatus = hideStatus
 +        self.hideStatus = conversation == nil ? hideStatus : nil
-@@ -501 +504 @@ class ChatListRowItem: TableRowItem {
+@@ -501 +505 @@ class ChatListRowItem: TableRowItem {
 -        self.isArchiveItem = true
 +        self.isArchiveItem = conversation == nil
-@@ -515 +518,5 @@ class ChatListRowItem: TableRowItem {
+@@ -515 +519,5 @@ class ChatListRowItem: TableRowItem {
 -        let _ = titleText.append(string: strings().chatListArchivedChats, color: theme.chatList.textColor, font: .medium(.title))
 +        let title = conversation.map { row in
 +            let name = row.destination.title.trimmingCharacters(in: .whitespacesAndNewlines)
 +            return name.isEmpty ? row.source.title : name
 +        } ?? strings().chatListArchivedChats
 +        let _ = titleText.append(string: title, color: theme.chatList.textColor, font: .medium(.title))
-@@ -531 +538 @@ class ChatListRowItem: TableRowItem {
+@@ -531 +539 @@ class ChatListRowItem: TableRowItem {
 -        if let message = messages.first {
 +        if let timestamp = conversation?.timestamp ?? messages.first?.timestamp, timestamp > 0 {
-@@ -533 +540 @@ class ChatListRowItem: TableRowItem {
+@@ -533 +541 @@ class ChatListRowItem: TableRowItem {
 -            var time:TimeInterval = TimeInterval(message.timestamp)
 +            var time:TimeInterval = TimeInterval(timestamp)
-@@ -557 +564 @@ class ChatListRowItem: TableRowItem {
+@@ -557 +565 @@ class ChatListRowItem: TableRowItem {
 -        photo = .ArchivedChats
 +        photo = conversation == nil ? .ArchivedChats : .Empty
-@@ -569 +576 @@ class ChatListRowItem: TableRowItem {
+@@ -569 +577 @@ class ChatListRowItem: TableRowItem {
 -            badgeNode = BadgeNode(.initialize(string: "\(mutedCount)", color: theme.chatList.badgeTextColor, font: .medium(.small)), theme.chatList.badgeMutedBackgroundColor)
 +            badgeNode = BadgeNode(.initialize(string: "\(mutedCount)", color: theme.chatList.badgeTextColor, font: .medium(.small)), conversation != nil && !isMuted ? theme.chatList.badgeBackgroundColor : theme.chatList.badgeMutedBackgroundColor)
-@@ -572 +579 @@ class ChatListRowItem: TableRowItem {
+@@ -572 +580 @@ class ChatListRowItem: TableRowItem {
 -            shortBadgeNode = BadgeNode(.initialize(string: "\(mutedCount)", color: theme.chatList.badgeTextColor, font: .medium(.small)), theme.chatList.badgeMutedBackgroundColor)
 +            shortBadgeNode = BadgeNode(.initialize(string: "\(mutedCount)", color: theme.chatList.badgeTextColor, font: .medium(.small)), conversation != nil && !isMuted ? theme.chatList.badgeBackgroundColor : theme.chatList.badgeMutedBackgroundColor)
-@@ -578 +585,9 @@ class ChatListRowItem: TableRowItem {
+@@ -578 +586,7 @@ class ChatListRowItem: TableRowItem {
 -        if groupItems.count == 1 {
 +        if let conversation {
 +            let text = NSMutableAttributedString()
-+            if showSource {
-+                text.append(.initialize(string: conversation.source.title + " · ", color: theme.colors.accent, font: .normal(.text)))
-+            }
++            if showSource { sourceBadge = conversation.source }
 +            text.append(.initialize(string: conversation.preview, color: theme.chatList.grayTextColor, font: .normal(.text)))
 +            text.setSelected(color: theme.colors.underSelectedColor, range: text.range)
 +            messageText = text
 +        } else if groupItems.count == 1 {
-@@ -1195,0 +1211 @@ class ChatListRowItem: TableRowItem {
+@@ -1195,0 +1210 @@ class ChatListRowItem: TableRowItem {
 +        if let conversation { return conversation.state.pinned }
-@@ -1528,0 +1545 @@ class ChatListRowItem: TableRowItem {
+@@ -1528,0 +1544 @@ class ChatListRowItem: TableRowItem {
 +        if let conversation { context.paigram.service.configure { $0.toggle(.unread, row: conversation) }; return }
-@@ -1541,0 +1559 @@ class ChatListRowItem: TableRowItem {
+@@ -1541,0 +1558 @@ class ChatListRowItem: TableRowItem {
 +        if let conversation { context.paigram.service.configure { $0.toggle(.muted, row: conversation) }; return }
-@@ -1547,0 +1566 @@ class ChatListRowItem: TableRowItem {
+@@ -1547,0 +1565 @@ class ChatListRowItem: TableRowItem {
 +        guard conversation == nil else { return }
-@@ -1585,0 +1605 @@ class ChatListRowItem: TableRowItem {
+@@ -1585,0 +1604 @@ class ChatListRowItem: TableRowItem {
 +        if let conversation { context.paigram.service.configure { $0.toggle(.pinned, row: conversation) }; return }
-@@ -1656,0 +1677 @@ class ChatListRowItem: TableRowItem {
+@@ -1656,0 +1676 @@ class ChatListRowItem: TableRowItem {
 +        if let conversation { context.paigram.service.configure { $0.toggle(.archived, row: conversation) }; return }
-@@ -1677,0 +1699,6 @@ class ChatListRowItem: TableRowItem {
+@@ -1677,0 +1698,6 @@ class ChatListRowItem: TableRowItem {
 +        if let row = conversation {
 +            guard row.canOrganize else { return .single([]) }
 +            return .single(row.actions.map { flag, title in
@@ -437,16 +573,20 @@ index 6833c35..4dbad31 100644
 +            })
 +        }
 diff --git a/Telegram-Mac/ChatListRowView.swift b/Telegram-Mac/ChatListRowView.swift
-index 2ccecde..dfef882 100644
+index 2ccecde..78230e1 100644
 --- a/Telegram-Mac/ChatListRowView.swift
 +++ b/Telegram-Mac/ChatListRowView.swift
-@@ -952 +952 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -907,0 +908 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
++    private var sourceBadge: ImageView?
+@@ -952 +953 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            animateOnceAfterDelta = true
 +            revealStage = 0
-@@ -1236,0 +1237,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -1236,0 +1238,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 +        revealRightView.layer?.masksToBounds = true
 +        revealLeftView.layer?.masksToBounds = true
-@@ -1408,0 +1411,7 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -1313,0 +1317 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
++        sourceBadge?.layer?.borderColor = backdorColor.cgColor
+@@ -1408,0 +1413,7 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 +        if let previous = self.item as? ChatListRowItem, previous.entryId != (item as? ChatListRowItem)?.entryId {
 +            endRevealState = nil
 +            revealStage = 0
@@ -454,26 +594,43 @@ index 2ccecde..dfef882 100644
 +            revealRightView.removeAllSubviews()
 +            containerView.layer?.cornerRadius = 0
 +        }
-@@ -1831 +1840,5 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -1828,0 +1840,16 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
++            if let icon = item.sourceBadge?.folderIcon {
++                let badge = sourceBadge ?? ImageView(frame: .zero)
++                if sourceBadge == nil {
++                    badge.isEventLess = true
++                    badge.layer?.cornerRadius = 10.5
++                    badge.layer?.borderWidth = 1.5
++                    photoContainer.addSubview(badge)
++                    sourceBadge = badge
++                }
++                badge.setFrameSize(NSMakeSize(21, 21))
++                badge.layer?.borderColor = backdorColor.cgColor
++                badge.nsImage = icon
++            } else {
++                sourceBadge?.removeFromSuperview()
++                sourceBadge = nil
++            }
+@@ -1831 +1858,5 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            if item.isAnonynousSavedMessage {
 +            if let row = item.conversation {
 +                self.archivedPhoto?.removeFromSuperview()
 +                self.archivedPhoto = nil
 +                photo.setSignal(row.avatarSignal(service: item.context.paigram.service, size: photo.frame.size))
 +            } else if item.isAnonynousSavedMessage {
-@@ -2245,2 +2258,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2245,2 +2276,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -        revealLeftView.backgroundColor = backdorColor
 -        revealRightView.backgroundColor = backdorColor
 +        revealLeftView.backgroundColor = .clear
 +        revealRightView.backgroundColor = .clear
-@@ -2248,2 +2261,4 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2248,2 +2279,4 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -        let animationSize = NSMakeSize(frame.height - 20, frame.height - 20)
 -        let itemSize = NSMakeSize(frame.height, frame.height)
 +        let revealedId = item.entryId
 +        revealStage = 0
 +        let animationSize = NSMakeSize(40, 40)
 +        let itemSize = NSMakeSize(PGRevealMetrics.cell, frame.height)
-@@ -2262,6 +2277,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2262,6 +2295,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            unread.set(background: unreadBackground, for: .Normal)
 -            unread.customHandler.layout = { [weak unreadTitle] view in
 -                if let unreadTitle = unreadTitle {
@@ -482,7 +639,7 @@ index 2ccecde..dfef882 100644
 -            }
 +
 +            unread.styleReveal(color: unreadBackground, title: unreadTitle)
-@@ -2274,6 +2285,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2274,6 +2303,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            mute.set(background: theme.colors.revealAction_neutral2_background, for: .Normal)
 -            mute.customHandler.layout = { [weak muteTitle] view in
 -                if let muteTitle = muteTitle {
@@ -491,7 +648,7 @@ index 2ccecde..dfef882 100644
 -            }
 +
 +            mute.styleReveal(color: theme.colors.revealAction_neutral2_background, title: muteTitle)
-@@ -2287,6 +2294,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2287,6 +2312,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            pin.set(background: theme.colors.revealAction_constructive_background, for: .Normal)
 -            pin.customHandler.layout = { [weak pinTitle] view in
 -                if let pinTitle = pinTitle {
@@ -500,13 +657,13 @@ index 2ccecde..dfef882 100644
 -            }
 +
 +            pin.styleReveal(color: theme.colors.revealAction_constructive_background, title: pinTitle)
-@@ -2295 +2298 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2295 +2316 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                guard let item = self?.item as? ChatListRowItem else {return}
 +                guard let item = self?.item as? ChatListRowItem, item.entryId == revealedId else { return }
-@@ -2300 +2303 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2300 +2321 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                guard let item = self?.item as? ChatListRowItem else {return}
 +                guard let item = self?.item as? ChatListRowItem, item.entryId == revealedId else { return }
-@@ -2315,6 +2318,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2315,6 +2336,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            archive.set(background: theme.colors.revealAction_inactive_background, for: .Normal)
 -            archive.customHandler.layout = { [weak archiveTitle] view in
 -                if let archiveTitle = archiveTitle {
@@ -515,7 +672,7 @@ index 2ccecde..dfef882 100644
 -            }
 +
 +            archive.styleReveal(color: theme.colors.revealAction_inactive_background, title: archiveTitle)
-@@ -2330,6 +2329,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2330,6 +2347,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            delete.set(background: theme.colors.revealAction_destructive_background, for: .Normal)
 -            delete.customHandler.layout = { [weak deleteTitle] view in
 -                if let deleteTitle = deleteTitle {
@@ -524,27 +681,27 @@ index 2ccecde..dfef882 100644
 -            }
 +
 +            delete.styleReveal(color: theme.colors.revealAction_destructive_background, title: deleteTitle)
-@@ -2339 +2334 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2339 +2352 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                guard let item = self?.item as? ChatListRowItem else {return}
 +                guard let item = self?.item as? ChatListRowItem, item.entryId == revealedId else { return }
-@@ -2345 +2340 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2345 +2358 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                guard let item = self?.item as? ChatListRowItem else {return}
 +                guard let item = self?.item as? ChatListRowItem, item.entryId == revealedId else { return }
-@@ -2351 +2346 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2351 +2364 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                guard let item = self?.item as? ChatListRowItem else {return}
 +                guard let item = self?.item as? ChatListRowItem, item.entryId == revealedId else { return }
-@@ -2364 +2359,3 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2364 +2377,3 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            if (item.isTopic && item.canDeleteTopic) || !item.isTopic {
 +            if item.conversation != nil {
 +                revealRightView.addSubview(mute)
 +            } else if (item.isTopic && item.canDeleteTopic) || !item.isTopic {
-@@ -2368 +2365 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2368 +2383 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            if item.filter == .allChats, !item.isTopic {
 +            if (item.filter == .allChats || item.conversation != nil), !item.isTopic {
-@@ -2377 +2374 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2377 +2392 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                revealLeftView.backgroundColor = unreadBackground
 +                revealLeftView.backgroundColor = .clear
-@@ -2393,18 +2390,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2393,18 +2408,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            delete.setFrameOrigin(archive.frame.maxX, 0)
 -            archive.setFrameOrigin(delete.frame.maxX, 0)
 -            
@@ -565,10 +722,10 @@ index 2ccecde..dfef882 100644
 -                
 +            for (index, action) in revealRightView.subviews.enumerated() {
 +                action.setFrameOrigin(CGFloat(index) * itemSize.width, 0)
-@@ -2412,2 +2392,0 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2412,2 +2410,0 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            revealRightView.layer?.backgroundColor = found?.layer?.backgroundColor ?? theme.colors.revealAction_constructive_background.cgColor
 -            
-@@ -2424,6 +2403,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2424,6 +2421,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            collapse.set(background: theme.colors.revealAction_inactive_background, for: .Normal)
 -            collapse.customHandler.layout = { [weak collapseTitle] view in
 -                if let collapseTitle = collapseTitle {
@@ -577,36 +734,36 @@ index 2ccecde..dfef882 100644
 -            }
 +
 +            collapse.styleReveal(color: theme.colors.revealAction_inactive_background, title: collapseTitle)
-@@ -2431 +2406 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2431 +2424 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            collapse.setFrameSize(frame.height, frame.height)
 +            collapse.setFrameSize(itemSize)
-@@ -2433 +2408 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2433 +2426 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -            revealRightView.backgroundColor = theme.colors.revealAction_inactive_background
 +            revealRightView.backgroundColor = .clear
-@@ -2437 +2412 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2437 +2430 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                guard let item = self?.item as? ChatListRowItem else {return}
 +                guard let item = self?.item as? ChatListRowItem, item.entryId == revealedId else { return }
-@@ -2463,5 +2438 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2463,5 +2456 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                hideOrPin.customHandler.layout = { [weak hideOrPinTitle] view in
 -                    if let hideOrPinTitle = hideOrPinTitle {
 -                        hideOrPinTitle.centerX(y: view.frame.height - hideOrPinTitle.frame.height - 10)
 -                    }
 -                }
 +                hideOrPin.styleReveal(color: item.hideStatus?.isHidden == true ? theme.colors.revealAction_accent_background : theme.colors.revealAction_inactive_background, title: hideOrPinTitle)
-@@ -2469 +2440 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2469 +2458 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                hideOrPin.setFrameSize(frame.height, frame.height)
 +                hideOrPin.setFrameSize(itemSize)
-@@ -2471 +2442 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2471 +2460 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                revealLeftView.backgroundColor = item.hideStatus?.isHidden == true ? theme.colors.revealAction_accent_background : theme.colors.revealAction_inactive_background
 +                revealLeftView.backgroundColor = .clear
-@@ -2475 +2446 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2475 +2464 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                    guard let item = self?.item as? ChatListRowItem else {return}
 +                    guard let item = self?.item as? ChatListRowItem, item.entryId == revealedId else { return }
-@@ -2521 +2492,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2521 +2510,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -    private var animateOnceAfterDelta: Bool = true
 +    private var revealStage = 0
 +
-@@ -2523,10 +2495,17 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2523,10 +2513,17 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -        
 -        
 -        if revealLeftView.subviews.isEmpty && revealRightView.subviews.isEmpty {
@@ -634,7 +791,7 @@ index 2ccecde..dfef882 100644
 +        }
 +        containerView.layer?.masksToBounds = true
 +        containerView.layer?.cornerRadius = min(16, distance / 4)
-@@ -2534,115 +2513,15 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2534,115 +2531,15 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -        revealLeftView.change(pos: NSMakePoint(min(-leftRevealWidth + delta, 0), revealLeftView.frame.minY), animated: false)
 -        revealRightView.change(pos: NSMakePoint(frame.width + delta, revealRightView.frame.minY), animated: false)
 -        
@@ -765,31 +922,36 @@ index 2ccecde..dfef882 100644
 +            let scale = reduce ? 1 : max(0.01, progress)
 +            let centre = CATransform3DMakeTranslation(action.bounds.midX * (1 - scale), action.bounds.midY * (1 - scale), 0)
 +            action.layer?.sublayerTransform = CATransform3DScale(centre, scale, scale, 1)
-@@ -2651 +2530 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2651 +2548 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -    
 +
-@@ -2652,0 +2532,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2652,0 +2550,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 +        let wasFullSwipe = abs(revealStage) == 2
 +        revealStage = 0
-@@ -2653,0 +2535,4 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2653,0 +2553,4 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 +        for action in revealLeftView.subviews + revealRightView.subviews {
 +            action.alphaValue = 1
 +            action.layer?.sublayerTransform = CATransform3DIdentity
 +        }
-@@ -2655 +2540 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2655 +2558 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -        if revealLeftView.subviews.isEmpty || revealRightView.subviews.isEmpty {
 +        if revealLeftView.subviews.isEmpty && revealRightView.subviews.isEmpty {
-@@ -2685,0 +2571 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2685,0 +2589 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 +            self.containerView.layer?.cornerRadius = 0
-@@ -2724 +2610,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2724 +2628,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                let invokeLeftAction = containerX > frame.width - (frame.width / 3)
 +                for case let action as LAnimationButton in revealLeftView.subviews { action.playRevealIfNeeded() }
 +                let invokeLeftAction = wasFullSwipe
-@@ -2763 +2650,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2763 +2668,2 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 -                let invokeRightAction = containerX + revealRightView.subviews.last!.frame.minX < -frame.midX
 +                for case let action as LAnimationButton in revealRightView.subviews { action.playRevealIfNeeded() }
 +                let invokeRightAction = wasFullSwipe
-@@ -2927,0 +2816 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
+@@ -2901,0 +2808,4 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
++        if let badge = sourceBadge {
++            let y = item.context.layout == .minimisize ? photo.frame.minY : photo.frame.maxY - badge.frame.height
++            badge.setFrameOrigin(photo.frame.maxX - badge.frame.width, y)
++        }
+@@ -2927,0 +2838 @@ class ChatListRowView: TableRowView, ViewDisplayDelegate, RevealTableView {
 +        containerView.layer?.cornerRadius = additionalDelta == 0 ? 0 : 16
 diff --git a/Telegram-Mac/EmptyChatViewController.swift b/Telegram-Mac/EmptyChatViewController.swift
 index 585b437..a386c61 100644
@@ -803,6 +965,15 @@ index 585b437..a386c61 100644
 +                ? [NSColor(rgb: 0x351b36), NSColor(rgb: 0x22283e), NSColor(rgb: 0x162d40)].map { $0.cgColor }
 +                : nil
 +        }
+diff --git a/Telegram-Mac/ExMajorNavigationController.swift b/Telegram-Mac/ExMajorNavigationController.swift
+index 772375d..9439b45 100644
+--- a/Telegram-Mac/ExMajorNavigationController.swift
++++ b/Telegram-Mac/ExMajorNavigationController.swift
+@@ -33,0 +34,4 @@ class ExMajorNavigationController: MajorNavigationController {
++    override func isMajor(_ controller: ViewController) -> Bool {
++        controller is PGDetailController || super.isMajor(controller)
++    }
++
 diff --git a/Telegram-Mac/FastSettings.swift b/Telegram-Mac/FastSettings.swift
 index 279a7df..538c46c 100644
 --- a/Telegram-Mac/FastSettings.swift
@@ -813,6 +984,28 @@ index 279a7df..538c46c 100644
 @@ -785 +785 @@ class FastSettings {
 -        return round(UserDefaults.standard.value(forKey: kLeftColumnWidth) as? CGFloat ?? 300)
 +        return round(UserDefaults.standard.value(forKey: kLeftColumnWidth) as? CGFloat ?? 330)
+diff --git a/Telegram-Mac/GlobalBadgeNode.swift b/Telegram-Mac/GlobalBadgeNode.swift
+index 230015d..74ae4e0 100644
+--- a/Telegram-Mac/GlobalBadgeNode.swift
++++ b/Telegram-Mac/GlobalBadgeNode.swift
+@@ -255,0 +256,11 @@ func forceUpdateStatusBarIconByDockTile(sharedContext: SharedAccountContext) {
++// The app icon's original vector mark, with macOS supplying the menu bar tint.
++let paigramStatusIcon: NSImage = {
++    guard let url = Bundle.main.url(forResource: "PaigramStatus", withExtension: "svg"),
++          let icon = NSImage(contentsOf: url) else {
++        return NSImage(systemSymbolName: "bubble.left.fill", accessibilityDescription: "Paigram")!
++    }
++    icon.size = NSSize(width: 24, height: 24)
++    icon.isTemplate = true
++    return icon
++}()
++
+@@ -257 +268 @@ private func generateStatusBarIcon(_ unreadCount: Int, color: NSColor) -> NSImag
+-    let icon = NSImage(named: "StatusIcon")!
++    let icon = paigramStatusIcon
+@@ -298 +309 @@ private func generateStatusBarIcon(_ unreadCount: Int, color: NSColor) -> NSImag
+-        ctx.draw(icon.precomposed(color), in: NSMakeRect((size.width - icon.size.width) / 2, 2, icon.size.width, icon.size.height))
++        ctx.draw(icon.precomposed(color), in: NSMakeRect((size.width - icon.size.width) / 2, (size.height - icon.size.height) / 2, icon.size.width, icon.size.height))
 diff --git a/Telegram-Mac/LAnimationButton.swift b/Telegram-Mac/LAnimationButton.swift
 index c6aac7e..7527222 100644
 --- a/Telegram-Mac/LAnimationButton.swift
@@ -856,12 +1049,23 @@ index c6aac7e..7527222 100644
 +            return
 +        }
 diff --git a/Telegram-Mac/MainViewController.swift b/Telegram-Mac/MainViewController.swift
-index 1dbd860..725e216 100644
+index 1dbd860..1c1a809 100644
 --- a/Telegram-Mac/MainViewController.swift
 +++ b/Telegram-Mac/MainViewController.swift
+@@ -334,0 +335 @@ class MainViewController: TelegramViewController {
++        self.tabController.hideTabView(true)
+@@ -365 +365,0 @@ class MainViewController: TelegramViewController {
+-            self.tabController.hideTabView(state == .minimisize)
 @@ -371,0 +372 @@ class MainViewController: TelegramViewController {
 +            if let self, self.tabController.current !== self.navigation { self.context.paigram.closeDetail() }
-@@ -713,7 +714 @@ class MainViewController: TelegramViewController {
+@@ -372,0 +374 @@ class MainViewController: TelegramViewController {
++            self?.context.paigram.topBar?.updateButtons()
+@@ -407,0 +410 @@ class MainViewController: TelegramViewController {
++                self.context.paigram.topBar?.updateButtons()
+@@ -461 +464 @@ class MainViewController: TelegramViewController {
+-    private func showFastSettings(_ control:Control) {
++    func showFastSettings(_ control:Control) {
+@@ -713,7 +716 @@ class MainViewController: TelegramViewController {
 -    var settingsIndex: Int {
 -        if showCallTabs {
 -            return 3
@@ -871,7 +1075,7 @@ index 1dbd860..725e216 100644
 -    }
 +    var settingsIndex: Int { tabController.count - 1 }
 diff --git a/Telegram-Mac/PeersListController.swift b/Telegram-Mac/PeersListController.swift
-index af678e0..fd771fb 100644
+index af678e0..39da0f7 100644
 --- a/Telegram-Mac/PeersListController.swift
 +++ b/Telegram-Mac/PeersListController.swift
 @@ -293,0 +294,6 @@ struct PeerListState : Equatable {
@@ -881,55 +1085,126 @@ index af678e0..fd771fb 100644
 +        !isContacts && mode == .plain && filterData.filter == .allChats && pgSpace != .telegram
 +            && (pgSpace != .all || pgData.preferences.excluded.contains(.telegram))
 +    }
-@@ -1166,2 +1172,4 @@ class PeerListContainerView : Control {
+@@ -1073,4 +1079 @@ class PeerListContainerView : Control {
+-        var y = navigationHeight
+-        if let foldersItem = foldersItem {
+-            y -= foldersItem.height
+-        }
++        let y = navigationHeight
+@@ -1134,2 +1137,4 @@ class PeerListContainerView : Control {
+-    private var foldersItem: ChatListRevealItem?
+-    private var foldersView: ChatListRevealView?
++    private var usesWindowBar: Bool {
++        guard let state else { return false }
++        return !state.isContacts && state.mode == .plain && arguments?.context.paigram.topBar != nil
++    }
+@@ -1166,2 +1171,8 @@ class PeerListContainerView : Control {
 -        if !state.filterData.isEmpty && !state.filterData.sidebar, state.splitState != .minimisize, state.mode == .plain {
 -            self.foldersItem = .init(frame.size, context: arguments.context, tabs: state.filterData.tabs, selected: state.filterData.filter, counters: state.filterData.badges, action: arguments.setupFilter, openSettings: {
-+        if !state.isContacts, state.splitState != .minimisize, state.mode == .plain {
-+            self.foldersItem = .init(frame.size, context: arguments.context, tabs: state.filterData.tabs, selected: state.filterData.filter, counters: state.filterData.badges, spaces: state.pgData, selectedSpace: state.pgSpace, selectSpace: { space in
++        if usesWindowBar, let bar = arguments.context.paigram.topBar {
++            let item = ChatListRevealItem(frame.size, context: arguments.context, tabs: state.filterData.tabs, selected: state.filterData.filter, counters: state.filterData.badges, spaces: state.pgData, selectedSpace: state.pgSpace, selectSpace: { space in
++                arguments.context.paigram.topBar?.selectChats()
 +                (arguments.getController() as? ChatListController)?.selectSource(space)
-+            }, action: arguments.setupFilter, openSettings: {
-@@ -1728,0 +1737,2 @@ class PeerListContainerView : Control {
-+        let clearance: CGFloat = state.splitState == .minimisize ? 0 : TabBarController.bottomClearance
-+        if tableView.contentInsets.bottom != clearance { tableView.contentInsets.bottom = clearance }
-@@ -1729,0 +1740,3 @@ class PeerListContainerView : Control {
++            }, action: { filter in
++                arguments.context.paigram.topBar?.selectChats()
++                arguments.setupFilter(filter)
++            }, openSettings: {
+@@ -1175,2 +1186 @@ class PeerListContainerView : Control {
+-        } else {
+-            self.foldersItem = nil
++            bar.update(item, animated: animated)
+@@ -1177,0 +1188 @@ class PeerListContainerView : Control {
++        statusContainer.isHidden = usesWindowBar
+@@ -1180 +1191 @@ class PeerListContainerView : Control {
+-        let hasCompose = (state.isContacts || state.mode.isSavedMessages || state.mode == .plain || (state.mode.groupId == .archive && state.splitState != .minimisize))
++        let hasCompose = !usesWindowBar && (state.isContacts || state.mode.isSavedMessages || state.mode == .plain || (state.mode.groupId == .archive && state.splitState != .minimisize))
+@@ -1250 +1261 @@ class PeerListContainerView : Control {
+-        let hasControls = state.splitState != .minimisize && mode.isPlain && mode == .plain
++        let hasControls = !usesWindowBar && state.splitState != .minimisize && mode.isPlain && mode == .plain
+@@ -1298,19 +1308,0 @@ class PeerListContainerView : Control {
+-        if let item = self.foldersItem {
+-            let current: ChatListRevealView
+-            if let view = self.foldersView {
+-                current = view
+-            } else {
+-                current = ChatListRevealView(frame: NSMakeRect(0, navigationHeight - item.height, frame.width, item.height))
+-                containerView.addSubview(current, positioned: .below, relativeTo: statusContainer)
+-                self.foldersView = current
+-                if animated {
+-                    current.layer?.animateAlpha(from: 0, to: 1, duration: 0.2)
+-                }
+-            }
+-            current.set(item: item, animated: animated)
+-        } else if let view = self.foldersView {
+-            performSubviewRemoval(view, animated: animated)
+-            self.foldersView = nil
+-        }
+-        
+-       
+@@ -1729,0 +1722,3 @@ class PeerListContainerView : Control {
 +        searchView.layer?.cornerRadius = searchRect.height / 2
 +        searchView.layer?.borderWidth = .borderSize
 +        searchView.layer?.borderColor = theme.colors.border.cgColor
-@@ -1815,0 +1829,8 @@ class PeerListContainerView : Control {
+@@ -1815,0 +1811,8 @@ class PeerListContainerView : Control {
 +        if let sort = contactsSort {
-+            let leading: CGFloat = window?.styleMask.contains(.fullScreen) == true ? 10 : Window.controlsInset + 4
++            let leading: CGFloat = 10
 +            let available = max(0, size.width - leading - titleView.size.width - 56)
 +            let width = min(sort.intrinsicContentSize.width > 0 ? sort.intrinsicContentSize.width : max(44, sort.frame.width), available)
 +            sort.isHidden = width < 30
 +            transition.updateFrame(view: sort, frame: NSMakeRect(leading, floor((statusHeight - sort.frame.height) / 2), width, sort.frame.height))
 +            titleX = max(titleX, leading + (sort.isHidden ? 0 : width + 4))
 +        }
-@@ -2161 +2182 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -1827,0 +1831,4 @@ class PeerListContainerView : Control {
++            if usesWindowBar {
++                rect.origin = NSMakePoint(0, 5)
++                view.isHidden = storiesItem.progress == 0
++            }
+@@ -1831,12 +1838 @@ class PeerListContainerView : Control {
+-            transition.updateAlpha(view: view, alpha: progress)
+-        }
+-        
+-        if let foldersItem = foldersItem, let view = foldersView {
+-            let controlSize = NSMakeSize(size.width, foldersItem.height)
+-            
+-            let rect = CGRect(origin: NSMakePoint(0, navigationHeight - controlSize.height), size: controlSize)
+-                        
+-            transition.updateFrame(view: view, frame: rect)
+-            view.set(item: foldersItem, animated: transition.isAnimated)
+-            
+-            view.updateLayout(size: size, transition: transition)
++            transition.updateAlpha(view: view, alpha: usesWindowBar ? storiesItem.progress : progress)
+@@ -1843,0 +1840 @@ class PeerListContainerView : Control {
++
+@@ -1872 +1869 @@ class PeerListContainerView : Control {
+-        var offset: CGFloat = 50
++        var offset: CGFloat = usesWindowBar ? (state.splitState == .minimisize ? 0 : 10) : 50
+@@ -1883,3 +1880 @@ class PeerListContainerView : Control {
+-            if let foldersItem = self.foldersItem {
+-                offset += foldersItem.height
+-            }
++
+@@ -1893,0 +1889 @@ class PeerListContainerView : Control {
++        if usesWindowBar { return 10 }
+@@ -2161 +2157 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 -        return self.stateSignal.get() |> map { $0.filterData }
 +        return self.stateSignal.get() |> map { $0.filterData } |> distinctUntilChanged
-@@ -2641 +2662 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -2641 +2637 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 -                self?.showSearchController(animated: animated)
 +                if self?.stateValue.with({ $0.searchesSource }) != true { self?.showSearchController(animated: animated) }
-@@ -2704,0 +2726 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -2704,0 +2701 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 +                current.pgSpace = .all
-@@ -3036,0 +3059,4 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -3036,0 +3034,4 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 +                if !state.isContacts && state.filterData.filter == .allChats {
 +                    if mode == .plain && state.pgSpace == .all { searchController.sourceFolder = .all }
 +                    if mode == .folder(.archive) { searchController.sourceFolder = .archive }
 +                }
-@@ -3233,0 +3260,6 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -3233,0 +3235,6 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 +        case let .service(id):
 +            if let row = stateValue.with({ $0.pgData.rows.first(where: { $0.id == id }) }) {
 +                if close { genericView.searchView.cancel(true) }
 +                context.paigram.open(row)
 +            }
 +            return
-diff --git a/Telegram-Mac/RecentCallsViewController.swift b/Telegram-Mac/RecentCallsViewController.swift
-index 187fd13..eb4d98f 100644
---- a/Telegram-Mac/RecentCallsViewController.swift
-+++ b/Telegram-Mac/RecentCallsViewController.swift
-@@ -449,0 +450 @@ class LayoutRecentCallsViewController: EditableViewController<TableView> {
-+        genericView.contentInsets.bottom = TabBarController.bottomClearance
 diff --git a/Telegram-Mac/Release.xcconfig b/Telegram-Mac/Release.xcconfig
 index 53eafbb..d1e3153 100644
 --- a/Telegram-Mac/Release.xcconfig
@@ -938,7 +1213,7 @@ index 53eafbb..d1e3153 100644
 -SFEED_URL = https:$(SIMPLE_SLASH)/mac-updates.telegram.org/updates/versions.xml
 +SFEED_URL =
 diff --git a/Telegram-Mac/SearchController.swift b/Telegram-Mac/SearchController.swift
-index 87ea574..4883994 100644
+index 87ea574..0e98423 100644
 --- a/Telegram-Mac/SearchController.swift
 +++ b/Telegram-Mac/SearchController.swift
 @@ -162,0 +163 @@ enum ChatListSearchEntryStableId: Hashable {
@@ -964,29 +1239,35 @@ index 87ea574..4883994 100644
 +                conversation: row, showSource: true)
 @@ -810,0 +825 @@ class SearchController: GenericViewController<TableView>,TableViewDelegate {
 +    var sourceFolder: PGSpace?
-@@ -919,0 +935,3 @@ class SearchController: GenericViewController<TableView>,TableViewDelegate {
+@@ -919,0 +935,2 @@ class SearchController: GenericViewController<TableView>,TableViewDelegate {
 +        let folder = self.sourceFolder
 +        let sources: Signal<PGFolderData, NoError> = folder == nil ? .single(PGFolderData()) : context.paigram.folders.get()
-+        if folder != nil { genericView.contentInsets.bottom = TabBarController.bottomClearance }
-@@ -1284,2 +1302,2 @@ class SearchController: GenericViewController<TableView>,TableViewDelegate {
+@@ -1284,2 +1301,2 @@ class SearchController: GenericViewController<TableView>,TableViewDelegate {
 -                return combineLatest(queue: prepareQueue, foundLocalPeers, foundRemotePeers, foundRemoteMessages, isRevealed, globalStorySearchState, hashtagSearch, messagesSourceValue)
 -                    |> map { localPeers, remotePeers, remoteMessages, isRevealed, storySearchState, hashtagSearch, messagesSourceValue -> ([ChatListSearchEntry], Bool, SearchMessagesState?, SearchMessagesResult?) in
 +                return combineLatest(queue: prepareQueue, foundLocalPeers, foundRemotePeers, foundRemoteMessages, isRevealed, globalStorySearchState, hashtagSearch, combineLatest(messagesSourceValue, sources))
 +                    |> map { localPeers, remotePeers, remoteMessages, isRevealed, storySearchState, hashtagSearch, combinedSources -> ([ChatListSearchEntry], Bool, SearchMessagesState?, SearchMessagesResult?) in
-@@ -1286,0 +1305 @@ class SearchController: GenericViewController<TableView>,TableViewDelegate {
+@@ -1286,0 +1304 @@ class SearchController: GenericViewController<TableView>,TableViewDelegate {
 +                        let (messagesSourceValue, data) = combinedSources
-@@ -1295,0 +1315,6 @@ class SearchController: GenericViewController<TableView>,TableViewDelegate {
+@@ -1295,0 +1314,6 @@ class SearchController: GenericViewController<TableView>,TableViewDelegate {
 +                        if let folder, !query.isEmpty, globalTags.isEmpty, !query.hasPrefix("#"), !query.hasPrefix("$") {
 +                            let rows = data.visible(folder, query: query).sorted { $0.last > $1.last }
 +                            for (position, row) in rows.prefix(20).enumerated() {
 +                                entries.append(.service(row, position - 20))
 +                            }
 +                        }
-@@ -2047,0 +2073,4 @@ class SearchController: GenericViewController<TableView>,TableViewDelegate {
+@@ -2047,0 +2072,4 @@ class SearchController: GenericViewController<TableView>,TableViewDelegate {
 +        if let row = (item as? ChatListRowItem)?.conversation {
 +            if context.bindings.rootNavigation().modalAction == nil { open(.service(row.id), nil, true) }
 +            return
 +        }
+diff --git a/Telegram-Mac/SharedAccountContext.swift b/Telegram-Mac/SharedAccountContext.swift
+index b12ce59..4f17580 100644
+--- a/Telegram-Mac/SharedAccountContext.swift
++++ b/Telegram-Mac/SharedAccountContext.swift
+@@ -153 +153 @@ class SharedAccountContext {
+-            icon = NSImage(named: "StatusIcon")!
++            icon = paigramStatusIcon
 diff --git a/Telegram-Mac/System.swift b/Telegram-Mac/System.swift
 index 43b5f48..682e962 100644
 --- a/Telegram-Mac/System.swift
@@ -1139,6 +1420,21 @@ index ab01b74..ae81932 100644
 @@ -127 +127 @@ public func chatListFilterPreferences(engine: TelegramEngine) -> Signal<ChatList
 -        return ChatListFolders(list: $0, sidebar: $1.sidebar, showTags: $2)
 +        return ChatListFolders(list: $0, sidebar: $1.interacted && $1.sidebar, showTags: $2)
+diff --git a/packages/TGUIKit/Sources/MajorNavigationController.swift b/packages/TGUIKit/Sources/MajorNavigationController.swift
+index f75f143..00ae4f8 100644
+--- a/packages/TGUIKit/Sources/MajorNavigationController.swift
++++ b/packages/TGUIKit/Sources/MajorNavigationController.swift
+@@ -162,0 +163,4 @@ open class MajorNavigationController: NavigationViewController, SplitViewDelegat
++    open func isMajor(_ controller: ViewController) -> Bool {
++        controller.className == NSStringFromClass(majorClass)
++    }
++
+@@ -197 +201 @@ open class MajorNavigationController: NavigationViewController, SplitViewDelegat
+-                        let isMajorController = controller.className == NSStringFromClass(strongSelf.majorClass)
++                        let isMajorController = strongSelf.isMajor(controller)
+@@ -261 +265 @@ open class MajorNavigationController: NavigationViewController, SplitViewDelegat
+-            return current.className == NSStringFromClass(self.majorClass)
++            return self.isMajor(current)
 diff --git a/packages/TGUIKit/Sources/ScrollableSegmentView.swift b/packages/TGUIKit/Sources/ScrollableSegmentView.swift
 index 22b7c24..94d76a6 100644
 --- a/packages/TGUIKit/Sources/ScrollableSegmentView.swift
@@ -1182,85 +1478,12 @@ index 22b7c24..94d76a6 100644
 +            leading.setFrameOrigin(NSPoint(x: item.insets.left, y: floor(textView.frame.midY - leading.frame.height / 2)))
 +        }
 diff --git a/packages/TGUIKit/Sources/TabBarController.swift b/packages/TGUIKit/Sources/TabBarController.swift
-index 9b92374..7e97d96 100644
+index 9b92374..b6682e9 100644
 --- a/packages/TGUIKit/Sources/TabBarController.swift
 +++ b/packages/TGUIKit/Sources/TabBarController.swift
-@@ -11,0 +12,9 @@ import AppKit
-+private final class TabBarFade: NSView {
-+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-+    override func draw(_ dirtyRect: NSRect) {
-+        NSGradient(colors: [NSColor.black.withAlphaComponent(0.52),
-+                            NSColor.black.withAlphaComponent(0.24),
-+                            NSColor.black.withAlphaComponent(0)])?.draw(in: bounds, angle: 90)
-+    }
-+}
-+
-@@ -12,0 +22 @@ private class TabBarViewController : View {
-+    let fade = TabBarFade()
-@@ -13,0 +24,14 @@ private class TabBarViewController : View {
-+    let glass = NSVisualEffectView()
-+    private let selection = NSView()
-+    func highlight(_ index: Int, animated: Bool) {
-+        guard tabView.count > 0 else { return }
-+        let width = tabView.bounds.width / CGFloat(tabView.count)
-+        let rect = NSMakeRect(4 + width * CGFloat(index), 4, width, 40)
-+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-+            NSAnimationContext.runAnimationGroup { context in
-+                context.duration = 0.18
-+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-+                selection.animator().frame = rect
-+            }
-+        } else { selection.frame = rect }
-+    }
-@@ -18,0 +43,14 @@ private class TabBarViewController : View {
-+        if #available(macOS 10.14, *) { glass.material = .hudWindow }
-+        glass.blendingMode = .withinWindow
-+        glass.state = .active
-+        glass.wantsLayer = true
-+        glass.layer?.cornerRadius = 24
-+        glass.layer?.masksToBounds = true
-+        glass.layer?.borderWidth = 0.5
-+        glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
-+        selection.wantsLayer = true
-+        selection.layer?.cornerRadius = 20
-+        selection.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.13).cgColor
-+        glass.addSubview(selection)
-+        addSubview(fade)
-+        addSubview(glass)
-@@ -36,10 +74,8 @@ private class TabBarViewController : View {
--        for subview in subviews {
--            if let subview = subview as? TabBarView {
--                transition.updateFrame(view: subview, frame: NSMakeRect(0, frame.height - 50, frame.width, 50))
--            } else {
--                if tabView.isHidden {
--                    transition.updateFrame(view: subview, frame: bounds)
--                } else {
--                    transition.updateFrame(view: subview, frame: NSMakeRect(0, 0, frame.width, frame.height - tabView.frame.height))
--                }
--            }
-+        let width = min(290, max(8, frame.width - 32))
-+        let rect = NSMakeRect(floor((frame.width - width) / 2), frame.height - 62, width, 48)
-+        transition.updateFrame(view: fade, frame: NSMakeRect(0, frame.height - 98, frame.width, 98))
-+        transition.updateFrame(view: glass, frame: rect)
-+        transition.updateFrame(view: tabView, frame: rect.insetBy(dx: 4, dy: 4))
-+        highlight(tabView.selectedIndex, animated: false)
-+        for subview in subviews where subview !== glass && subview !== tabView && subview !== fade {
-+            transition.updateFrame(view: subview, frame: NSMakeRect(0, 0, frame.width, frame.height))
-@@ -57,0 +94 @@ public class TabBarController: ViewController, TabViewDelegate {
-+    public static let bottomClearance: CGFloat = 72
-@@ -101,0 +139 @@ public class TabBarController: ViewController, TabViewDelegate {
-+        genericView.highlight(index, animated: current != nil)
-@@ -109 +147 @@ public class TabBarController: ViewController, TabViewDelegate {
+@@ -109 +109 @@ public class TabBarController: ViewController, TabViewDelegate {
 -            item.controller._frameRect = NSMakeRect(0, 0, bounds.width, bounds.height - genericView.tabView.frame.height)
-+            item.controller._frameRect = NSMakeRect(0, 0, bounds.width, bounds.height)
-@@ -112 +150 @@ public class TabBarController: ViewController, TabViewDelegate {
--            view.addSubview(item.controller.view, positioned: .below, relativeTo: genericView.tabView)
-+            view.addSubview(item.controller.view, positioned: .below, relativeTo: genericView.fade)
-@@ -129 +167,3 @@ public class TabBarController: ViewController, TabViewDelegate {
--        current?.view.frame = hide ? bounds : NSMakeRect(0, 0, bounds.width, bounds.height - genericView.tabView.frame.height)
-+        genericView.glass.isHidden = hide
-+        genericView.fade.isHidden = hide
-+        current?.view.frame = bounds
++            item.controller._frameRect = genericView.tabView.isHidden ? bounds : NSMakeRect(0, 0, bounds.width, bounds.height - genericView.tabView.frame.height)
 diff --git a/packages/TGUIKit/Sources/TabBarView.swift b/packages/TGUIKit/Sources/TabBarView.swift
 index 6b79454..d65cb77 100644
 --- a/packages/TGUIKit/Sources/TabBarView.swift

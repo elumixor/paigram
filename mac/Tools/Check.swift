@@ -61,6 +61,8 @@ struct Check {
             throw PGFailure("The inbox did not refresh after switching spaces.")
         }
         try await checkFolders(service)
+        try await checkIdentities(service)
+        try await checkReplies(service, email)
         let generation = service.generation
         root.rootView = AnyView(PGSessionDetail(service: service, generation: generation, destination: .thread(email), palette: palette)
             .background(bg))
@@ -113,17 +115,90 @@ struct Check {
         print("Folder filtering, state restoration, warm refresh and swipe thresholds passed")
     }
 
+    @MainActor static func checkIdentities(_ service: PGService) async throws {
+        let agents = service.agents
+        let need = service.needs[0]
+        precondition(need.owner(in: agents)?.slug == "echo")
+        let nameOnly = try JSONDecoder().decode(PGNeed.self, from: Data(#"{"id":"2","from":"Echo","question":"?","kind":"question","options":[],"createdAt":0}"#.utf8))
+        precondition(nameOnly.owner(in: agents) == agents[0])
+        precondition(nameOnly.owner(in: agents + agents) == nil)
+        service.agents = []
+        let cold = service.folderData.visible(.requests)[0]
+        precondition(cold.destination.agentAvatar == nil)
+        service.agents = agents
+        let warm = service.folderData.visible(.requests)[0]
+        precondition(cold.id == warm.id && cold != warm && warm.destination.agentAvatar == "/avatars/echo.png")
+        let image = await service.portrait(for: warm.destination)
+        let same = await service.portrait(for: .agent(agents[0]))
+        precondition(image != nil && image === same)
+        print("Request portraits follow the owner across late loads and share the agent cache")
+    }
+
+    @MainActor static func checkReplies(_ service: PGService, _ email: PGInbox.Thread) async throws {
+        let signIn = PGReplySession()
+        let page = "<script>window.Clerk = { session: { getToken: async () => 'fixture-person' } }</script>"
+        for host in ["example.org", "pai.desk.atmagaming.com"] {
+            signIn.web.loadHTMLString(page, baseURL: URL(string: "https://" + host + "/link"))
+            for _ in 0..<120 where signIn.web.isLoading { try await Task.sleep(nanoseconds: 50_000_000) }
+            let token = await signIn.token()
+            guard token == (host == "example.org" ? nil : "fixture-person") else { throw PGFailure("Sign-in origin or token mismatch") }
+        }
+        let history: PGHistory = try await service.read("/phone/messages", ["t":email.key])
+        let target = history.messages[0]
+        precondition(email.displayTitle == "Mira" && email.title == "Design review")
+        precondition(email.replyTarget(in: history.messages)?.id == "3")
+        precondition(service.inboxes["datovka"]?.threads.first?.canReply == false)
+        precondition(service.inboxes["whatsapp"]?.threads.first?.replyTarget(in: history.messages) == nil)
+        let input = " Review this tomorrow? "
+        service.drafts[email.id] = input
+        var sent = 0
+        service.fixtureReply = { request in
+            sent += 1
+            precondition(request.httpMethod == "POST")
+            precondition(request.url?.absoluteString == "https://messages.desk.atmagaming.com/api/threads/email%3Am%2Bx%40example.org%2F42/reply")
+            precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-person")
+            let body = try JSONDecoder().decode([String:String].self, from: request.httpBody!)
+            precondition(body == ["via":"3", "text":"Review this tomorrow?"])
+            return (Data(#"{"ok":true,"state":"verified"}"#.utf8), 200)
+        }
+        let result = try await service.reply(email, to: target, input: input)
+        precondition(result == .verified && sent == 1 && service.drafts[email.id] == nil)
+        service.drafts[email.id] = input
+        service.fixtureReply = { _ in (Data(), 401) }
+        let expired = try await service.reply(email, to: target, input: input)
+        precondition(expired == .signIn && service.drafts[email.id] == input && service.signedIn)
+        service.fixtureReply = { _ in (Data(), 502) }
+        do {
+            _ = try await service.reply(email, to: target, input: input)
+            preconditionFailure("Accepted failed reply")
+        } catch is PGFailure {}
+        precondition(service.drafts[email.id] == input && service.replying.isEmpty)
+        service.fixtureReply = { _ in (Data(#"{"ok":true,"state":"unverified"}"#.utf8), 200) }
+        let uncertain = try await service.reply(email, to: target, input: input)
+        precondition(uncertain == .unverified && service.drafts[email.id] == input)
+        service.fixtureReply = { _ in (Data(), 403) }
+        let denied = try await service.reply(email, to: target, input: input)
+        precondition(denied == .signIn && service.drafts[email.id] == input)
+        service.drafts[email.id] = nil
+        service.fixtureReply = nil
+        print("Sign-in isolation, reply routing, receipts and draft recovery passed with fixtures")
+    }
+
     static func mock(_ path: String, _ query: [String: String]) throws -> Data {
         let channel = query["channel"] ?? "telegram"
         switch path {
         case "/agents":
-            return Data(#"[{"slug":"echo","name":"Echo","kind":"agent","status":"working","role":"Research"}]"#.utf8)
+            return Data(#"[{"slug":"echo","name":"Echo","kind":"agent","avatar":"/avatars/echo.png","status":"working","role":"Research"}]"#.utf8)
+        case "/avatars/echo.png":
+            return NSImage(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)!.tiffRepresentation!
         case "/needs":
-            return Data(#"[{"id":"1","from":"Echo","question":"Which time works?","kind":"question","options":["Monday"],"createdAt":1788000000000}]"#.utf8)
+            return Data(#"[{"id":"1","from":"Echo","agent":"echo","question":"Which time works?","kind":"question","options":["Monday"],"createdAt":1788000000000}]"#.utf8)
         case "/phone/messages" where query["t"] != nil:
             return Data(#"{"messages":[{"id":"3","channel":"email","subject":"Design review","fromName":"Mira","direction":"in","text":"Here is the complete message.","summary":"Meet at **10 am** to [review the design](https://example.org/).","at":1788000000000}]}"#.utf8)
         case "/phone/messages" where channel == "email" && query["box"] == "archived":
             return Data(#"{"channels":[],"threads":[{"key":"older","title":"Elena","channel":"email","preview":"Trip itinerary","unread":1,"last":1688000000000,"state":{"archived":true,"spam":false,"muted":false,"pinned":false}}]}"#.utf8)
+        case "/phone/messages" where channel == "email":
+            return Data(#"{"channels":[],"threads":[{"key":"email:m+x@example.org/42","title":"Design review","correspondent":"Mira","channel":"email","preview":"Design review tomorrow at 10","unread":2,"last":1788000000000}]}"#.utf8)
         case "/phone/messages":
             return Data(#"{"channels":[],"threads":[{"key":"1","title":"Mira","channel":"\#(channel)","preview":"Design review tomorrow at 10","unread":2,"last":1788000000000}]}"#.utf8)
         default: throw PGFailure("Unexpected API path.")
@@ -147,6 +222,12 @@ struct Check {
             }
         }
         let agents = service.agents
+        var portraits = 0
+        for row in data.visible(.requests) {
+            if await service.portrait(for: row.destination) != nil { portraits += 1 }
+        }
+        print(portraits, "request portraits loaded for", data.visible(.requests).count, "requests")
+        print(service.inboxes["email"]?.threads.filter { $0.correspondent != nil }.count ?? 0, "email correspondent fields")
         let sessions: PGSessions = try await service.read("/sessions", ["limit": "1"])
         let routines: [PGRoutine] = try await service.read("/routines")
         print(agents.count, "agents,", service.needs.count, "requests,", sessions.live.count, "live sessions,", routines.count, "routines")
