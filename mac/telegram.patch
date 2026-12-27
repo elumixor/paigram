@@ -1303,16 +1303,30 @@ index 279a7df..538c46c 100644
 -        return round(UserDefaults.standard.value(forKey: kLeftColumnWidth) as? CGFloat ?? 300)
 +        return round(UserDefaults.standard.value(forKey: kLeftColumnWidth) as? CGFloat ?? 330)
 diff --git a/Telegram-Mac/GlobalBadgeNode.swift b/Telegram-Mac/GlobalBadgeNode.swift
-index 230015d..6ad3907 100644
+index 230015d..dccf6cb 100644
 --- a/Telegram-Mac/GlobalBadgeNode.swift
 +++ b/Telegram-Mac/GlobalBadgeNode.swift
 @@ -85 +85 @@ class GlobalBadgeNode: Node {
 -    init(_ account: Account, sharedContext: SharedAccountContext, dockTile: Bool = false, collectAllAccounts: Bool = false, excludePeerId:PeerId? = nil, excludeGroupId: PeerGroupId? = nil, view: View? = nil, layoutChanged:(()->Void)? = nil, getColor: @escaping(Bool) -> NSColor = { _ in return theme.colors.redUI }, fontSize: CGFloat = .small, applyFilter: Bool = true, filter: ChatListFilter? = nil, removeWhenSidebar: Bool = false, sync: Bool = false) {
 +    init(_ account: Account, sharedContext: SharedAccountContext, dockTile: Bool = false, linkedFolders: Signal<PGFolderData, NoError>? = nil, collectAllAccounts: Bool = false, excludePeerId:PeerId? = nil, excludeGroupId: PeerGroupId? = nil, view: View? = nil, layoutChanged:(()->Void)? = nil, getColor: @escaping(Bool) -> NSColor = { _ in return theme.colors.redUI }, fontSize: CGFloat = .small, applyFilter: Bool = true, filter: ChatListFilter? = nil, removeWhenSidebar: Bool = false, sync: Bool = false) {
+@@ -94 +94 @@ class GlobalBadgeNode: Node {
+-            let dockText: String?
++            let dockCount: Int
+@@ -96,2 +96,2 @@ class GlobalBadgeNode: Node {
+-            init(dockText: String?, total: Int32) {
+-                self.dockText = dockText
++            init(dockCount: Int = 0, total: Int32) {
++                self.dockCount = dockCount
+@@ -136 +136 @@ class GlobalBadgeNode: Node {
+-                    return Result(dockText: nil, total: Int32(unread.count))
++                    return Result(total: Int32(unread.count))
+@@ -138 +138 @@ class GlobalBadgeNode: Node {
+-                    return Result(dockText: nil, total: 0)
++                    return Result(total: 0)
 @@ -142 +142 @@ class GlobalBadgeNode: Node {
 -            s = combineLatest(signal, account.postbox.unreadMessageCountsView(items: items), account.postbox.combinedView(keys: keys), appNotificationSettings(accountManager: sharedContext.accountManager), peerSignal) |> map { (counts, view, keysView, inAppSettings, peerSettings) in
 +            s = combineLatest(signal, account.postbox.unreadMessageCountsView(items: items), account.postbox.combinedView(keys: keys), appNotificationSettings(accountManager: sharedContext.accountManager), peerSignal, linkedFolders ?? .single(PGFolderData())) |> map { (counts, view, keysView, inAppSettings, peerSettings, folders) in
-@@ -147,6 +147,7 @@ class GlobalBadgeNode: Node {
+@@ -147,6 +147,6 @@ class GlobalBadgeNode: Node {
 -                    var dockText: String?
 -                    let totalValue = !inAppSettings.badgeEnabled  ? 0 : (collectAllAccounts && !inAppSettings.notifyAllAccounts ? 0 : max(0, counts.reduce(0, { $0 + $1.0 })))
 -                    if totalValue > 0 {
@@ -1323,10 +1337,50 @@ index 230015d..6ad3907 100644
 +                    let linked = inAppSettings.badgeEnabled ? folders.unreadTotal(
 +                        includeMuted: inAppSettings.totalUnreadCountDisplayStyle == .raw,
 +                        chats: inAppSettings.totalUnreadCountDisplayCategory == .chats) : 0
-+                    let dockCount = Int64(totalValue) + Int64(linked)
-+                    let dockText = dockCount > 0 ? String(dockCount) : nil
++                    let dockCount = Int(totalValue) + Int(linked)
 +
-@@ -255,0 +257,11 @@ func forceUpdateStatusBarIconByDockTile(sharedContext: SharedAccountContext) {
+@@ -176 +176 @@ class GlobalBadgeNode: Node {
+-                    return Result(dockText: dockText, total: excludeTotal)
++                    return Result(dockCount: dockCount, total: excludeTotal)
+@@ -178 +178 @@ class GlobalBadgeNode: Node {
+-                return Result(dockText: nil, total: 0)
++                return Result(total: 0)
+@@ -183 +183 @@ class GlobalBadgeNode: Node {
+-            return Result(dockText: $0.dockText, total: $1.sidebar && removeWhenSidebar ? 0 : $0.total)
++            return Result(dockCount: $0.dockCount, total: $1.sidebar && removeWhenSidebar ? 0 : $0.total)
+@@ -200 +200 @@ class GlobalBadgeNode: Node {
+-                    NSApplication.shared.dockTile.badgeLabel = result.dockText
++                    PGDockBadge.shared.update(result.dockCount)
+@@ -236,8 +236,4 @@ func forceUpdateStatusBarIconByDockTile(sharedContext: SharedAccountContext) {
+-    if let count = Int(NSApplication.shared.dockTile.badgeLabel ?? "0") {
+-        var color: NSColor = .black
+-        if #available(OSX 10.14, *) {
+-            if systemAppearance.name != .aqua {
+-                color = .white
+-            }
+-        }
+-        if #available(OSX 11.0, *) {
++    let count = PGDockBadge.shared.count
++    var color: NSColor = .black
++    if #available(OSX 10.14, *) {
++        if systemAppearance.name != .aqua {
+@@ -246,5 +242,8 @@ func forceUpdateStatusBarIconByDockTile(sharedContext: SharedAccountContext) {
+-        resourcesQueue.async {
+-            let icon = generateStatusBarIcon(count, color: color)
+-            Queue.mainQueue().async {
+-                 sharedContext.updateStatusBarImage(icon)
+-            }
++    }
++    if #available(OSX 11.0, *) {
++        color = .white
++    }
++    resourcesQueue.async {
++        let icon = generateStatusBarIcon(count, color: color)
++        Queue.mainQueue().async {
++             sharedContext.updateStatusBarImage(icon)
+@@ -252 +250,0 @@ func forceUpdateStatusBarIconByDockTile(sharedContext: SharedAccountContext) {
+-       
+@@ -255,0 +254,11 @@ func forceUpdateStatusBarIconByDockTile(sharedContext: SharedAccountContext) {
 +// The app icon's original vector mark, with macOS supplying the menu bar tint.
 +let paigramStatusIcon: NSImage = {
 +    guard let url = Bundle.main.url(forResource: "PaigramStatus", withExtension: "svg"),
@@ -1338,10 +1392,10 @@ index 230015d..6ad3907 100644
 +    return icon
 +}()
 +
-@@ -257 +269 @@ private func generateStatusBarIcon(_ unreadCount: Int, color: NSColor) -> NSImag
+@@ -257 +266 @@ private func generateStatusBarIcon(_ unreadCount: Int, color: NSColor) -> NSImag
 -    let icon = NSImage(named: "StatusIcon")!
 +    let icon = paigramStatusIcon
-@@ -298 +310 @@ private func generateStatusBarIcon(_ unreadCount: Int, color: NSColor) -> NSImag
+@@ -298 +307 @@ private func generateStatusBarIcon(_ unreadCount: Int, color: NSColor) -> NSImag
 -        ctx.draw(icon.precomposed(color), in: NSMakeRect((size.width - icon.size.width) / 2, 2, icon.size.width, icon.size.height))
 +        ctx.draw(icon.precomposed(color), in: NSMakeRect((size.width - icon.size.width) / 2, (size.height - icon.size.height) / 2, icon.size.width, icon.size.height))
 diff --git a/Telegram-Mac/LAnimationButton.swift b/Telegram-Mac/LAnimationButton.swift

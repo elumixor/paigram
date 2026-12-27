@@ -1,9 +1,53 @@
 import AppKit
 import Combine
 import SwiftUI
+import UserNotifications
 
 @main
 struct Check {
+    @MainActor static func checkDock(output: URL?) throws {
+        precondition(PGDockBadge.needsTile(.denied, .enabled))
+        precondition(PGDockBadge.needsTile(.notDetermined, .enabled))
+        precondition(!PGDockBadge.needsTile(.denied, .disabled))
+        precondition(!PGDockBadge.needsTile(.authorized, .enabled))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 128, height: 128),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let tile = window.dockTile
+        let path = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications/Paigram.app/Contents/Resources/Paigram.icns")
+        let icon = NSImage(contentsOf: path) ?? NSImage(named: NSImage.applicationIconName)!
+        for count in [1, 87, 181, 1000] {
+            PGDockBadge.apply(count: count, drawCount: true, tile: tile, icon: icon)
+            guard let view = tile.contentView, tile.badgeLabel == nil else { throw PGFailure("Missing custom Dock tile") }
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 256, bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            bitmap.size = NSSize(width: 128, height: 128)
+            view.frame = NSRect(origin: .zero, size: bitmap.size)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            view.draw(view.bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            if let output {
+                try bitmap.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("dock-\(count).png"))
+            }
+            var red = 0, white = 0
+            for y in 12..<68 {
+                for x in 188..<238 {
+                    let color = bitmap.colorAt(x: x, y: y)!
+                    if color.redComponent > 0.8 && color.greenComponent < 0.45 { red += 1 }
+                    if color.greenComponent > 0.95 && color.alphaComponent > 0.95 { white += 1 }
+                }
+            }
+            guard red > 900, white > 50 else { throw PGFailure("Unread count missing from rendered Dock tile") }
+        }
+        PGDockBadge.apply(count: 87, drawCount: false, tile: tile, icon: icon)
+        precondition(tile.contentView == nil && tile.badgeLabel == "87")
+        PGDockBadge.apply(count: 87, drawCount: true, tile: tile, icon: icon)
+        PGDockBadge.apply(count: 0, drawCount: true, tile: tile, icon: icon)
+        precondition(tile.contentView == nil && tile.badgeLabel == nil && !window.isVisible)
+        print("Dock badge rendering, authorization changes and clearing passed")
+    }
+
     @MainActor static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let sources = [PGSpace.telegram] + PGSpace.channels
@@ -33,6 +77,7 @@ struct Check {
         }
         let folder = CommandLine.arguments.dropFirst().first.map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let folder { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        try checkDock(output: folder)
         let bg = Color(red: 0.095, green: 0.14, blue: 0.19)
         let input = Color(red: 0.13, green: 0.19, blue: 0.25)
         let palette = PGPalette(background: bg, text: .white, secondary: .gray, line: .gray.opacity(0.25),

@@ -14,7 +14,7 @@ Use the profile photo at the top to open Settings. The magnifying glass after Co
 
 Click the emoji or sticker button in a native Telegram chat to keep Emoji, Stickers and GIFs open on the right. Click again to close. When the chat area is narrower than 730 points, the picker opens in a popover. The sidebar returns when there is room.
 
-The Dock badge combines Telegram’s count with unread messages and pending requests in the loaded inboxes. It follows Telegram’s badge settings for muted conversations and counting messages or chats. Linked spam and archived conversations stay out of the total. Changing the All Chats filters leaves the badge unchanged.
+The Dock badge combines Telegram’s count with unread messages and pending requests in the loaded inboxes. It follows Telegram’s badge settings for muted conversations and counting messages or chats. Linked spam and archived conversations stay out of the total. Changing the All Chats filters leaves the badge unchanged. If notification alerts are declined and badges remain enabled, Paigram draws the count on its own Dock tile. The tile returns to the regular icon at zero.
 
 Telegram uses its native account, folders and actions when authorized. Swipe a row partway to reveal actions. A deeper swipe invokes the outer action. Supported trackpads give feedback at both thresholds. Right-click a linked conversation to pin, mute, archive, mark read or move it to Spam. Archived and spam conversations leave the inbox. Open Archived Chats or Spam to restore them.
 

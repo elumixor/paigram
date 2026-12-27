@@ -1,7 +1,89 @@
 import AppKit
 import Combine
 import SwiftUI
+import UserNotifications
 import WebKit
+
+/// The menu bar and both sign-in paths share the same unread count. AppKit can
+/// retain badgeLabel even when notification authorization hides it in the Dock.
+final class PGDockBadge: NSObject {
+    static let shared = PGDockBadge()
+    private(set) var count = 0
+    private var drawCount = false
+    private var checking = false
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh),
+            name: NSApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    func update(_ count: Int) {
+        let changed = self.count != count
+        self.count = count
+        if changed || count == 0 { render() }
+        if changed { refresh() }
+    }
+
+    @objc private func refresh() {
+        guard count > 0, !checking else { return }
+        checking = true
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let custom = Self.needsTile(settings.authorizationStatus, settings.badgeSetting)
+            DispatchQueue.main.async {
+                self.checking = false
+                self.drawCount = custom
+                self.render()
+            }
+        }
+    }
+
+    static func needsTile(_ authorization: UNAuthorizationStatus, _ badges: UNNotificationSetting) -> Bool {
+        badges == .enabled && (authorization == .denied || authorization == .notDetermined)
+    }
+
+    private func render() {
+        Self.apply(count: count, drawCount: drawCount, tile: NSApp.dockTile, icon: NSApp.applicationIconImage)
+    }
+
+    static func apply(count: Int, drawCount: Bool, tile: NSDockTile, icon: NSImage?) {
+        if drawCount, count > 0, let icon {
+            tile.badgeLabel = nil
+            let view = (tile.contentView as? PGUnreadTile) ?? PGUnreadTile(frame: NSRect(origin: .zero, size: tile.size))
+            view.autoresizingMask = [.width, .height]
+            view.icon = icon
+            view.count = count
+            if tile.contentView !== view { tile.contentView = view }
+            view.needsDisplay = true
+        } else {
+            if tile.contentView is PGUnreadTile { tile.contentView = nil }
+            tile.badgeLabel = count > 0 ? String(count) : nil
+        }
+        tile.display()
+    }
+}
+
+private final class PGUnreadTile: NSView {
+    var icon: NSImage?
+    var count = 0
+
+    override func draw(_ dirtyRect: NSRect) {
+        icon?.draw(in: bounds)
+        let side = min(bounds.width, bounds.height)
+        let height = side * 0.30
+        let text = NSAttributedString(string: count > 999 ? "999+" : String(count), attributes: [
+            .foregroundColor: NSColor.white,
+            .font: NSFont.monospacedDigitSystemFont(ofSize: height * 0.65, weight: .medium)
+        ])
+        let size = text.size()
+        let width = max(height, size.width + height * 0.46)
+        let badge = NSRect(x: bounds.maxX - width - side * 0.02, y: bounds.maxY - height - side * 0.02,
+                           width: width, height: height)
+        NSColor.systemRed.setFill()
+        NSBezierPath(roundedRect: badge, xRadius: height / 2, yRadius: height / 2).fill()
+        text.draw(at: NSPoint(x: badge.midX - size.width / 2, y: badge.midY - size.height / 2))
+    }
+}
 
 /// Window controls, account switcher and navigation stay fixed while folders scroll.
 struct PGTopBarLayout {
@@ -1062,7 +1144,7 @@ struct PGWelcome: View {
 
     private func updateDock(_ count: Int32) {
         guard service.standalone else { return }
-        NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
+        PGDockBadge.shared.update(Int(count))
     }
 }
 
