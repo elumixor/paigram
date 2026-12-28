@@ -63,6 +63,10 @@ final class PGNavigation {
     }
 
     func show(_ destination: PGDestination) {
+        if case let .connection(space) = destination {
+            NSWorkspace.shared.open(space.accountsURL)
+            return
+        }
         guard let context else { return }
         let root = context.bindings.rootNavigation()
         let previous = root.controller as? PGDetailController
@@ -103,6 +107,20 @@ final class PGNavigation {
                 self?.service.configure { $0.toggleSource(folder) }
             }))
         }
+        if PGSpace.channels.contains(folder) {
+            entries.append(ContextMenuItem("Unread Only", handler: { [weak self] in
+                self?.service.configure { $0.toggleUnread(folder) }
+            }, state: prefs.filtersUnread(folder) ? .on : .off))
+            let read = ContextMenuItem("Mark All as Read", handler: { [weak self] in
+                self?.service.markAllRead(folder)
+            })
+            read.isEnabled = service.folderData.visible(folder).contains { $0.unread > 0 }
+            entries.append(read)
+            entries.append(ContextSeparatorItem())
+            entries.append(ContextMenuItem("Manage Accounts", handler: {
+                NSWorkspace.shared.open(folder.accountsURL)
+            }))
+        }
         entries.append(ContextMenuItem(service.signedIn ? "Pai Controls" : "Connect Pai", handler: { [weak self] in self?.show(.controls) }))
         if service.signedIn {
             entries.append(ContextMenuItem("Refresh", handler: { [weak self] in
@@ -115,6 +133,26 @@ final class PGNavigation {
 
 extension PGConversation {
     func avatarSignal(service: PGService, size: NSSize) -> Signal<(CGImage?, Bool), NoError> {
+        if case .connection = destination {
+            let icon = source.folderIcon(.white).precomposed()
+            let type = EmptyAvatartType.icon(colors: theme.colors.peerColors(5), icon: icon, iconSize: NSMakeSize(24, 24), cornerRadius: nil)
+            return generateEmptyPhoto(size, type: type, bubble: false) |> map { ($0, false) }
+        }
+        func render(_ image: NSImage?) -> CGImage? {
+            guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            return generateImage(size, contextGenerator: { size, ctx in
+                let rect = CGRect(origin: .zero, size: size)
+                ctx.clear(rect)
+                ctx.addEllipse(in: rect)
+                ctx.clip()
+                let side = min(cg.width, cg.height)
+                let crop = CGRect(x: (cg.width-side)/2, y: (cg.height-side)/2, width: side, height: side)
+                ctx.draw(cg.cropping(to: crop) ?? cg, in: rect)
+            })
+        }
+        if let avatar = render(service.cachedPortrait(for: destination)) {
+            return .single((avatar, false))
+        }
         let letters = destination.title.split(separator: " ").prefix(2).map { String($0.prefix(1)).uppercased() }
         let seed = id.utf8.reduce(0) { ($0 + Int($1)) % 7 }
         let fallback = generateEmptyPhoto(size, type: .peer(colors: theme.colors.peerColors(seed), letter: letters, font: .avatar(18), cornerRadius: nil), bubble: false)
@@ -122,16 +160,7 @@ extension PGConversation {
         let portrait = Signal<(CGImage?, Bool), NoError> { subscriber in
             let task = Task { @MainActor in
                 let image = await service.portrait(for: self.destination)
-                if !Task.isCancelled, let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                    let avatar = generateImage(size, contextGenerator: { size, ctx in
-                        let rect = CGRect(origin: .zero, size: size)
-                        ctx.clear(rect)
-                        ctx.addEllipse(in: rect)
-                        ctx.clip()
-                        let side = min(cg.width, cg.height)
-                        let crop = CGRect(x: (cg.width-side)/2, y: (cg.height-side)/2, width: side, height: side)
-                        ctx.draw(cg.cropping(to: crop) ?? cg, in: rect)
-                    })
+                if !Task.isCancelled, let avatar = render(image) {
                     subscriber.putNext((avatar, false))
                 }
                 subscriber.putCompletion()

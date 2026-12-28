@@ -304,7 +304,7 @@ index 2851ccd..0bd0753 100644
 +        set { backgroundView.isHidden = newValue }
 +    }
 diff --git a/Telegram-Mac/ChatController.swift b/Telegram-Mac/ChatController.swift
-index 89698e8..39a3472 100644
+index 89698e8..233e53f 100644
 --- a/Telegram-Mac/ChatController.swift
 +++ b/Telegram-Mac/ChatController.swift
 @@ -790 +790,5 @@ class ChatControllerView : View, ChatInputDelegate {
@@ -321,10 +321,26 @@ index 89698e8..39a3472 100644
 +    weak var chatTitle: ChatTitleBarView?
 +    private var wideHeader = false
 +
-@@ -1090 +1097 @@ class ChatControllerView : View, ChatInputDelegate {
+@@ -1072,15 +1078,0 @@ class ChatControllerView : View, ChatInputDelegate {
+-        var translate: ChatPresentationInterfaceState.TranslateState?
+-        if interfaceState.peer?.restrictionText(interfaceState.contentSettings) == nil, interfaceState.chatMode != .preview {
+-            if let translateState = interfaceState.translateState, translateState.canTranslate {
+-                if case .search = value {
+-                    translate = nil
+-                } else {
+-                    translate = translateState
+-                }
+-            } else {
+-                translate = nil
+-            }
+-        } else {
+-            translate = nil
+-        }
+-        
+@@ -1090 +1082 @@ class ChatControllerView : View, ChatInputDelegate {
 -        let state: ChatHeaderState = .init(main: value, voiceChat: voiceChat, translate: translate, botManager: interfaceState.chatMode == .preview ? nil : interfaceState.connectedBot, botAd: botAd.flatMap { .init(message: $0, chatInteraction: chatInteraction) })
-+        var state: ChatHeaderState = .init(main: value, voiceChat: voiceChat, translate: translate, botManager: interfaceState.chatMode == .preview ? nil : interfaceState.connectedBot, botAd: botAd.flatMap { .init(message: $0, chatInteraction: chatInteraction) })
-@@ -1091,0 +1099,7 @@ class ChatControllerView : View, ChatInputDelegate {
++        var state: ChatHeaderState = .init(main: value, voiceChat: voiceChat, botManager: interfaceState.chatMode == .preview ? nil : interfaceState.connectedBot, botAd: botAd.flatMap { .init(message: $0, chatInteraction: chatInteraction) })
+@@ -1091,0 +1084,7 @@ class ChatControllerView : View, ChatInputDelegate {
 +        wideHeader = frame.width >= PGChatSurfaces.inlinePinWidth
 +        if let title = chatTitle, wideHeader, case .pinned = value, interfaceState.monoforumState != .vertical {
 +            title.updatePin(state)
@@ -332,7 +348,7 @@ index 89698e8..39a3472 100644
 +        } else {
 +            chatTitle?.updatePin(nil)
 +        }
-@@ -2334,8 +2348,2 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
+@@ -2334,8 +2333,2 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
 -    func updateSidebar() {
 -        if FastSettings.sidebarShown && FastSettings.sidebarEnabled {
 -            (navigationController as? MajorNavigationController)?.genericView.setProportion(proportion: SplitProportion(min:380, max:730), state: .single)
@@ -343,7 +359,7 @@ index 89698e8..39a3472 100644
 -        }
 +    private func updateSidebar() {
 +        (navigationController as? MajorNavigationController)?.setSidebarEnabled(FastSettings.sidebarShown && FastSettings.sidebarEnabled)
-@@ -2343 +2351,10 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
+@@ -2343 +2336,10 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
 -    
 +
 +    override func viewDidChangedNavigationLayout(_ state: SplitViewState) {
@@ -355,9 +371,9 @@ index 89698e8..39a3472 100644
 +        })
 +    }
 +
-@@ -2543,0 +2561 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
+@@ -2543,0 +2546 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
 +        genericView.chatTitle = centerBarView as? ChatTitleBarView
-@@ -6521,3 +6539,5 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
+@@ -6521,3 +6524,5 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
 -            FastSettings.toggleSidebarShown(!FastSettings.sidebarShown)
 -            self?.updateSidebar()
 -            (self?.navigationController as? MajorNavigationController)?.genericView.update()
@@ -366,29 +382,33 @@ index 89698e8..39a3472 100644
 +            if !FastSettings.sidebarEnabled { FastSettings.toggleSidebar(true) }
 +            FastSettings.toggleSidebarShown(show)
 +            self.updateSidebar()
-@@ -8437,0 +8458,6 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
+@@ -8437,0 +8443,6 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
 +    override var barPresentation: ControlStyle {
 +        var style = super.barPresentation
 +        style.backgroundColor = .clear
 +        return style
 +    }
 +
-@@ -8447 +8473 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
+@@ -8447 +8458 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
 -        editButton?.style = navigationButtonStyle
 +        editButton?.style = barPresentation
-@@ -8463 +8489 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
+@@ -8463 +8474 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
 -        doneButton?.style = navigationButtonStyle
 +        doneButton?.style = barPresentation
-@@ -9072,0 +9099 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
+@@ -8526,0 +8538,3 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
++                    if let translation = ChatTranslateHeader.menuItem(for: chatInteraction) {
++                        items.append(translation)
++                    }
+@@ -9072,0 +9087 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
 +        (navigationController as? MajorNavigationController)?.remove(listener: WeakReference(value: self))
-@@ -9127 +9154,4 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
+@@ -9127 +9142,4 @@ class ChatController: EditableViewController<ChatControllerView>, Notifable, Tab
 -        chatInteraction.update(animated: false, {$0.withToggledSidebarEnabled(FastSettings.sidebarEnabled).withToggledSidebarShown(FastSettings.sidebarShown)})
 +        if let navigation = navigationController as? MajorNavigationController {
 +            navigation.add(listener: WeakReference(value: self))
 +            viewDidChangedNavigationLayout(navigation.genericView.state)
 +        }
 diff --git a/Telegram-Mac/ChatHeaderController.swift b/Telegram-Mac/ChatHeaderController.swift
-index de81b00..d15ea86 100644
+index de81b00..cf41779 100644
 --- a/Telegram-Mac/ChatHeaderController.swift
 +++ b/Telegram-Mac/ChatHeaderController.swift
 @@ -832,0 +833,8 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
@@ -416,6 +436,81 @@ index de81b00..d15ea86 100644
 +            availableWidth = max(1, availableWidth)
 @@ -1130,0 +1142 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
 +        guard !inline else { return }
+@@ -2411 +2423 @@ private final class ChatRestartTopic : Control, ChatHeaderProtocol {
+-private final class ChatTranslateHeader : Control, ChatHeaderProtocol {
++final class ChatTranslateHeader : Control, ChatHeaderProtocol {
+@@ -2464,3 +2476,15 @@ private final class ChatTranslateHeader : Control, ChatHeaderProtocol {
+-    private func makeContextMenu() -> ContextMenu? {
+-        guard let translate = self._state?.translate else {
+-            return nil
++    static func menuItem(for interaction: ChatInteraction) -> ContextMenuItem? {
++        guard interaction.presentation.peer?.restrictionText(interaction.presentation.contentSettings) == nil,
++              let state = interaction.presentation.translateState, state.canTranslate else { return nil }
++        let target = Translate.find(state.to).map { _NSLocalizedString("Translate.Language.\($0.language)") } ?? state.to
++        let title = state.translate ? strings().chatTranslateShowOriginal : strings().chatTranslateTo(target)
++        let toggle = ContextMenuItem(title, handler: { [weak interaction] in
++            interaction?.toggleTranslate()
++        }, itemImage: MenuAnimation.menu_translate.value)
++        if state.paywall { return toggle }
++
++        let item = ContextMenuItem(strings().translateTitle, itemImage: MenuAnimation.menu_translate.value)
++        let menu = ContextMenu()
++        menu.addItem(toggle)
++        for option in options(for: interaction, state: state) {
++            menu.addItem(option)
+@@ -2468 +2492,6 @@ private final class ChatTranslateHeader : Control, ChatHeaderProtocol {
+-        
++        item.submenu = menu
++        return item
++    }
++
++    private func makeContextMenu() -> ContextMenu? {
++        guard let state = _state?.translate else { return nil }
+@@ -2470 +2499,3 @@ private final class ChatTranslateHeader : Control, ChatHeaderProtocol {
+-        var items: [ContextMenuItem] = []
++        menu.items = Self.options(for: chatInteraction, state: state)
++        return menu
++    }
+@@ -2472,10 +2503,2 @@ private final class ChatTranslateHeader : Control, ChatHeaderProtocol {
+-        if translate.paywall {
+-            items.append(ContextMenuItem(strings().chatTranslateMenuHide, handler: { [weak self] in
+-                self?.chatInteraction.hideTranslation()
+-            }, itemImage: MenuAnimation.menu_clear_history.value))
+-            
+-            menu.items = items
+-            return menu
+-        }
+-        
+-        
++    private static func options(for interaction: ChatInteraction, state translate: ChatPresentationInterfaceState.TranslateState) -> [ContextMenuItem] {
++        var items: [ContextMenuItem] = []
+@@ -2506 +2529 @@ private final class ChatTranslateHeader : Control, ChatHeaderProtocol {
+-            submenu.addItem(ContextMenuItem(code.language, handler: { [weak self] in
++            submenu.addItem(ContextMenuItem(code.language, handler: { [weak interaction] in
+@@ -2508 +2531 @@ private final class ChatTranslateHeader : Control, ChatHeaderProtocol {
+-                    self?.chatInteraction.translateTo(first)
++                    interaction?.translateTo(first)
+@@ -2517,2 +2540,2 @@ private final class ChatTranslateHeader : Control, ChatHeaderProtocol {
+-            items.append(ContextMenuItem(strings().chatTranslateMenuDoNotTranslate(_NSLocalizedString("Translate.Language.\(language.language)")), handler: { [weak self] in
+-                self?.chatInteraction.doNotTranslate(from)
++            items.append(ContextMenuItem(strings().chatTranslateMenuDoNotTranslate(_NSLocalizedString("Translate.Language.\(language.language)")), handler: { [weak interaction] in
++                interaction?.doNotTranslate(from)
+@@ -2522,11 +2545 @@ private final class ChatTranslateHeader : Control, ChatHeaderProtocol {
+-        items.append(ContextSeparatorItem())
+-        items.append(ContextMenuItem(strings().chatTranslateMenuHide, handler: { [weak self] in
+-            self?.chatInteraction.hideTranslation()
+-        }, itemImage: MenuAnimation.menu_clear_history.value))
+-        
+-        
+-        //items.append(ContextMenuItem("Read about transl"))
+-        menu.items = items
+-        
+-        return menu
+-        
++        return items
+@@ -2534 +2547 @@ private final class ChatTranslateHeader : Control, ChatHeaderProtocol {
+-    
++
 diff --git a/Telegram-Mac/ChatInputActionsView.swift b/Telegram-Mac/ChatInputActionsView.swift
 index d29e0b6..7994caa 100644
 --- a/Telegram-Mac/ChatInputActionsView.swift
@@ -516,7 +611,7 @@ index 438a265..2f3cecf 100644
 -        var leftInset: CGFloat = attachView.frame.width
 +        var leftInset: CGFloat = attachView.frame.width + (floatingComposer ? 10 : 0)
 diff --git a/Telegram-Mac/ChatListController.swift b/Telegram-Mac/ChatListController.swift
-index de09577..1138bd0 100644
+index de09577..b24c3ff 100644
 --- a/Telegram-Mac/ChatListController.swift
 +++ b/Telegram-Mac/ChatListController.swift
 @@ -135,0 +136 @@ enum UIChatListEntryId : Hashable {
@@ -543,38 +638,36 @@ index de09577..1138bd0 100644
 +                return ChatListRowItem(initialSize, context: arguments.context, stableId: .service(row.id),
 +                    pinnedType: .none, groupId: .root, groupItems: [], messages: [], unreadCount: row.unread,
 +                    hideContent: compact, getHideProgress: arguments.getHideProgress, conversation: row, showSource: label)
-@@ -712,0 +730,28 @@ class ChatListController : PeersListController {
+@@ -712,0 +730 @@ class ChatListController : PeersListController {
 +    private let pgDisposable = MetaDisposable()
-+
-+    func selectPersonalFolder(_ filter: ChatListFilter) {
-+        if stateValue.with({ $0.filterData.filter.id }) == filter.id {
+@@ -714,2 +732,15 @@ class ChatListController : PeersListController {
+-    func updateFilter(_ f:(FilterData)->FilterData) {
+-        
++    func selectFolder(_ filter: ChatListFilter, space: PGSpace = .all) {
++        if stateValue.with({ $0.filterData.filter.id == filter.id && $0.pgSpace == space }) {
 +            genericView.searchView.change(state: .None, true)
 +            scrollup(force: true)
 +        } else {
-+            updateFilter { $0.withUpdatedFilter(filter) }
-+        }
-+    }
-+
-+    func selectSource(_ space: PGSpace) {
-+        removeRevealStateIfNeeded(nil)
-+        if stateValue.with({ $0.searchState }) == .Focus { genericView.searchView.change(state: .None, true) }
-+        updateState { state in
-+            var state = state
-+            let reload = state.pgSpace == .muted || space == .muted
-+            state.pgSpace = space
-+            if reload || state.filterData.filter != .allChats || !state.filterData.isTop {
-+                state.filterData = state.filterData.withUpdatedFilter(.allChats)
-+                    .withUpdatedRequest(.Initial(space == .muted ? 300 : 50, nil), removeAnimation: false).withUpdatedIsTop(true)
-+            }
-+            return state
++            updateFilter(space: space) { $0.withUpdatedFilter(filter) }
 +        }
 +        context.paigram.loadBox(space)
-+        genericView.tableView.scroll(to: .up(true))
 +    }
 +
-@@ -733,0 +779 @@ class ChatListController : PeersListController {
-+                previous.pgSpace = .all
-@@ -790,0 +837,12 @@ class ChatListController : PeersListController {
++    func updateFilter(_ f: (FilterData) -> FilterData) {
++        updateFilter(space: nil, f)
++    }
++
++    private func updateFilter(space: PGSpace?, _ f: (FilterData) -> FilterData) {
+@@ -732,2 +763,4 @@ class ChatListController : PeersListController {
+-            if previous.filterData.filter.id != current.filter.id {
+-                current = current.withUpdatedRequest(.Initial(max(Int(context.window.frame.height / 70) + 3, 12), nil), removeAnimation: false).withUpdatedIsTop(true)
++            if previous.filterData.filter.id != current.filter.id || (space != nil && previous.pgSpace != space) {
++                previous.pgSpace = space ?? .all
++                let count = previous.pgSpace == .muted ? 300 : 50
++                current = current.withUpdatedRequest(.Initial(count, nil), removeAnimation: false).withUpdatedIsTop(true)
+@@ -742 +774,0 @@ class ChatListController : PeersListController {
+-            self.genericView.tableView.scroll(to: .up(true))
+@@ -790,0 +823,11 @@ class ChatListController : PeersListController {
 +        let integratesSources = mode == .plain || mode == .folder(.archive)
 +        if groupId == .archive { context.paigram.loadBox(.archive) }
 +        if integratesSources {
@@ -586,11 +679,23 @@ index de09577..1138bd0 100644
 +                }
 +            }))
 +        }
-+        let previousSpace = Atomic<PGSpace?>(value: nil)
-@@ -1120,0 +1179,54 @@ class ChatListController : PeersListController {
+@@ -924 +967 @@ class ChatListController : PeersListController {
+-        let chatHistoryView: Signal<(ChatListViewUpdate, FilterData, Bool, ChatFolderUpdates?), NoError> = filterSignal |> mapToSignal { data in
++        let chatHistoryView: Signal<(ChatListViewUpdate, FilterData, ChatFolderUpdates?), NoError> = filterSignal |> mapToSignal { data in
+@@ -928 +971 @@ class ChatListController : PeersListController {
+-                return (view, data, false, updates)
++                return (view, data, updates)
+@@ -944 +987 @@ class ChatListController : PeersListController {
+-        let previousLayout: Atomic<SplitViewState> = Atomic(value: context.layout)
++        let previousLayout = Atomic(value: (context.layout, filterValue.filter.id, stateValue.with { $0.pgSpace }))
+@@ -983 +1026,3 @@ class ChatListController : PeersListController {
+-            let folderUpdates = value.3
++            // The folder selection can arrive before its chat list on the preparation queue.
++            guard filterData.filter.id == state.filterData.filter.id else { return .complete() }
++            let folderUpdates = value.2
+@@ -1120,0 +1166,54 @@ class ChatListController : PeersListController {
 +
 +            let folder = groupId == .archive ? PGSpace.archive : state.pgSpace
-+            let changedSpace = previousSpace.swap(folder) != folder
 +            if integratesSources && filterData.filter == .allChats {
 +                let data = state.pgData
 +                let prefs = data.preferences
@@ -624,6 +729,7 @@ index de09577..1138bd0 100644
 +                }
 +                if folder != .telegram {
 +                    var rows = data.visible(folder, query: query)
++                    if query.isEmpty, let row = data.connectionRow(folder) { rows.insert(row, at: 0) }
 +                    if !includeTelegram && (!data.signedIn || data.failures.contains(folder)) {
 +                        rows.insert(PGConversation(source: folder, destination: .controls, preview: data.signedIn ? "Could not load. Retry" : "Connect Pai to open this inbox", retry: data.signedIn), at: 0)
 +                    }
@@ -642,28 +748,39 @@ index de09577..1138bd0 100644
 +                    }
 +                }
 +            }
-@@ -1141,0 +1254 @@ class ChatListController : PeersListController {
-+            if changedSpace { scroll = .up(false); animated = false }
-@@ -1221,0 +1335 @@ class ChatListController : PeersListController {
+@@ -1125,5 +1223,0 @@ class ChatListController : PeersListController {
+-            if value.2 {
+-                animated = false
+-                scroll = .up(true)
+-            }
+-            
+@@ -1135,3 +1229,3 @@ class ChatListController : PeersListController {
+-            let layoutUpdated = previousLayout.swap(context.layout) != context.layout
+-                        
+-            if layoutUpdated {
++            // Reset the viewport with the incoming rows, never while the old list is visible.
++            let layout = (context.layout, filterData.filter.id, state.pgSpace)
++            if previousLayout.swap(layout) != layout {
+@@ -1221,0 +1316 @@ class ChatListController : PeersListController {
 +                if strongSelf.stateValue.with({ $0.searchesSource && $0.pgSpace != .muted }) { return }
-@@ -1307 +1421 @@ class ChatListController : PeersListController {
+@@ -1307 +1402 @@ class ChatListController : PeersListController {
 -                        current = current.withUpdatedFilter(nil)
 +                        current = current.withUpdatedFilter(.allChats)
-@@ -1774,3 +1888,2 @@ class ChatListController : PeersListController {
+@@ -1774,3 +1869,2 @@ class ChatListController : PeersListController {
 -                    let item = self.genericView.tableView.item(at: row) as! ChatListRowItem
 -                    guard !item.isAd else {return .failed}
 -                    self.removeRevealStateIfNeeded(item.peerId)
 +                    guard let item = self.genericView.tableView.item(at: row) as? ChatListRowItem, !item.isAd, item.conversation?.canOrganize != false else {return .failed}
 +                    self.removeRevealStateIfNeeded(item.entryId)
-@@ -1886 +1999 @@ class ChatListController : PeersListController {
+@@ -1886 +1980 @@ class ChatListController : PeersListController {
 -    private func removeRevealStateIfNeeded(_ ignoreId: PeerId?) {
 +    private func removeRevealStateIfNeeded(_ ignoreId: UIChatListEntryId?) {
-@@ -1888 +2001 @@ class ChatListController : PeersListController {
+@@ -1888 +1982 @@ class ChatListController : PeersListController {
 -            if let item = item as? ChatListRowItem, item.peerId != ignoreId {
 +            if let item = item as? ChatListRowItem, item.entryId != ignoreId {
-@@ -1971,0 +2085 @@ class ChatListController : PeersListController {
+@@ -1971,0 +2066 @@ class ChatListController : PeersListController {
 +        pgDisposable.dispose()
-@@ -2101,0 +2216,8 @@ class ChatListController : PeersListController {
+@@ -2101,0 +2197,8 @@ class ChatListController : PeersListController {
 +        if let row = (item as? ChatListRowItem)?.conversation {
 +            if navigation.modalAction == nil {
 +                if row.retry {
@@ -1491,7 +1608,7 @@ index 1dbd860..1c1a809 100644
 -    }
 +    var settingsIndex: Int { tabController.count - 1 }
 diff --git a/Telegram-Mac/PeersListController.swift b/Telegram-Mac/PeersListController.swift
-index af678e0..b2d4e85 100644
+index af678e0..0580e2f 100644
 --- a/Telegram-Mac/PeersListController.swift
 +++ b/Telegram-Mac/PeersListController.swift
 @@ -293,0 +294,6 @@ struct PeerListState : Equatable {
@@ -1514,34 +1631,39 @@ index af678e0..b2d4e85 100644
 +        guard let state else { return false }
 +        return !state.isContacts && state.mode == .plain && arguments?.context.paigram.topBar != nil
 +    }
-@@ -1166,2 +1171,12 @@ class PeerListContainerView : Control {
+@@ -1138,0 +1144,4 @@ class PeerListContainerView : Control {
++    private var showsForumHeader: Bool {
++        usesWindowBar && state?.splitState != .minimisize && state?.appear == .short
++    }
++
+@@ -1166,2 +1175,12 @@ class PeerListContainerView : Control {
 -        if !state.filterData.isEmpty && !state.filterData.sidebar, state.splitState != .minimisize, state.mode == .plain {
 -            self.foldersItem = .init(frame.size, context: arguments.context, tabs: state.filterData.tabs, selected: state.filterData.filter, counters: state.filterData.badges, action: arguments.setupFilter, openSettings: {
 +        if usesWindowBar, let bar = arguments.context.paigram.topBar {
 +            let item = ChatListRevealItem(frame.size, context: arguments.context, tabs: state.filterData.tabs, selected: state.filterData.filter, counters: state.filterData.badges, spaces: state.pgData, selectedSpace: state.pgSpace, selectSpace: { space in
 +                arguments.context.paigram.topBar?.selectChats()
-+                (arguments.getController() as? ChatListController)?.selectSource(space)
++                (arguments.getController() as? ChatListController)?.selectFolder(.allChats, space: space)
 +            }, action: { filter in
 +                arguments.context.paigram.topBar?.selectChats()
 +                if let list = arguments.getController() as? ChatListController {
-+                    list.selectPersonalFolder(filter)
++                    list.selectFolder(filter)
 +                } else {
 +                    arguments.setupFilter(filter)
 +                }
 +            }, openSettings: {
-@@ -1175,2 +1190 @@ class PeerListContainerView : Control {
+@@ -1175,2 +1194 @@ class PeerListContainerView : Control {
 -        } else {
 -            self.foldersItem = nil
 +            bar.update(item, animated: animated)
-@@ -1177,0 +1192 @@ class PeerListContainerView : Control {
-+        statusContainer.isHidden = usesWindowBar
-@@ -1180 +1195 @@ class PeerListContainerView : Control {
+@@ -1177,0 +1196 @@ class PeerListContainerView : Control {
++        statusContainer.isHidden = usesWindowBar && !showsForumHeader
+@@ -1180 +1199 @@ class PeerListContainerView : Control {
 -        let hasCompose = (state.isContacts || state.mode.isSavedMessages || state.mode == .plain || (state.mode.groupId == .archive && state.splitState != .minimisize))
 +        let hasCompose = !usesWindowBar && (state.isContacts || state.mode.isSavedMessages || state.mode == .plain || (state.mode.groupId == .archive && state.splitState != .minimisize))
-@@ -1250 +1265 @@ class PeerListContainerView : Control {
+@@ -1250 +1269 @@ class PeerListContainerView : Control {
 -        let hasControls = state.splitState != .minimisize && mode.isPlain && mode == .plain
 +        let hasControls = !usesWindowBar && state.splitState != .minimisize && mode.isPlain && mode == .plain
-@@ -1298,19 +1312,0 @@ class PeerListContainerView : Control {
+@@ -1298,19 +1316,0 @@ class PeerListContainerView : Control {
 -        if let item = self.foldersItem {
 -            let current: ChatListRevealView
 -            if let view = self.foldersView {
@@ -1561,12 +1683,12 @@ index af678e0..b2d4e85 100644
 -        }
 -        
 -       
-@@ -1729,0 +1726,4 @@ class PeerListContainerView : Control {
+@@ -1729,0 +1730,4 @@ class PeerListContainerView : Control {
 +        searchView.layer?.cornerRadius = searchRect.height / 2
 +        searchView.layer?.borderWidth = .borderSize
 +        searchView.layer?.borderColor = theme.colors.border.cgColor
-+        searchView.isHidden = usesWindowBar && state.searchState != .Focus
-@@ -1815,0 +1816,8 @@ class PeerListContainerView : Control {
++        searchView.isHidden = usesWindowBar && !showsForumHeader && state.searchState != .Focus
+@@ -1815,0 +1820,8 @@ class PeerListContainerView : Control {
 +        if let sort = contactsSort {
 +            let leading: CGFloat = 10
 +            let available = max(0, size.width - leading - titleView.size.width - 56)
@@ -1575,12 +1697,12 @@ index af678e0..b2d4e85 100644
 +            transition.updateFrame(view: sort, frame: NSMakeRect(leading, floor((statusHeight - sort.frame.height) / 2), width, sort.frame.height))
 +            titleX = max(titleX, leading + (sort.isHidden ? 0 : width + 4))
 +        }
-@@ -1827,0 +1836,4 @@ class PeerListContainerView : Control {
+@@ -1827,0 +1840,4 @@ class PeerListContainerView : Control {
 +            if usesWindowBar {
 +                rect.origin = NSMakePoint(0, 5)
 +                view.isHidden = storiesItem.progress == 0
 +            }
-@@ -1831,12 +1843 @@ class PeerListContainerView : Control {
+@@ -1831,12 +1847 @@ class PeerListContainerView : Control {
 -            transition.updateAlpha(view: view, alpha: progress)
 -        }
 -        
@@ -1594,40 +1716,41 @@ index af678e0..b2d4e85 100644
 -            
 -            view.updateLayout(size: size, transition: transition)
 +            transition.updateAlpha(view: view, alpha: usesWindowBar ? storiesItem.progress : progress)
-@@ -1843,0 +1845 @@ class PeerListContainerView : Control {
+@@ -1843,0 +1849 @@ class PeerListContainerView : Control {
 +
-@@ -1852,2 +1854,2 @@ class PeerListContainerView : Control {
+@@ -1852,2 +1858,2 @@ class PeerListContainerView : Control {
 -        if let delta = self.delta {
 -            progress = delta / (frame.width - 70)
 +        if let delta = self.delta, frame.width > 70 {
 +            progress = min(1, max(0, delta / (frame.width - 70)))
-@@ -1872 +1874,4 @@ class PeerListContainerView : Control {
+@@ -1872 +1878,5 @@ class PeerListContainerView : Control {
 -        var offset: CGFloat = 50
++        if showsForumHeader { return 90 }
 +        if usesWindowBar && state.searchState != .Focus {
 +            return state.splitState == .minimisize ? 0 : (storiesItem?.navigationHeight ?? 0)
 +        }
 +        var offset: CGFloat = usesWindowBar ? (state.splitState == .minimisize ? 0 : 10) : 50
-@@ -1883,3 +1888 @@ class PeerListContainerView : Control {
+@@ -1883,3 +1893 @@ class PeerListContainerView : Control {
 -            if let foldersItem = self.foldersItem {
 -                offset += foldersItem.height
 -            }
 +
-@@ -1893,0 +1897 @@ class PeerListContainerView : Control {
-+        if usesWindowBar { return 10 }
-@@ -2161 +2165 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -1893,0 +1902 @@ class PeerListContainerView : Control {
++        if usesWindowBar { return showsForumHeader ? 50 : 10 }
+@@ -2161 +2170 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 -        return self.stateSignal.get() |> map { $0.filterData }
 +        return self.stateSignal.get() |> map { $0.filterData } |> distinctUntilChanged
-@@ -2641 +2645 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -2641 +2650 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 -                self?.showSearchController(animated: animated)
 +                if self?.stateValue.with({ $0.searchesSource }) != true { self?.showSearchController(animated: animated) }
-@@ -2704,0 +2709 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -2704,0 +2714 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 +                current.pgSpace = .all
-@@ -3036,0 +3042,4 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -3036,0 +3047,4 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 +                if !state.isContacts && state.filterData.filter == .allChats {
 +                    if mode == .plain && state.pgSpace == .all { searchController.sourceFolder = .all }
 +                    if mode == .folder(.archive) { searchController.sourceFolder = .archive }
 +                }
-@@ -3163 +3172,7 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -3163 +3177,7 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 -        genericView.searchView.change(state: .Focus, animated)
 +        let search = genericView.searchView
 +        search.isHidden = false
@@ -1636,14 +1759,14 @@ index af678e0..b2d4e85 100644
 +        } else {
 +            search.change(state: .Focus, animated)
 +        }
-@@ -3233,0 +3249,6 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -3233,0 +3254,6 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 +        case let .service(id):
 +            if let row = stateValue.with({ $0.pgData.rows.first(where: { $0.id == id }) }) {
 +                if close { genericView.searchView.cancel(true) }
 +                context.paigram.open(row)
 +            }
 +            return
-@@ -3434,9 +3455,5 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -3434,9 +3460,5 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 -        switch style {
 -        case .pop:
 -            self.swipeState = nil
@@ -1658,10 +1781,12 @@ index af678e0..b2d4e85 100644
 +        self.appearMode.set(.normal)
 +        self.updateHighlight(context.globalLocationId?.peerId)
 +        genericView.backgroundView.change(opacity: 0, animated: style == .pop)
-@@ -3536 +3553 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -3513,0 +3536 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
++                    if !parentIsArchive, self?.context.paigram.topBar != nil { return 90 }
+@@ -3536 +3559 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 -        if let swipeState = swipeState {
 +        if let swipeState = swipeState, frame.width > 70 {
-@@ -3539 +3556 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
+@@ -3539 +3562 @@ class PeersListController: TelegramGenericViewController<PeerListContainerView>,
 -                return swipeState.delta / (frame.width - 70)
 +                return min(1, max(0, swipeState.delta / (frame.width - 70)))
 diff --git a/Telegram-Mac/QuickSwitcherModalController.swift b/Telegram-Mac/QuickSwitcherModalController.swift

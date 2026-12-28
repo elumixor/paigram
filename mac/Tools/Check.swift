@@ -191,13 +191,25 @@ struct Check {
         change(.spam)
         change(.archived)
         change(.muted)
-        service.markRead(email)
+        let otherUnread = service.folderData.count(.whatsapp)
+        service.configure { $0.toggleUnread(.email) }
+        precondition(included(.email) && !service.preferences.filtersUnread(.all))
+        service.markAllRead(.email)
+        precondition(!included(.email) && service.folderData.count(.whatsapp) == otherUnread)
         precondition(service.folderData.unreadTotal() == afterReading)
+        service.configure { $0.toggleUnread(.email) }
+        precondition(included(.email))
+        let legacy = Data(#"{"excluded":[],"flags":{},"hideMuted":false,"unreadOnly":true}"#.utf8)
+        let prior = try JSONDecoder().decode(PGPreferences.self, from: legacy)
+        precondition(prior.filtersUnread(.all) && !prior.filtersUnread(.email))
         service.configure { $0.unreadOnly = true }
         precondition(!included(.all) && included(.email))
         var fresh = email
         fresh.last += 1000
-        precondition(fresh.applying(service.preferences).unread > 0)
+        fresh.unread += 1
+        precondition(fresh.applying(service.preferences).unread == 1)
+        fresh.unread += 1
+        precondition(fresh.applying(service.preferences).unread == 2)
         await service.refreshFolders(initial: false)
         precondition(rows(.email).first?.state.pinned == true && rows(.email).first?.unread == 0)
         precondition(rows(.archive).contains { $0.id == "email:older" })

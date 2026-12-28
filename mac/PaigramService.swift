@@ -40,6 +40,10 @@ enum PGSpace: Int, CaseIterable, Identifiable, Codable {
         }
     }
 
+    var accountsURL: URL {
+        URL(string: "https://messages.desk.atmagaming.com/?accounts=" + channel)!
+    }
+
     static let channels: [Self] = [.email, .whatsapp, .viber, .linkedin, .datovka]
     static let sources: [Self] = [.telegram, .agents, .requests] + channels
     static let tabs: [Self] = sources + [.muted, .spam]
@@ -98,6 +102,7 @@ struct PGThreadState: Codable, Equatable {
 struct PGOverride: Codable, Equatable {
     var muted, archived, spam, pinned: Bool?
     var readThrough: Double?
+    var clearedUnread: Int?
     var unread: Bool?
 }
 
@@ -106,6 +111,19 @@ struct PGPreferences: Codable, Equatable {
     var flags = [String: PGOverride]()
     var hideMuted = false
     var unreadOnly = false
+    // Optional so existing saved preferences decode without a migration.
+    var unreadSources: Set<PGSpace>?
+
+    func filtersUnread(_ space: PGSpace) -> Bool {
+        space == .all ? unreadOnly : unreadSources?.contains(space) == true
+    }
+
+    mutating func toggleUnread(_ space: PGSpace) {
+        if space == .all { unreadOnly.toggle(); return }
+        var sources = unreadSources ?? []
+        if !sources.insert(space).inserted { sources.remove(space) }
+        unreadSources = sources
+    }
 
     mutating func toggleSource(_ source: PGSpace) {
         if !excluded.insert(source).inserted { excluded.remove(source) }
@@ -121,6 +139,7 @@ struct PGPreferences: Codable, Equatable {
         case .unread:
             value.unread = row.unread == 0
             value.readThrough = row.last
+            if case .thread(let thread) = row.destination { value.clearedUnread = thread.unread }
         }
         flags[row.id] = value
     }
@@ -135,7 +154,10 @@ struct PGConversation: Equatable, Identifiable {
     var state = PGThreadState()
     var retry = false
     var id: String { retry ? "retry:" + source.channel : destination.id }
-    var canOrganize: Bool { destination.id != "controls" && destination.id != "agent:*" }
+    var canOrganize: Bool {
+        if case .connection = destination { return false }
+        return destination.id != "controls" && destination.id != "agent:*"
+    }
     var timestamp: Int32 { Int32(clamping: Int64(last / 1000)) }
 
     var actions: [(PGFlag, String)] {
@@ -153,7 +175,14 @@ struct PGConversation: Equatable, Identifiable {
         copy.state.spam = flag.spam ?? state.spam
         copy.state.muted = flag.muted ?? state.muted
         copy.state.pinned = flag.pinned ?? state.pinned
-        if let through = flag.readThrough, last <= through { copy.unread = flag.unread == true ? max(1, unread) : 0 }
+        if let through = flag.readThrough {
+            if last <= through {
+                copy.unread = flag.unread == true ? max(1, unread) : 0
+            } else if unread > 0, let cleared = flag.clearedUnread {
+                // A provider can still include locally read messages in its total.
+                copy.unread = max(1, unread - cleared)
+            }
+        }
         return copy
     }
 }
@@ -164,9 +193,36 @@ struct PGFolderData: Equatable {
     var signedIn = false
     var loading = Set<PGSpace>()
     var failures = Set<PGSpace>()
+    var connections = [PGSpace: PGInbox.Channel]()
+
+    func connectionRow(_ space: PGSpace) -> PGConversation? {
+        guard signedIn, !failures.contains(space), let status = connections[space] else { return nil }
+        let preview: String
+        switch status.state {
+        case "needs_login" where space == .viber: preview = "Link your phone with a QR code"
+        case "needs_login": preview = "Sign in to load conversations"
+        case "error" where space != .datovka: preview = "Sync failed · Check connection"
+        case "connecting" where space != .datovka: preview = "Connecting…"
+        case "off" where space != .datovka: preview = "Not connected · Open account settings"
+        default:
+            if space == .datovka, let boxes = status.boxes, !boxes.isEmpty {
+                func label(_ id: String) -> String {
+                    switch boxes.first(where: { $0.id == id })?.state {
+                    case "connected": return "connected"
+                    case "connecting": return "checking"
+                    case "off": return "paused"
+                    default: return "check login"
+                    }
+                }
+                preview = "Personal " + label("fo") + " · Business " + label("osvc")
+            } else { return nil }
+        }
+        return PGConversation(source: space, destination: .connection(space), preview: preview)
+    }
 
     func visible(_ folder: PGSpace, query: String = "") -> [PGConversation] {
         rows.filter { row in
+            if preferences.filtersUnread(folder) && row.unread == 0 { return false }
             if !query.isEmpty && !(row.destination.title + " " + row.preview).localizedCaseInsensitiveContains(query) { return false }
             if folder == .spam { return row.state.spam }
             if row.state.spam { return false }
@@ -175,7 +231,7 @@ struct PGFolderData: Equatable {
             if folder == .muted { return row.state.muted }
             if folder == .all {
                 return !preferences.excluded.contains(row.source) && !(preferences.hideMuted && row.state.muted)
-                    && (!preferences.unreadOnly || row.unread > 0) && row.canOrganize
+                    && row.canOrganize
             }
             return row.source == folder
         }
@@ -199,7 +255,12 @@ struct PGFolderData: Equatable {
 }
 
 struct PGInbox: Decodable {
-    struct Channel: Decodable { let name, title: String }
+    struct Channel: Decodable, Equatable {
+        struct Box: Decodable, Equatable { let id, state: String }
+        let name, title: String
+        let state: String?
+        let boxes: [Box]?
+    }
     struct Avatar: Decodable, Equatable { let channel, account, peer: String }
     struct Thread: Decodable, Identifiable, Equatable {
         let key, title, preview, channel: String
@@ -332,6 +393,7 @@ struct PGRoutine: Decodable, Identifiable {
 }
 
 enum PGDestination: Identifiable, Equatable {
+    case connection(PGSpace)
     case thread(PGInbox.Thread), agent(PGAgent?), request(PGNeed, avatar: String?), controls
     var agentAvatar: String? {
         switch self {
@@ -345,6 +407,7 @@ enum PGDestination: Identifiable, Equatable {
         case .thread(let t): return t.id
         case .agent(let a): return "agent:" + (a?.slug ?? "*")
         case .request(let n, _): return "need:" + n.id
+        case .connection(let space): return "connection:" + space.channel
         case .controls: return "controls"
         }
     }
@@ -353,6 +416,7 @@ enum PGDestination: Identifiable, Equatable {
         case .thread(let t): return t.displayTitle
         case .agent(let a): return a?.name ?? "All agents"
         case .request(let n, _): return n.from
+        case .connection(let space): return space.title + " Accounts"
         case .controls: return "Pai controls"
         }
     }
@@ -361,6 +425,7 @@ enum PGDestination: Identifiable, Equatable {
         case .thread(let t): return PGService.channelTitle(t.channel)
         case .agent(let a): return a?.role ?? "Pai"
         case .request: return "Request"
+        case .connection: return "Accounts"
         case .controls: return "System"
         }
     }
@@ -721,6 +786,13 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
         if failed { failures.insert(folder) } else { failures.remove(folder) }
     }
 
+    func markAllRead(_ space: PGSpace) {
+        let unread = folderData.visible(space).filter { $0.canOrganize && $0.unread > 0 }
+        configure { prefs in
+            for row in unread { prefs.toggle(.unread, row: row) }
+        }
+    }
+
     func markRead(_ row: PGConversation) {
         guard row.unread > 0, row.source != .requests else { return }
         configure { $0.toggle(.unread, row: row) }
@@ -757,7 +829,11 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
                 }
             }
         }
-        return PGFolderData(rows: rows.map { $0.applying(preferences) }, preferences: preferences, signedIn: signedIn, loading: loading, failures: failures)
+        var connections = [PGSpace: PGInbox.Channel]()
+        for source in PGSpace.channels {
+            connections[source] = inboxes[source.channel]?.channels.first { $0.name == source.channel }
+        }
+        return PGFolderData(rows: rows.map { $0.applying(preferences) }, preferences: preferences, signedIn: signedIn, loading: loading, failures: failures, connections: connections)
     }
 
     @MainActor func refreshFolders(initial: Bool) async {
@@ -792,28 +868,33 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
         loading.remove(source)
     }
 
-    @MainActor func portrait(for destination: PGDestination) async -> NSImage? {
-        if case .thread(let thread) = destination { return await portrait(thread.avatar, agent: nil) }
-        return await portrait(nil, agent: destination.agentAvatar)
-    }
-
-    @MainActor private func portrait(_ avatar: PGInbox.Avatar?, agent: String?) async -> NSImage? {
+    private func portraitRequest(for destination: PGDestination) -> (key: NSString, path: String, query: [String: String])? {
         let key: String
         let path: String
         var query = [String:String]()
-        if let avatar {
+        if case .thread(let thread) = destination, let avatar = thread.avatar {
             key = [avatar.channel, avatar.account, avatar.peer].joined(separator: "\n")
             path = "/message-avatar"
             query = ["channel":avatar.channel,"account":avatar.account,"peer":avatar.peer]
-        } else if let agent, let url = URL(string: agent, relativeTo: URL(string: Self.origin))?.absoluteURL,
+        } else if let agent = destination.agentAvatar, let url = URL(string: agent, relativeTo: URL(string: Self.origin))?.absoluteURL,
                   url.host == "pai.desk.atmagaming.com", url.path.hasPrefix("/avatars/") {
             key = url.path
             path = url.path
         } else { return nil }
-        if let cached = portraits.object(forKey: key as NSString) { return cached }
+        return (key as NSString, path, query)
+    }
+
+    func cachedPortrait(for destination: PGDestination) -> NSImage? {
+        guard let request = portraitRequest(for: destination) else { return nil }
+        return portraits.object(forKey: request.key)
+    }
+
+    @MainActor func portrait(for destination: PGDestination) async -> NSImage? {
+        guard let (key, path, query) = portraitRequest(for: destination) else { return nil }
+        if let cached = portraits.object(forKey: key) { return cached }
         guard let data = try? await fetch(path, query: query), let image = NSImage(data: data) else { return nil }
         image.size = NSSize(width: 50, height: 50)
-        portraits.setObject(image, forKey: key as NSString)
+        portraits.setObject(image, forKey: key)
         return image
     }
 }

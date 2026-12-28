@@ -334,6 +334,7 @@ extension PGConversation {
         switch destination {
         case .agent(nil): return "person.3.fill"
         case .request: return "questionmark.bubble.fill"
+        case .connection: return "person.crop.circle.badge.checkmark"
         case .controls: return "slider.horizontal.3"
         default: return nil
         }
@@ -857,6 +858,7 @@ struct PGDetailView: View {
                 } + rows
                 service.logs[id] = combined
                 messages = renderLog(combined)
+            case .connection: return
             case .controls:
                 let status: PGPause = try await service.read("/pause")
                 paused = status.soft.paused
@@ -1160,6 +1162,7 @@ struct PGDetailView: View {
                         .frame(maxWidth: .infinity).background(palette.background)
                 }
                 switch destination {
+                case .connection(let space): Link("Manage Accounts", destination: space.accountsURL)
                 case .controls: controls
                 case .thread: conversation(false)
                 case .agent: conversation(true)
@@ -1231,6 +1234,13 @@ private struct PGLinkedFolders: View {
                             }.buttonStyle(.plain).foregroundColor(tab == space ? palette.accent : palette.secondary)
                             .accessibilityAddTraits(tab == space ? .isSelected : [])
                             .contextMenu {
+                                if PGSpace.channels.contains(tab) {
+                                    Toggle("Unread Only", isOn: Binding(get: { service.preferences.filtersUnread(tab) },
+                                        set: { _ in service.configure { $0.toggleUnread(tab) } }))
+                                    Button("Mark All as Read") { service.markAllRead(tab) }
+                                        .disabled(!data.visible(tab).contains { $0.unread > 0 })
+                                    Link("Manage Accounts", destination: tab.accountsURL)
+                                }
                                 if tab == .all {
                                     ForEach(PGSpace.sources) { source in
                                         Button { service.configure { $0.toggleSource(source) } } label: {
@@ -1312,7 +1322,11 @@ struct PGHome: View {
                             }.buttonStyle(.plain)
                         }
                     }
-                    if matches.isEmpty && list.isEmpty {
+                    if search.isEmpty, let connection = data.connectionRow(space) {
+                        PGRow(item: connection, service: service, palette: palette, selected: false) {
+                            NSWorkspace.shared.open(space.accountsURL)
+                        }
+                    } else if matches.isEmpty && list.isEmpty {
                         if data.loading.contains(space) || (space == .all && !data.loading.isEmpty) {
                             ProgressView().controlSize(.small).padding()
                         } else if data.failures.contains(space) {

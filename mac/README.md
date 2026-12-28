@@ -8,6 +8,12 @@ Use `mac/build.sh /path/to/TelegramSwift` from the Paigram repository. The build
 
 On first launch, sign in to Pai to open the Telegram inbox already linked to Messages. This path also includes email, WhatsApp, LinkedIn, Viber, Datovka, agents, requests and system controls. On a Mac already linked to Pai for development, you can explicitly select the existing account. Otherwise the system authentication session links this Mac and saves its device credential in Keychain.
 
+Right-click a linked inbox tab to choose Unread Only, Mark All as Read, or Manage Accounts. Mark All as Read updates the loaded conversations in Paigram on this Mac. It leaves the provider’s read state unchanged.
+
+Open Datovka Accounts to enable, pause, or retry each box separately. Enabled boxes sync every ten minutes. Signing in can deliver official messages and start deadlines. Open Viber Accounts to pair Viber Desktop with your phone using the QR code.
+
+Use the chat’s More menu to translate a conversation, change language, or show the original.
+
 Hover over an email and click the open envelope beside its bubble to read the original HTML or plain text. The reader keeps scripts off. Embedded images appear automatically. **Load Remote Images** contacts the sender’s servers for this message only. Press Escape to return to the conversation.
 
 Linked email, WhatsApp, LinkedIn, Viber and Telegram chats start with a new message. A new email goes only to the correspondent and takes its subject from the first line. To reply, double-click a message, right-click and choose **Reply**, or swipe left. Close the reply preview to keep the draft as a new message. Email replies use Reply All. LinkedIn and Viber deliver plain text without a provider quote. The paperclip attaches one file with a message in email, WhatsApp and linked Telegram. The Telegram media picker is available in native Telegram chats.
