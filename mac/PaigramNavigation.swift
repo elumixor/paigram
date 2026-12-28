@@ -142,8 +142,106 @@ extension PGConversation {
     }
 }
 
+struct PGWallpaper: NSViewRepresentable {
+    func makeNSView(context: Context) -> BackgroundView { BackgroundView(frame: .zero) }
+    func updateNSView(_ view: BackgroundView, context: Context) { view.backgroundMode = theme.backgroundMode }
+}
+
+/// Use the same stretchable masks, borders and theme gradients as ChatRowView.
+struct PGNativeBubble: NSViewRepresentable {
+    let incoming: Bool
+    let tail: Bool
+    final class Container: NSView {
+        let backdrop = ChatMessageBubbleBackdrop()
+        override func layout() {
+            super.layout()
+            backdrop.frame = bounds
+            backdrop.update(rect: bounds, within: bounds.size, transition: .immediate)
+        }
+    }
+
+    func makeNSView(context: Context) -> Container {
+        let view = Container(frame: .zero)
+        view.addSubview(view.backdrop)
+        return view
+    }
+
+    func updateNSView(_ view: Container, context: Context) {
+        let icons = theme.icons
+        if incoming {
+            view.backdrop.setType(image: tail ? icons.chatBubble_none_incoming_withInset : icons.chatBubble_both_incoming_withInset,
+                                  border: tail ? icons.chatBubbleBorder_none_incoming_withInset : icons.chatBubbleBorder_both_incoming_withInset,
+                                  background: icons.chatGradientBubble_incoming)
+        } else {
+            let border = tail ? icons.chatBubbleBorder_none_outgoing_withInset : icons.chatBubbleBorder_both_outgoing_withInset
+            view.backdrop.setType(image: tail ? icons.chatBubble_none_outgoing_withInset : icons.chatBubble_both_outgoing_withInset,
+                                  border: theme.colors.bubbleBackground_outgoing.count > 1 ? nil : border,
+                                  background: icons.chatGradientBubble_outgoing)
+        }
+        view.needsLayout = true
+    }
+}
+
+/// Register once per timeline with the same trackpad dispatcher as ChatController.
+struct PGReplySwipe: NSViewRepresentable {
+    let hovered: PGHistory.Message?
+    let reply: ((PGHistory.Message) -> Void)?
+    let begin: (PGHistory.Message) -> Void
+    let move: (CGFloat, Bool) -> Void
+
+    final class Registration: NSView {
+        var callbacks: PGReplySwipe?
+        private weak var scroll: NSScrollView?
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if let scroll { (window as? AppWindow)?.removeAllHandlers(for: scroll) }
+            super.viewWillMove(toWindow: newWindow)
+        }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window = window as? AppWindow, let scroll = enclosingScrollView else { return }
+            self.scroll = scroll
+            // Selectable SwiftUI text otherwise replaces the message menu with macOS editing commands.
+            window.set(mouseHandler: { [weak self, weak scroll] event in
+                guard let scroll, scroll.visibleRect.contains(scroll.convert(event.locationInWindow, from: nil)),
+                      let callbacks = self?.callbacks, let message = callbacks.hovered else { return .rejected }
+                let menu = ContextMenu()
+                if let reply = callbacks.reply {
+                    menu.addItem(ContextMenuItem(strings().messageContextReply1, handler: {
+                        reply(message)
+                    }, itemImage: MenuAnimation.menu_reply.value))
+                }
+                menu.addItem(ContextMenuItem(strings().chatContextCopyText, handler: {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(message.text, forType: .string)
+                }, itemImage: MenuAnimation.menu_copy.value))
+                AppMenu.show(menu: menu, event: event, for: scroll)
+                return .invoked
+            }, with: scroll, for: .rightMouseDown, priority: .high)
+            window.add(swipe: { [weak self] direction, active in
+                guard case let .right(state) = direction, let callbacks = self?.callbacks else { return .failed }
+                switch state {
+                case let .start(controller):
+                    guard callbacks.reply != nil, let hovered = callbacks.hovered else { return .failed }
+                    callbacks.begin(hovered)
+                    return .success(controller)
+                case let .swiping(delta, _):
+                    callbacks.move(delta, false)
+                case .success, .failed:
+                    let cancelled = !active || NSApp.currentEvent?.phase == .cancelled
+                    callbacks.move(cancelled ? 0 : state.delta, true)
+                }
+                return .nothing
+            }, with: scroll, identifier: "pg-reply-\(ObjectIdentifier(self))")
+        }
+    }
+
+    func makeNSView(context: Context) -> Registration { Registration(frame: .zero) }
+    func updateNSView(_ view: Registration, context: Context) { view.callbacks = self }
+}
+
 private func pgPalette() -> PGPalette {
     let c = theme.colors
+    func icon(_ image: CGImage) -> Image { Image(nsImage: NSImage(cgImage: image, size: image.backingSize)) }
     return PGPalette(background: Color(nsColor: c.background), text: Color(nsColor: c.text),
         secondary: Color(nsColor: c.grayText), line: Color(nsColor: c.border),
         input: Color(nsColor: c.grayBackground), accent: Color(nsColor: c.accent),
@@ -151,7 +249,12 @@ private func pgPalette() -> PGPalette {
         incoming: Color(nsColor: c.bubbleBackground_incoming),
         outgoing: Color(nsColor: c.bubbleBackground_outgoing.first ?? c.accent),
         inText: Color(nsColor: c.textBubble_incoming), outText: Color(nsColor: c.textBubble_outgoing),
-        inLink: Color(nsColor: c.linkBubble_incoming), outLink: Color(nsColor: c.linkBubble_outgoing), dark: c.isDark)
+        inLink: Color(nsColor: c.linkBubble_incoming), outLink: Color(nsColor: c.linkBubble_outgoing), dark: c.isDark,
+        fontSize: theme.fontSize, serviceFill: Color(nsColor: theme.chatServiceItemColor),
+        serviceText: Color(nsColor: theme.chatServiceItemTextColor),
+        inTime: Color(nsColor: theme.chat.grayText(true, true)), outTime: Color(nsColor: theme.chat.grayText(false, true)),
+        attachIcon: icon(theme.icons.chatAttach), sendIcon: icon(theme.icons.chatSendMessage),
+        replyIcon: icon(theme.icons.chat_action_reply_message), dismissIcon: icon(theme.icons.dismissAccessory))
 }
 
 class PGHostedController: TelegramViewController {
@@ -164,6 +267,8 @@ class PGHostedController: TelegramViewController {
         let hosting = NSHostingView(rootView: content())
         hosting.sizingOptions = []
         hosting.frame = genericView.bounds
+        // TGUIKit views disable AppKit autoresizing by default.
+        genericView.autoresizesSubviews = true
         hosting.autoresizingMask = [.width, .height]
         genericView.addSubview(hosting)
         self.host = hosting

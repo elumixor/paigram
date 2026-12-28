@@ -406,9 +406,12 @@ index de81b00..a3f4dea 100644
 @@ -1130,0 +1140 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
 +        guard !inline else { return }
 diff --git a/Telegram-Mac/ChatInputActionsView.swift b/Telegram-Mac/ChatInputActionsView.swift
-index d29e0b6..caa5a25 100644
+index d29e0b6..7994caa 100644
 --- a/Telegram-Mac/ChatInputActionsView.swift
 +++ b/Telegram-Mac/ChatInputActionsView.swift
+@@ -231 +231 @@ class ChatInputActionsView: View {
+-        entertaiments.setFrameSize(60, 40)
++        entertaiments.setFrameSize(PGChatSurfaces.button, PGChatSurfaces.button)
 @@ -234 +234,8 @@ class ChatInputActionsView: View {
 -    var entertaimentsPopover: ViewController {
 +    private weak var activePicker: ViewController?
@@ -448,6 +451,16 @@ index d29e0b6..caa5a25 100644
 +                    chatInteraction.toggleSidebar()
 +                } else {
 +                    strongSelf.showEntertainment()
+@@ -580,0 +587,3 @@ class ChatInputActionsView: View {
++    // Leave room between the picker hit area and the separate send/record circle.
++    private var pickerGap: CGFloat { PGChatSurfaces.button / 2 }
++
+@@ -585 +594 @@ class ChatInputActionsView: View {
+-        var size:NSSize = NSMakeSize(sendValue.frame.width + iconsInset + entertaiments.frame.width, frame.height)
++        var size:NSSize = NSMakeSize(sendValue.frame.width + iconsInset + pickerGap + entertaiments.frame.width, frame.height)
+@@ -628 +637 @@ class ChatInputActionsView: View {
+-        transition.updateFrame(view: entertaiments, frame: entertaiments.centerFrameY(x: sendValue.frame.minX - entertaiments.frame.width))
++        transition.updateFrame(view: entertaiments, frame: entertaiments.centerFrameY(x: sendValue.frame.minX - pickerGap - entertaiments.frame.width))
 diff --git a/Telegram-Mac/ChatInputView.swift b/Telegram-Mac/ChatInputView.swift
 index 438a265..2f3cecf 100644
 --- a/Telegram-Mac/ChatInputView.swift

@@ -155,12 +155,29 @@ final class PGChatSurfaces: NSView {
         }
     }
 
-    func composer(attachment: CGFloat, action: CGFloat, tint: NSColor) {
-        let diameter = min(40, max(0, bounds.height - 10))
-        let left = NSRect(x: attachment - diameter / 2, y: 5, width: diameter, height: diameter)
+    static let spacing: CGFloat = 8
+    static let button: CGFloat = 40
+    static let edge: CGFloat = 10
+
+    func composer(attachment: CGFloat?, action: CGFloat, tint: NSColor) {
+        let diameter = min(Self.button, max(0, bounds.height - 10))
+        let left = attachment.map { NSRect(x: $0 - diameter / 2, y: 5, width: diameter, height: diameter) } ?? .zero
         let right = NSRect(x: action - diameter / 2, y: 5, width: diameter, height: diameter)
-        let field = NSRect(x: left.maxX + 8, y: 5, width: max(0, right.minX - left.maxX - 16), height: max(0, bounds.height - 10))
+        let start = left.isEmpty ? Self.edge : left.maxX + Self.spacing
+        let field = NSRect(x: start, y: 5, width: max(0, right.minX - start - Self.spacing), height: max(0, bounds.height - 10))
         apply([left, field, right], tint: tint)
+    }
+
+    var linkedComposer: (attachment: Bool, tint: NSColor)? {
+        didSet { needsLayout = true }
+    }
+
+    override func layout() {
+        super.layout()
+        if let linkedComposer {
+            let center = Self.edge + Self.button / 2
+            composer(attachment: linkedComposer.attachment ? center : nil, action: bounds.width - center, tint: linkedComposer.tint)
+        }
     }
 
     static let inlinePinWidth: CGFloat = 630
@@ -240,6 +257,15 @@ struct PGPalette {
     let background, text, secondary, line, input, accent, selected, selectedText: Color
     let incoming, outgoing, inText, outText, inLink, outLink: Color
     let dark: Bool
+    var fontSize: CGFloat = 13
+    var serviceFill = Color.black.opacity(0.28)
+    var serviceText = Color.white
+    var inTime = Color.secondary
+    var outTime = Color.secondary
+    var attachIcon = Image(systemName: "paperclip")
+    var sendIcon = Image(systemName: "paperplane.fill")
+    var replyIcon = Image(systemName: "arrowshape.turn.up.left.fill")
+    var dismissIcon = Image(systemName: "xmark")
 }
 
 enum PGRich {
@@ -396,6 +422,7 @@ private struct PGChatBubble: View {
     let palette: PGPalette
     let width: CGFloat
     let agent: Bool
+    let tail: Bool
     let expanded: Bool
     let reply: (() -> Void)?
     let toggle: () -> Void
@@ -407,24 +434,26 @@ private struct PGChatBubble: View {
     private var outgoing: Bool { message.direction == "out" }
     private var accent: Color { outgoing ? palette.outLink : palette.inLink }
 
+    private var canExpand: Bool { summary != nil && !message.text.isEmpty }
+
     @ViewBuilder private var content: some View {
         let reading = expanded ? nil : summary
         let text = reading ?? message.text
         let excerpt = message.excerpt != nil && message.summary == nil && message.digest?.summary == nil
-        if let sender = message.fromName, !sender.isEmpty, !outgoing, agent || message.channel == "email" {
-            Text(verbatim: sender).font(.system(size: 13, weight: .semibold)).foregroundColor(accent)
+        if let sender = message.fromName, !sender.isEmpty, !outgoing, agent {
+            Text(verbatim: sender).font(.system(size: palette.fontSize, weight: .medium)).foregroundColor(accent)
         }
         if let subject = message.subject, !subject.isEmpty {
-            Text(verbatim: subject).font(.system(size: 15, weight: .semibold)).textSelection(.enabled)
+            Text(verbatim: subject).font(.system(size: palette.fontSize, weight: .semibold)).textSelection(.enabled)
         }
         if !text.isEmpty {
             Text(reading != nil && excerpt ? AttributedString(text) : PGRich.body(text))
-                .font(.system(size: 14)).lineSpacing(2).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                .font(.system(size: palette.fontSize)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
         if let reading {
             ForEach(Array((message.digest?.actions ?? []).enumerated()), id: \.offset) { _, action in
                 if let url = PGRich.safe(action.url), url.scheme == "https", !reading.contains(action.url) {
-                    Link(action.label, destination: url).font(.system(size: 13, weight: .medium))
+                    Link(action.label, destination: url).font(.system(size: palette.fontSize, weight: .medium))
                 }
             }
         }
@@ -437,32 +466,65 @@ private struct PGChatBubble: View {
                 Label(part.name ?? part.text ?? part.kind.capitalized, systemImage: "paperclip").font(.callout)
             }
         }
-        if summary != nil && !message.text.isEmpty {
-            Button(expanded ? (excerpt ? "Show excerpt" : "Show summary") : "Show full email", action: toggle)
-                .font(.system(size: 13, weight: .medium)).buttonStyle(.plain).foregroundColor(accent).padding(.vertical, 3)
+        if canExpand {
+            Button(action: toggle) {
+                HStack(spacing: 4) {
+                    Text(expanded ? (excerpt ? "Show excerpt" : "Show summary") : "Show full email")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .semibold))
+                }.padding(.vertical, 2).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundColor(accent).padding(.trailing, 56)
         }
+    }
+
+    private var bubble: some View {
+        VStack(alignment: .leading, spacing: 3) { content }
+            .font(.system(size: palette.fontSize))
+            .foregroundColor(outgoing ? palette.outText : palette.inText).tint(accent)
+            .padding(.trailing, canExpand ? 0 : 54)
+            .overlay(alignment: .bottomTrailing) {
+                Text(Date(timeIntervalSince1970: message.at / 1000), style: .time)
+                    .font(.system(size: 11)).foregroundColor(outgoing ? palette.outTime : palette.inTime)
+                    .fixedSize().padding(.bottom, canExpand ? 3 : 0)
+            }
+            .padding(.leading, outgoing ? 11 : 17).padding(.trailing, outgoing ? 17 : 11)
+            .padding(.vertical, 7).frame(minHeight: 36)
+            .background {
+                #if PAIGRAM_DEV
+                RoundedRectangle(cornerRadius: 18).fill(outgoing ? palette.outgoing : palette.incoming)
+                #else
+                PGNativeBubble(incoming: !outgoing, tail: tail).allowsHitTesting(false)
+                #endif
+            }
+            .contentShape(Rectangle())
     }
 
     var body: some View {
         HStack(spacing: 0) {
             if outgoing { Spacer(minLength: 0) }
-            VStack(alignment: .leading, spacing: 5) {
-                content
-                Text(Date(timeIntervalSince1970: message.at / 1000), style: .time)
-                    .font(.system(size: 11)).opacity(0.65).frame(minWidth: 42, alignment: .trailing)
-            }.foregroundColor(outgoing ? palette.outText : palette.inText).tint(accent)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(outgoing ? palette.outgoing : palette.incoming, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-            .frame(maxWidth: min(660, max(160, width - 72)), alignment: outgoing ? .trailing : .leading)
-            .contextMenu {
-                if let reply { Button("Reply", action: reply) }
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(message.text, forType: .string)
-                }
-            }
+            bubble.frame(maxWidth: min(610, max(160, width - 58)), alignment: outgoing ? .trailing : .leading)
             if !outgoing { Spacer(minLength: 0) }
-        }.padding(.horizontal, 15)
+        }.padding(.horizontal, 9)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { reply?() }
+    }
+}
+
+struct PGReplyGesture {
+    static let threshold: CGFloat = 100
+    var message: PGHistory.Message?
+    var offset: CGFloat = 0
+
+    mutating func move(_ distance: CGFloat, ended: Bool) -> PGHistory.Message? {
+        let triggered = distance > Self.threshold
+        if ended {
+            defer { self = PGReplyGesture() }
+            return triggered ? message : nil
+        }
+        if triggered && offset <= Self.threshold {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .drawCompleted)
+        }
+        offset = min(max(0, distance), 120)
+        return nil
     }
 }
 
@@ -473,29 +535,98 @@ private struct PGTimeline: View {
     let reply: ((PGHistory.Message) -> Void)?
     @State private var expanded = Set<String>()
     @State private var atEnd = true
+    @State private var hovered: PGHistory.Message?
+    @State private var swipe = PGReplyGesture()
+
+    private func move(_ distance: CGFloat, ended: Bool) {
+        if let selected = swipe.move(distance, ended: ended) {
+            // Finish laying out the row before the reply preview resizes the timeline.
+            DispatchQueue.main.async { reply?(selected) }
+        }
+    }
+
+    private func dateLabel(_ day: Date) -> String {
+        if Calendar.current.isDateInToday(day) {
+            #if PAIGRAM_DEV
+            return "Today"
+            #else
+            return strings().dateToday
+            #endif
+        }
+        let current = Calendar.current.isDate(day, equalTo: Date(), toGranularity: .year)
+        return day.formatted(Date.VerbatimFormatStyle(
+            format: current ? "\(day: .twoDigits) \(month: .wide)" : "\(day: .twoDigits) \(month: .wide) \(year: .defaultDigits)",
+            locale: .current, timeZone: .current, calendar: .current))
+    }
+
+    private func endsGroup(_ index: Int) -> Bool {
+        guard index + 1 < messages.count else { return true }
+        let current = messages[index], next = messages[index + 1]
+        return current.direction != next.direction || current.fromName != next.fromName || next.at - current.at > 600_000 ||
+            !Calendar.current.isDate(Date(timeIntervalSince1970: current.at / 1000), inSameDayAs: Date(timeIntervalSince1970: next.at / 1000))
+    }
+
+    private func row(_ message: PGHistory.Message, index: Int, width: CGFloat, reader: ScrollViewProxy) -> some View {
+        let offset = swipe.message?.id == message.id ? swipe.offset : 0
+        return PGChatBubble(message: message, palette: palette, width: width, agent: agent, tail: endsGroup(index),
+                            expanded: expanded.contains(message.id), reply: reply.map { callback in { callback(message) } }) {
+            if !expanded.insert(message.id).inserted { expanded.remove(message.id) }
+            DispatchQueue.main.async { reader.scrollTo(message.id, anchor: .top) }
+        }
+        .offset(x: -offset)
+        .overlay(alignment: .trailing) {
+            if offset > 0 {
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .foregroundColor(palette.serviceText).frame(width: 32, height: 32)
+                    .background(palette.serviceFill, in: Circle()).padding(.trailing, 12)
+                    .opacity(min(1, offset / PGReplyGesture.threshold)).allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: message.direction == "out" ? .leading : .trailing) {
+            if let reply, hovered?.id == message.id, swipe.message == nil {
+                Button { reply(message) } label: {
+                    Image(systemName: "arrowshape.turn.up.left.fill")
+                        .foregroundColor(palette.serviceText).frame(width: 28, height: 28)
+                        .background(palette.serviceFill, in: Circle())
+                }.buttonStyle(.plain).help("Reply").accessibilityLabel("Reply").padding(.horizontal, 12)
+            }
+        }
+        .onHover { inside in
+            if inside { hovered = message } else if hovered?.id == message.id { hovered = nil }
+        }
+        // A mouse drag can also select text. Leave the text under the cursor until release.
+        .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { drag in
+            let distance = -drag.translation.width
+            if distance > PGReplyGesture.threshold, distance > abs(drag.translation.height) { reply?(message) }
+        })
+    }
 
     var body: some View {
         GeometryReader { geo in
             ScrollViewReader { reader in
                 ScrollView {
-                    LazyVStack(spacing: 5) {
+                    LazyVStack(spacing: 4) {
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                             let day = Date(timeIntervalSince1970: message.at / 1000)
                             if index == 0 || !Calendar.current.isDate(day, inSameDayAs: Date(timeIntervalSince1970: messages[index-1].at / 1000)) {
-                                Text(day.formatted(.dateTime.month(.wide).day())).font(.system(size: 12, weight: .medium))
-                                    .foregroundColor(.white).padding(.horizontal, 10).padding(.vertical, 4)
-                                    .background(Color.black.opacity(0.28), in: Capsule()).padding(.vertical, 6)
+                                Text(dateLabel(day)).font(.system(size: palette.fontSize, weight: .medium))
+                                    .foregroundColor(palette.serviceText).padding(.horizontal, 8).padding(.vertical, 3)
+                                    .background(palette.serviceFill, in: Capsule()).padding(.vertical, 2)
                             }
-                            PGChatBubble(message: message, palette: palette, width: geo.size.width, agent: agent, expanded: expanded.contains(message.id),
-                                reply: reply.map { callback in { callback(message) } }) {
-                                if !expanded.insert(message.id).inserted { expanded.remove(message.id) }
-                                DispatchQueue.main.async { reader.scrollTo(message.id, anchor: .top) }
-                            }.id(message.id)
+                            row(message, index: index, width: geo.size.width, reader: reader).id(message.id)
                         }
                         Color.clear.frame(height: 1).id("end").onAppear { atEnd = true }.onDisappear { atEnd = false }
                     }.padding(.vertical, 10).frame(minHeight: geo.size.height, alignment: .bottom)
+                    #if !PAIGRAM_DEV
+                    .background(PGReplySwipe(hovered: hovered, reply: reply, begin: {
+                        swipe.message = $0
+                    }, move: move))
+                    #endif
                 }
                 .onAppear { DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) } }
+                .onChange(of: geo.size.height) { _ in
+                    if atEnd { reader.scrollTo("end", anchor: .bottom) }
+                }
                 .onChange(of: messages.last?.id) { _ in
                     if atEnd || messages.last?.direction == "out" {
                         withAnimation(.easeOut(duration: 0.18)) { reader.scrollTo("end", anchor: .bottom) }
@@ -506,29 +637,49 @@ private struct PGTimeline: View {
     }
 }
 
+private struct PGComposerBackground: NSViewRepresentable {
+    let attachment: Bool
+    let tint: Color
+    func makeNSView(context: Context) -> PGChatSurfaces { PGChatSurfaces(frame: .zero) }
+    func updateNSView(_ view: PGChatSurfaces, context: Context) {
+        view.linkedComposer = (attachment, NSColor(tint))
+    }
+}
+
 private struct PGComposer: View {
     @Binding var text: String
     let placeholder: String
     let palette: PGPalette
     let busy: Bool
+    var attach: (() -> Void)? = nil
+    var focus: FocusState<Bool>.Binding? = nil
     let send: () -> Void
+    @FocusState private var localFocus: Bool
+
     var body: some View {
-        HStack(alignment: .bottom, spacing: 10) {
+        let disabled = busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let side = PGChatSurfaces.button
+        HStack(alignment: .bottom, spacing: PGChatSurfaces.spacing) {
+            if let attach {
+                Button(action: attach) { palette.attachIcon.frame(width: side, height: side).contentShape(Circle()) }
+                    .foregroundColor(palette.secondary).help("Attach file").accessibilityLabel("Attach file")
+            }
             TextField(placeholder, text: $text, axis: .vertical)
-                .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...7)
-                .padding(.vertical, 6).onSubmit { if !busy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { send() } }
-            if busy { ProgressView().controlSize(.small).padding(6) }
-            else {
-                Button(action: send) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 25)).foregroundColor(palette.accent)
-                }.buttonStyle(.plain).help("Send").accessibilityLabel("Send")
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .textFieldStyle(.plain).font(.system(size: palette.fontSize)).lineLimit(1...7)
+                .focused(focus ?? $localFocus)
+                .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: side)
+                .onSubmit { if !disabled { send() } }
+            if busy {
+                ProgressView().controlSize(.small).frame(width: side, height: side)
+            } else {
+                Button(action: send) { palette.sendIcon.frame(width: side, height: side).contentShape(Circle()) }
+                    .foregroundColor(palette.accent).help("Send").accessibilityLabel("Send")
+                    .disabled(disabled).opacity(disabled ? 0.5 : 1)
             }
         }
-        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 5)
-        .background(palette.input.opacity(0.90), in: RoundedRectangle(cornerRadius: 20))
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-        .padding(.horizontal, 10).padding(.vertical, 6)
+        .buttonStyle(.plain)
+        .padding(.horizontal, PGChatSurfaces.edge).padding(.vertical, 5)
+        .background(PGComposerBackground(attachment: attach != nil, tint: palette.background))
     }
 }
 
@@ -555,6 +706,8 @@ struct PGDetailView: View {
     @State private var draft = ""
     @State private var sending = false
     @State private var authorizing = false
+    @FocusState private var composerFocused: Bool
+    @State private var attachment: URL?
     @State private var target: PGHistory.Message?
     @State private var command: PGCommand?
     @State private var refreshKey = 0
@@ -634,7 +787,7 @@ struct PGDetailView: View {
 
     private var replyAction: ((PGHistory.Message) -> Void)? {
         guard case .thread(let thread) = destination, thread.canReply, !service.replying.contains(thread.id) else { return nil }
-        return { selectReply($0) }
+        return { selectReply($0); composerFocused = true }
     }
 
     private func selectReply(_ message: PGHistory.Message?) {
@@ -642,24 +795,36 @@ struct PGDetailView: View {
         service.replyTargets[destination.id] = message
     }
 
-    private func sendReply(_ thread: PGInbox.Thread, to message: PGHistory.Message) {
+    private func chooseFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        attachment = url
+        service.attachments[destination.id] = url
+        composerFocused = true
+    }
+
+    private func sendMessage(_ thread: PGInbox.Thread) {
+        let message = target
+        let source = messages.last
+        let file = attachment
         let input = draft
         let generation = service.generation
         guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !service.replying.contains(thread.id) else { return }
-        selectReply(message)
         service.replyNotice[thread.id] = nil
         Task { @MainActor in
             do {
-                let result = try await service.reply(thread, to: message, input: input)
+                let result = try await service.send(thread, reply: message, source: source, attachment: file, input: input)
                 guard service.generation == generation else { return }
                 if result == .signIn {
                     if service.replySession == nil { service.replySession = PGReplySession() }
                     authorizing = true
                     return
                 }
-                if result == .verified, draft == input { draft = ""; selectReply(nil) }
-                service.replyNotice[thread.id] = result == .verified ? "Sent" : "Delivery unknown. Check the conversation before resending."
+                if result == .verified, draft == input { draft = ""; attachment = nil; selectReply(nil) }
+                service.replyNotice[thread.id] = result == .verified ? nil : "Delivery unknown. Check the conversation before resending."
                 refreshKey += 1
             } catch is CancellationError {
             } catch {
@@ -669,35 +834,53 @@ struct PGDetailView: View {
         }
     }
 
+    private func accessory(icon: Image, title: String, detail: String?, action: String, dismiss: @escaping () -> Void) -> some View {
+        HStack(spacing: PGChatSurfaces.spacing) {
+            icon.frame(width: 40).foregroundColor(palette.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: title).fontWeight(.medium).foregroundColor(palette.accent)
+                if let detail { Text(verbatim: detail) }
+            }.font(.system(size: palette.fontSize)).lineLimit(1)
+            Spacer(minLength: 0)
+            Button(action: dismiss) { palette.dismissIcon.frame(width: 40, height: 40).contentShape(Circle()) }
+                .buttonStyle(.plain).help(action).accessibilityLabel(action)
+        }.padding(.horizontal, 10).padding(.vertical, 2).background(palette.background)
+    }
+
     @ViewBuilder private func threadComposer(_ thread: PGInbox.Thread) -> some View {
         if thread.canReply {
-            let current = target ?? thread.replyTarget(in: messages)
             let busy = service.replying.contains(thread.id)
             VStack(spacing: 0) {
                 if let notice = service.replyNotice[thread.id] {
                     Button(notice) { service.replyNotice[thread.id] = nil }
-                        .buttonStyle(.plain).font(.callout).padding(.top, 8)
+                        .buttonStyle(.plain).font(.callout).padding(8).background(palette.background, in: Capsule())
                 }
-                if let current, thread.channel == "email" || target != nil {
-                    HStack {
-                        Image(systemName: "arrowshape.turn.up.left")
-                        Text(verbatim: current.subject?.isEmpty == false ? current.subject! : PGRich.preview(current.text))
-                            .lineLimit(1)
-                        Spacer()
-                        if target != nil {
-                            Button { selectReply(nil) } label: { Image(systemName: "xmark.circle.fill") }
-                                .buttonStyle(.plain).help("Reply to latest message").disabled(busy)
-                        }
-                    }.font(.callout).foregroundColor(palette.secondary).padding(.horizontal, 15).padding(.top, 8)
+                if let target {
+                    let sender = target.direction == "out" ? "You" : target.fromName ?? thread.displayTitle
+                    let preview = [target.subject, PGRich.preview(target.text), target.parts?.first?.name]
+                        .compactMap { $0 }.first { !$0.isEmpty } ?? "Message"
+                    accessory(icon: palette.replyIcon, title: sender, detail: preview, action: "Cancel reply") {
+                        selectReply(nil)
+                        composerFocused = true
+                    }
                 }
-                PGComposer(text: $draft, placeholder: "Reply to " + thread.displayTitle, palette: palette, busy: busy) {
-                    if let current { sendReply(thread, to: current) }
-                }.disabled(current == nil || busy)
-            }.background(palette.background)
+                if let attachment {
+                    accessory(icon: palette.attachIcon, title: attachment.lastPathComponent, detail: nil, action: "Remove attachment") {
+                        self.attachment = nil
+                        service.attachments[thread.id] = nil
+                    }
+                }
+                PGComposer(text: $draft, placeholder: "Write a message…", palette: palette, busy: busy,
+                           attach: thread.canAttach ? chooseFile : nil, focus: $composerFocused) {
+                    sendMessage(thread)
+                }
+            }
+            .disabled(busy || (target == nil && messages.isEmpty))
             .onChange(of: busy) { active in
                 // A new detail view may have opened while the original view was awaiting its receipt.
                 if !active {
                     draft = service.drafts[thread.id] ?? ""
+                    attachment = service.attachments[thread.id]
                     target = service.replyTargets[thread.id]
                 }
             }
@@ -707,7 +890,7 @@ struct PGDetailView: View {
                         HStack {
                             Button("Cancel") { authorizing = false }.keyboardShortcut(.cancelAction)
                             Spacer()
-                            Text("Sign in to send replies").font(.headline)
+                            Text("Sign in to send messages").font(.headline)
                             Spacer()
                             Button("Reload") { session.load() }
                         }.padding()
@@ -891,14 +1074,12 @@ struct PGDetailView: View {
         } message: { action in Text(verbatim: action.detail) }
         .onAppear {
             draft = service.drafts[destination.id] ?? ""
+            attachment = service.attachments[destination.id]
             target = service.replyTargets[destination.id]
             messages = service.history[destination.id] ?? renderLog(service.logs[destination.id] ?? [])
         }
         .onChange(of: draft) { value in
             service.drafts[destination.id] = value
-            if !value.isEmpty, target == nil, case .thread(let thread) = destination {
-                selectReply(thread.replyTarget(in: messages))
-            }
         }
         .task(id: String(service.signedIn) + String(refreshKey)) {
             while service.signedIn && !Task.isCancelled {
@@ -1107,6 +1288,9 @@ struct PGWelcome: View {
                                 }.frame(height: 50)
                                 Divider()
                                 PGDetailView(service: service, destination: detail, palette: palette).id(detail.id)
+                                    #if !PAIGRAM_DEV
+                                    .background(PGWallpaper().allowsHitTesting(false))
+                                    #endif
                             }
                         } else if !narrow {
                             Text("Select a chat to start messaging").foregroundColor(palette.secondary)

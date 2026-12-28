@@ -141,6 +141,11 @@ struct Check {
             .background(bg))
         try await render("summary")
         guard service.history[email.id]?.first?.summary != nil else { throw PGFailure("Summary missing.") }
+        service.drafts[email.id] = String(repeating: "A longer draft that wraps. ", count: 6)
+        service.replyTargets[email.id] = service.history[email.id]?.first
+        root.rootView = AnyView(PGSessionDetail(service: service, generation: generation, destination: .thread(email), palette: palette)
+            .background(bg).frame(width: 350, height: 480).id("narrow"))
+        try await render("reply-narrow")
         root.rootView = AnyView(PGWelcome(service: PGService(preview: false), palette: palette, nativeTelegram: {}))
         try await render("welcome")
     }
@@ -229,11 +234,40 @@ struct Check {
         let history: PGHistory = try await service.read("/phone/messages", ["t":email.key])
         let target = history.messages[0]
         precondition(email.displayTitle == "Mira" && email.title == "Design review")
-        precondition(email.replyTarget(in: history.messages)?.id == "3")
         precondition(service.inboxes["datovka"]?.threads.first?.canReply == false)
-        precondition(service.inboxes["whatsapp"]?.threads.first?.replyTarget(in: history.messages) == nil)
+        let whatsapp = service.inboxes["whatsapp"]!.threads.first!
+        precondition((try? whatsapp.sendRequest(reply: target, source: nil, text: "hello", attachment: nil, session: "test")) == nil)
+        let chat = try JSONDecoder().decode(PGHistory.Message.self, from: Data(#"{"id":"wa-42","channel":"whatsapp","direction":"in","text":"Are we meeting at ten?","at":1788000000000}"#.utf8))
+        for isReply in [false, true] {
+            let request = try whatsapp.sendRequest(reply: isReply ? chat : nil, source: chat, text: "Yes", attachment: nil, session: "test")
+            let body = try JSONDecoder().decode([String:String].self, from: request.httpBody!)
+            precondition(request.url?.lastPathComponent == (isReply ? "reply" : "send"))
+            precondition(body == (isReply ? ["via": chat.id, "text": "Yes"] : ["channel": "whatsapp", "source": chat.id, "text": "Yes"]))
+        }
+        var gesture = PGReplyGesture()
+        gesture.message = target
+        precondition(gesture.move(101, ended: true)?.id == target.id)
+        gesture.message = target
+        precondition(gesture.move(90, ended: true) == nil && gesture.message == nil)
         let input = " Review this tomorrow? "
         service.drafts[email.id] = input
+        service.fixtureReply = { request in
+            precondition(request.url?.absoluteString == "https://messages.desk.atmagaming.com/api/threads/email%3Am%2Bx%40example.org%2F42/send")
+            let body = try JSONDecoder().decode([String:String].self, from: request.httpBody!)
+            precondition(body == ["channel":"email", "source":"3", "text":"Review this tomorrow?"])
+            return (Data(#"{"ok":true,"state":"verified"}"#.utf8), 200)
+        }
+        let fresh = try await service.send(email, reply: nil, source: target, input: input)
+        precondition(fresh == .verified && service.drafts[email.id] == nil && service.replyTargets[email.id] == nil)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data("test".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let fileRequest = try email.sendRequest(reply: nil, source: target, text: input, attachment: file, session: "test")
+        let json = try JSONSerialization.jsonObject(with: fileRequest.httpBody!) as! [String:Any]
+        let files = json["files"] as! [[String:String]]
+        precondition(files.first?["b64"] == "dGVzdA==" && files.first?["name"] == file.lastPathComponent)
+        service.drafts[email.id] = input
+        service.replyTargets[email.id] = target
         var sent = 0
         service.fixtureReply = { request in
             sent += 1
@@ -244,23 +278,23 @@ struct Check {
             precondition(body == ["via":"3", "text":"Review this tomorrow?"])
             return (Data(#"{"ok":true,"state":"verified"}"#.utf8), 200)
         }
-        let result = try await service.reply(email, to: target, input: input)
-        precondition(result == .verified && sent == 1 && service.drafts[email.id] == nil)
+        let result = try await service.send(email, reply: target, input: input)
+        precondition(result == .verified && sent == 1 && service.drafts[email.id] == nil && service.replyTargets[email.id] == nil)
         service.drafts[email.id] = input
         service.fixtureReply = { _ in (Data(), 401) }
-        let expired = try await service.reply(email, to: target, input: input)
+        let expired = try await service.send(email, reply: target, input: input)
         precondition(expired == .signIn && service.drafts[email.id] == input && service.signedIn)
         service.fixtureReply = { _ in (Data(), 502) }
         do {
-            _ = try await service.reply(email, to: target, input: input)
+            _ = try await service.send(email, reply: target, input: input)
             preconditionFailure("Accepted failed reply")
         } catch is PGFailure {}
         precondition(service.drafts[email.id] == input && service.replying.isEmpty)
         service.fixtureReply = { _ in (Data(#"{"ok":true,"state":"unverified"}"#.utf8), 200) }
-        let uncertain = try await service.reply(email, to: target, input: input)
+        let uncertain = try await service.send(email, reply: target, input: input)
         precondition(uncertain == .unverified && service.drafts[email.id] == input)
         service.fixtureReply = { _ in (Data(), 403) }
-        let denied = try await service.reply(email, to: target, input: input)
+        let denied = try await service.send(email, reply: target, input: input)
         precondition(denied == .signIn && service.drafts[email.id] == input)
         service.drafts[email.id] = nil
         service.fixtureReply = nil

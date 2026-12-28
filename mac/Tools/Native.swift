@@ -200,6 +200,21 @@ struct NativeCheck {
                 }
             }
         }
+        for w in [300, 385, 853] {
+            for attachment in [true, false] {
+                composer.frame = NSRect(x: 350, y: 260, width: w, height: 106)
+                composer.linkedComposer = (attachment, .darkGray)
+                composer.layoutSubtreeIfNeeded()
+                let frames = composer.subviews.filter { !$0.isHidden }.map(\.frame)
+                precondition(frames.count == (attachment ? 3 : 2))
+                precondition(frames.first?.minX == 10 && frames.last?.maxX == CGFloat(w - 10))
+                precondition(frames[frames.count - 2].height == 96 && frames.last?.height == 40)
+                precondition(zip(frames, frames.dropFirst()).allSatisfy { $0.maxX + PGChatSurfaces.spacing == $1.minX })
+            }
+        }
+        composer.linkedComposer = nil
+        composer.frame = NSRect(x: 350, y: 260, width: max(380, width - 350), height: 50)
+        composer.composer(attachment: 30, action: composer.bounds.width - 32, tint: .darkGray)
         if width >= 730 {
             content.addSubview(header)
             content.addSubview(composer)

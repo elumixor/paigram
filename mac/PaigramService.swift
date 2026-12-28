@@ -3,6 +3,7 @@ import AuthenticationServices
 import Combine
 import Foundation
 import Security
+import UniformTypeIdentifiers
 import WebKit
 
 enum PGSpace: Int, CaseIterable, Identifiable, Codable {
@@ -210,26 +211,43 @@ struct PGInbox: Decodable {
 
         var canReply: Bool { ["email", "telegram", "whatsapp", "linkedin", "viber"].contains(channel) }
 
-        func replyTarget(in messages: [PGHistory.Message]) -> PGHistory.Message? {
-            guard canReply else { return nil }
-            let candidates = messages.filter { $0.channel == channel && !$0.id.isEmpty }
-            return candidates.last(where: { $0.direction == "in" }) ?? candidates.last
-        }
+        var canAttach: Bool { ["email", "telegram", "whatsapp"].contains(channel) }
 
         // Match Messages' threadPath. Always pin the message, even on a multi-channel person thread.
-        func replyRequest(to message: PGHistory.Message, text: String, session: String) throws -> URLRequest {
+        func sendRequest(reply: PGHistory.Message?, source: PGHistory.Message?, text: String,
+                         attachment: URL?, session: String) throws -> URLRequest {
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard canReply, message.channel == channel, !message.id.isEmpty, !text.isEmpty,
+            let operation = reply == nil ? "/send" : "/reply"
+            guard canReply, let route = reply ?? source, route.channel == channel, !route.id.isEmpty, !text.isEmpty,
                   !key.isEmpty, key != ".", key != "..", !session.isEmpty,
                   let path = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))),
-                  let url = URL(string: "https://messages.desk.atmagaming.com/api/threads/" + path + "/reply")
-            else { throw PGFailure("Select a message to reply to.") }
-            guard text.utf16.count <= 20_000 else { throw PGFailure("Shorten your reply to 20,000 characters.") }
+                  let url = URL(string: "https://messages.desk.atmagaming.com/api/threads/" + path + operation)
+            else { throw PGFailure("Reopen the conversation to choose a destination.") }
+            guard text.utf16.count <= 20_000 else { throw PGFailure("Shorten your message to 20,000 characters.") }
+            var body: [String: Any] = ["text": text]
+            if let reply {
+                body["via"] = reply.id
+            } else {
+                body["channel"] = channel
+                body["source"] = route.id
+            }
+            if let attachment {
+                guard canAttach, attachment.isFileURL,
+                      let values = try? attachment.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .contentTypeKey]),
+                      values.isRegularFile == true, let size = values.fileSize, size > 0 else {
+                    throw PGFailure("Choose a nonempty file you can open.")
+                }
+                let limit = channel == "email" ? 25 : 64
+                guard size <= limit * 1024 * 1024 else { throw PGFailure("Choose a file up to \(limit) MB.") }
+                guard let data = try? Data(contentsOf: attachment), data.count == size else { throw PGFailure("Could not read the file.") }
+                body["files"] = [["name": attachment.lastPathComponent, "mime": values.contentType?.preferredMIMEType ?? "application/octet-stream",
+                                  "b64": data.base64EncodedString()]]
+            }
             var request = URLRequest(url: url, timeoutInterval: 270)
             request.httpMethod = "POST"
             request.setValue("Bearer " + session, forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text, "via": message.id])
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
             return request
         }
 
@@ -418,6 +436,7 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
     @Published var inboxes = [String: PGInbox]()
     @Published var answers = [String: String]()
     var drafts = [String: String]()
+    var attachments = [String: URL]()
     var replyTargets = [String: PGHistory.Message]()
     var replySession: PGReplySession?
     @Published private(set) var replying = Set<String>()
@@ -554,6 +573,7 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
         needs = []
         answers = [:]
         drafts = [:]
+        attachments = [:]
         replyTargets = [:]
         replySession = nil
         replying = []
@@ -606,7 +626,8 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
         return data
     }
 
-    @MainActor func reply(_ thread: PGInbox.Thread, to message: PGHistory.Message, input: String) async throws -> PGReplyResult {
+    @MainActor func send(_ thread: PGInbox.Thread, reply: PGHistory.Message?, source: PGHistory.Message? = nil,
+                         attachment: URL? = nil, input: String) async throws -> PGReplyResult {
         let id = thread.id
         guard signedIn, replying.insert(id).inserted else { throw CancellationError() }
         let start = generation
@@ -618,7 +639,10 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
         guard let session = await replySession?.token() else { return .signIn }
         #endif
         guard generation == start else { throw CancellationError() }
-        let request = try thread.replyRequest(to: message, text: input, session: session)
+        let request = try await Task.detached {
+            try thread.sendRequest(reply: reply, source: source, text: input, attachment: attachment, session: session)
+        }.value
+        guard generation == start else { throw CancellationError() }
         let data: Data
         let status: Int
         #if PAIGRAM_DEV
@@ -636,8 +660,9 @@ final class PGService: NSObject, ObservableObject, ASWebAuthenticationPresentati
             throw PGFailure(receipt?.message ?? receipt?.error ?? "Delivery unknown. Check the conversation before resending.")
         }
         guard receipt?.state == "verified" else { return .unverified }
-        if drafts[id] == input {
+        if drafts[id] == input, attachments[id] == attachment, replyTargets[id]?.id == reply?.id {
             drafts[id] = nil
+            attachments[id] = nil
             replyTargets[id] = nil
         }
         return .verified
