@@ -93,7 +93,7 @@ struct NativeCheck {
                     precondition(bar.profile.minX > inset && bar.contacts.minX >= bar.profile.maxX)
                     precondition(bar.folders.height == 34 && bar.profile.midY == 17 && bar.contacts.midY == 17 && bar.calls.midY == 17)
                     precondition(bar.calls.minX >= bar.contacts.maxX && bar.search.minX >= bar.calls.maxX && bar.search.midY == 17 && bar.folders.minX > bar.search.maxX)
-                    precondition(bar.folders.width > 140 && bar.folders.maxX < CGFloat(size))
+                    precondition(bar.folders.width > 140 && bar.folders.maxX == CGFloat(size))
                 }
             }
         }

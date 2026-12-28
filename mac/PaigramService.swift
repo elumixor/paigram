@@ -263,6 +263,15 @@ struct PGInbox: Decodable {
     let threads: [Thread]
 }
 
+struct PGOriginalEmail: Decodable {
+    let html, text: String?
+
+    var hasRemoteImages: Bool {
+        let sources = #"(?i)(?:\b(?:src|srcset|background)\s*=|\burl\()\s*["']?\s*https://"#
+        return html?.range(of: sources, options: .regularExpression) != nil
+    }
+}
+
 struct PGHistory: Decodable {
     struct Part: Decodable { let kind: String; let url, name, text: String? }
     struct Digest: Decodable {
@@ -369,7 +378,7 @@ private final class PGNoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
-/// Only the Desk sign-in runs in WebKit. Each linked account has an isolated, memory-only Clerk session.
+/// Desk sign-in runs in its own WebKit view. Each linked account has an isolated, memory-only Clerk session.
 @MainActor final class PGReplySession {
     let web: WKWebView
 

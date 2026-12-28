@@ -98,8 +98,7 @@ struct PGTopBarLayout {
         calls = NSMakeRect(contacts.maxX, 3, callsVisible ? 28 : 0, 28)
         search = NSMakeRect(calls.maxX, 3, 28, 28)
         let left = search.maxX + 4
-        let dragArea = min(90, max(24, width * 0.06))
-        folders = NSMakeRect(left, 0, max(1, width - left - dragArea), Self.height)
+        folders = NSMakeRect(left, 0, max(1, width - left), Self.height)
     }
 
     /// Keep a full-size hit area around the 14-point artwork.
@@ -417,15 +416,114 @@ private struct PGRow: View {
     }
 }
 
+/// Render only the selected MIME body. Never share cookies or a script bridge with Desk sign-in.
+private struct PGMailWebView: NSViewRepresentable {
+    let html: String
+    let remoteImages: Bool
+
+    final class Navigation: NSObject, WKNavigationDelegate {
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            let url = action.request.url
+            if action.navigationType == .linkActivated, let url,
+               ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
+                NSWorkspace.shared.open(url)
+            }
+            decisionHandler(action.targetFrame?.isMainFrame == true && url?.absoluteString == "about:blank" ? .allow : .cancel)
+        }
+    }
+
+    func makeCoordinator() -> Navigation { Navigation() }
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = context.coordinator
+        let images = remoteImages ? "data: https:" : "data:"
+        let policy = "default-src 'none'; style-src 'unsafe-inline'; img-src " + images + "; font-src data:; base-uri 'none'; form-action 'none'"
+        web.loadHTMLString("""
+            <!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+            <meta http-equiv="Content-Security-Policy" content="\(policy)">
+            \(html)
+            """, baseURL: nil)
+        return web
+    }
+    func updateNSView(_ web: WKWebView, context: Context) {}
+}
+
+private struct PGEmailReader: View {
+    let message: PGHistory.Message
+    let service: PGService
+    @Environment(\.dismiss) private var dismiss
+    @State private var original: PGOriginalEmail?
+    @State private var canLoadImages = false
+    @State private var failed = false
+    @State private var attempt = 0
+    @State private var remoteImages = false
+
+    var body: some View {
+        let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 900, height: 750)
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: message.subject ?? "Email").font(.headline).lineLimit(2)
+                    HStack {
+                        if let sender = message.fromName { Text(verbatim: sender).lineLimit(1) }
+                        Text(Date(timeIntervalSince1970: message.at / 1000).formatted())
+                    }.font(.callout).foregroundColor(.secondary)
+                }
+                Spacer()
+                if canLoadImages && !remoteImages {
+                    Button("Load Remote Images") { remoteImages = true }
+                        .help("Load images from the sender’s servers for this email")
+                }
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundColor(.secondary)
+                }.buttonStyle(.plain).keyboardShortcut(.cancelAction).accessibilityLabel("Close email")
+            }.padding(14)
+            Divider()
+            Group {
+                if let html = original?.html {
+                    PGMailWebView(html: html, remoteImages: remoteImages).id(remoteImages)
+                } else if let text = original?.text {
+                    ScrollView {
+                        Text(verbatim: text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding()
+                    }
+                } else if failed {
+                    VStack(spacing: 12) {
+                        Text("Couldn’t load the original email.")
+                        Button("Try Again") { attempt += 1 }
+                    }
+                } else {
+                    ProgressView("Opening email…")
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: min(840, screen.width - 80), height: min(720, screen.height - 120))
+        .task(id: attempt) {
+            failed = false
+            do {
+                let body: PGOriginalEmail = try await service.read("/phone/email", ["id": message.id])
+                original = body
+                canLoadImages = body.hasRemoteImages
+                failed = body.html == nil && body.text == nil
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+}
+
 private struct PGChatBubble: View {
     let message: PGHistory.Message
     let palette: PGPalette
     let width: CGFloat
     let agent: Bool
     let tail: Bool
-    let expanded: Bool
+    let showActions: Bool
     let reply: (() -> Void)?
-    let toggle: () -> Void
+    let openEmail: () -> Void
 
     private var summary: String? {
         guard message.channel == "email" else { return nil }
@@ -434,10 +532,8 @@ private struct PGChatBubble: View {
     private var outgoing: Bool { message.direction == "out" }
     private var accent: Color { outgoing ? palette.outLink : palette.inLink }
 
-    private var canExpand: Bool { summary != nil && !message.text.isEmpty }
-
     @ViewBuilder private var content: some View {
-        let reading = expanded ? nil : summary
+        let reading = summary
         let text = reading ?? message.text
         let excerpt = message.excerpt != nil && message.summary == nil && message.digest?.summary == nil
         if let sender = message.fromName, !sender.isEmpty, !outgoing, agent {
@@ -466,25 +562,31 @@ private struct PGChatBubble: View {
                 Label(part.name ?? part.text ?? part.kind.capitalized, systemImage: "paperclip").font(.callout)
             }
         }
-        if canExpand {
-            Button(action: toggle) {
-                HStack(spacing: 4) {
-                    Text(expanded ? (excerpt ? "Show excerpt" : "Show summary") : "Show full email")
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .semibold))
-                }.padding(.vertical, 2).contentShape(Rectangle())
-            }.buttonStyle(.plain).foregroundColor(accent).padding(.trailing, 56)
-        }
+    }
+
+    private func action(_ icon: String, _ label: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Image(systemName: icon).foregroundColor(palette.serviceText).frame(width: 28, height: 28)
+                .background(palette.serviceFill, in: Circle())
+        }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 5) {
+            if message.channel == "email" { action("envelope.open.fill", "Open original email", perform: openEmail) }
+            if let reply { action("arrowshape.turn.up.left.fill", "Reply", perform: reply) }
+        }.fixedSize().opacity(showActions ? 1 : 0).allowsHitTesting(showActions)
     }
 
     private var bubble: some View {
         VStack(alignment: .leading, spacing: 3) { content }
             .font(.system(size: palette.fontSize))
             .foregroundColor(outgoing ? palette.outText : palette.inText).tint(accent)
-            .padding(.trailing, canExpand ? 0 : 54)
+            .padding(.trailing, 54)
             .overlay(alignment: .bottomTrailing) {
                 Text(Date(timeIntervalSince1970: message.at / 1000), style: .time)
                     .font(.system(size: 11)).foregroundColor(outgoing ? palette.outTime : palette.inTime)
-                    .fixedSize().padding(.bottom, canExpand ? 3 : 0)
+                    .fixedSize()
             }
             .padding(.leading, outgoing ? 11 : 17).padding(.trailing, outgoing ? 17 : 11)
             .padding(.vertical, 7).frame(minHeight: 36)
@@ -501,7 +603,12 @@ private struct PGChatBubble: View {
     var body: some View {
         HStack(spacing: 0) {
             if outgoing { Spacer(minLength: 0) }
-            bubble.frame(maxWidth: min(610, max(160, width - 58)), alignment: outgoing ? .trailing : .leading)
+            HStack(spacing: 7) {
+                if outgoing { actions }
+                bubble.layoutPriority(-1)
+                if !outgoing { actions }
+            }.frame(maxWidth: min(610 + (message.channel == "email" ? 68 : 35), width - 18),
+                    alignment: outgoing ? .trailing : .leading)
             if !outgoing { Spacer(minLength: 0) }
         }.padding(.horizontal, 9)
         .contentShape(Rectangle())
@@ -533,7 +640,8 @@ private struct PGTimeline: View {
     let palette: PGPalette
     let agent: Bool
     let reply: ((PGHistory.Message) -> Void)?
-    @State private var expanded = Set<String>()
+    let service: PGService
+    @State private var reading: PGHistory.Message?
     @State private var atEnd = true
     @State private var hovered: PGHistory.Message?
     @State private var swipe = PGReplyGesture()
@@ -566,13 +674,11 @@ private struct PGTimeline: View {
             !Calendar.current.isDate(Date(timeIntervalSince1970: current.at / 1000), inSameDayAs: Date(timeIntervalSince1970: next.at / 1000))
     }
 
-    private func row(_ message: PGHistory.Message, index: Int, width: CGFloat, reader: ScrollViewProxy) -> some View {
+    private func row(_ message: PGHistory.Message, index: Int, width: CGFloat) -> some View {
         let offset = swipe.message?.id == message.id ? swipe.offset : 0
         return PGChatBubble(message: message, palette: palette, width: width, agent: agent, tail: endsGroup(index),
-                            expanded: expanded.contains(message.id), reply: reply.map { callback in { callback(message) } }) {
-            if !expanded.insert(message.id).inserted { expanded.remove(message.id) }
-            DispatchQueue.main.async { reader.scrollTo(message.id, anchor: .top) }
-        }
+                            showActions: hovered?.id == message.id && swipe.message == nil,
+                            reply: reply.map { callback in { callback(message) } }, openEmail: { reading = message })
         .offset(x: -offset)
         .overlay(alignment: .trailing) {
             if offset > 0 {
@@ -580,15 +686,6 @@ private struct PGTimeline: View {
                     .foregroundColor(palette.serviceText).frame(width: 32, height: 32)
                     .background(palette.serviceFill, in: Circle()).padding(.trailing, 12)
                     .opacity(min(1, offset / PGReplyGesture.threshold)).allowsHitTesting(false)
-            }
-        }
-        .overlay(alignment: message.direction == "out" ? .leading : .trailing) {
-            if let reply, hovered?.id == message.id, swipe.message == nil {
-                Button { reply(message) } label: {
-                    Image(systemName: "arrowshape.turn.up.left.fill")
-                        .foregroundColor(palette.serviceText).frame(width: 28, height: 28)
-                        .background(palette.serviceFill, in: Circle())
-                }.buttonStyle(.plain).help("Reply").accessibilityLabel("Reply").padding(.horizontal, 12)
             }
         }
         .onHover { inside in
@@ -613,7 +710,7 @@ private struct PGTimeline: View {
                                     .foregroundColor(palette.serviceText).padding(.horizontal, 8).padding(.vertical, 3)
                                     .background(palette.serviceFill, in: Capsule()).padding(.vertical, 2)
                             }
-                            row(message, index: index, width: geo.size.width, reader: reader).id(message.id)
+                            row(message, index: index, width: geo.size.width).id(message.id)
                         }
                         Color.clear.frame(height: 1).id("end").onAppear { atEnd = true }.onDisappear { atEnd = false }
                     }.padding(.vertical, 10).frame(minHeight: geo.size.height, alignment: .bottom)
@@ -633,6 +730,9 @@ private struct PGTimeline: View {
                     }
                 }
             }
+        }
+        .sheet(item: $reading) { message in
+            PGEmailReader(message: message, service: service)
         }
     }
 }
@@ -1038,7 +1138,7 @@ struct PGDetailView: View {
             }.buttonStyle(.link).disabled(older).padding(5).frame(maxWidth: .infinity).background(palette.background)
         }
         if !messages.isEmpty {
-            PGTimeline(messages: messages, palette: palette, agent: isAgent, reply: replyAction)
+            PGTimeline(messages: messages, palette: palette, agent: isAgent, reply: replyAction, service: service)
         } else {
             Spacer()
             if !loaded && error == nil { ProgressView().controlSize(.small) }

@@ -71,6 +71,12 @@ struct Check {
         precondition(PGFolderChoice.matches("linkedin", in: choices).count == 2)
         precondition(PGFolderChoice.matches("", in: choices).isEmpty)
         precondition(PGFolderChoice.matches("https://t.me/example", in: choices).isEmpty)
+        for html in ["<IMG SRC='https://example.com/image'>", "<td background=https://example.com/bg>", "url(https://example.com/bg)"] {
+            precondition(PGOriginalEmail(html: html, text: nil).hasRemoteImages)
+        }
+        for html in ["<a href='https://example.com'>Link</a>", "<img src='data:image/png;base64,cG5n'>"] {
+            precondition(!PGOriginalEmail(html: html, text: nil).hasRemoteImages)
+        }
         if let mode = CommandLine.arguments.dropFirst().first, mode == "live" || mode == "live-folders" {
             try await checkLive(foldersOnly: mode == "live-folders")
             return

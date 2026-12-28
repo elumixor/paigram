@@ -294,6 +294,15 @@ index ccee489..afb77e3 100644
 @@ -1159 +1203 @@ class AuthController : GenericViewController<AuthView> {
 -            _ = window?.makeFirstResponder(controller.firstResponder())
 +            if !genericView.showingPai { _ = window?.makeFirstResponder(controller.firstResponder()) }
+diff --git a/Telegram-Mac/ChatAccessoryModel.swift b/Telegram-Mac/ChatAccessoryModel.swift
+index 2851ccd..0bd0753 100644
+--- a/Telegram-Mac/ChatAccessoryModel.swift
++++ b/Telegram-Mac/ChatAccessoryModel.swift
+@@ -33,0 +34,4 @@ class ChatAccessoryView : Button {
++    var hidesBackground: Bool {
++        get { backgroundView.isHidden }
++        set { backgroundView.isHidden = newValue }
++    }
 diff --git a/Telegram-Mac/ChatController.swift b/Telegram-Mac/ChatController.swift
 index 89698e8..39a3472 100644
 --- a/Telegram-Mac/ChatController.swift
@@ -379,31 +388,33 @@ index 89698e8..39a3472 100644
 +            viewDidChangedNavigationLayout(navigation.genericView.state)
 +        }
 diff --git a/Telegram-Mac/ChatHeaderController.swift b/Telegram-Mac/ChatHeaderController.swift
-index de81b00..a3f4dea 100644
+index de81b00..d15ea86 100644
 --- a/Telegram-Mac/ChatHeaderController.swift
 +++ b/Telegram-Mac/ChatHeaderController.swift
-@@ -832,0 +833,7 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
+@@ -832,0 +833,8 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
 +    var inline = false {
 +        didSet {
 +            backgroundColor = inline ? .clear : theme.colors.background
++            container.hidesBackground = inline
 +            container.backgroundColor = backgroundColor
 +            needsDisplay = true
 +        }
 +    }
-@@ -932,0 +940 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
+@@ -932,0 +941,2 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
++            newContainer.hidesBackground = inline
 +            if inline { newContainer.backgroundColor = .clear }
-@@ -940 +948 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
+@@ -940 +950 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
 -            let width = frame.width - (40 + (dismiss.isHidden ? 0 : 30))
 +            let width = max(1, frame.width - (40 + (dismiss.isHidden ? 0 : 30)))
-@@ -1077 +1085 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
+@@ -1077 +1087 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
 -        self.backgroundColor = theme.colors.background
 +        self.backgroundColor = inline ? .clear : theme.colors.background
-@@ -1082 +1090 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
+@@ -1082 +1092 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
 -        container.backgroundColor = theme.colors.background
 +        container.backgroundColor = backgroundColor
-@@ -1111,0 +1120 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
+@@ -1111,0 +1122 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
 +            availableWidth = max(1, availableWidth)
-@@ -1130,0 +1140 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
+@@ -1130,0 +1142 @@ class ChatPinnedView : Control, ChatHeaderProtocol {
 +        guard !inline else { return }
 diff --git a/Telegram-Mac/ChatInputActionsView.swift b/Telegram-Mac/ChatInputActionsView.swift
 index d29e0b6..7994caa 100644
