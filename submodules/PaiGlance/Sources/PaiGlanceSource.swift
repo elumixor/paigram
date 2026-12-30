@@ -370,7 +370,7 @@ public final class PaiGlanceLiveSource: PaiGlanceSource {
     /// A change card (`GET /changes/<hash>`), with the record its hash is over.
     public func change(hash: String, completion: @escaping (Result<PaiGlance.Change, Error>) -> Void) {
         get(PaiChangePath.card(hash)) { result in
-            completion(result.flatMap { data in Result { try JSONDecoder().decode(PaiGlance.Change.self, from: data) } })
+            completion(result.flatMap { data in Result { try PaiGlance.Change.decode(data, requested: hash) } })
         }
     }
 
@@ -454,6 +454,14 @@ extension PaiGlance {
         /// Epoch milliseconds.
         public let expires: Double?
         public let record: PaiCanonical.Value?
+
+        /// Bind the response to the notification before the watch can display, deny or sign it.
+        static func decode(_ data: Data, requested: String) throws -> Self {
+            let card = try JSONDecoder().decode(Self.self, from: data)
+            guard PaiChangeCheck.isHash(requested), requested == card.hash else { throw PaiChangeCheck.Failure.wrongChange }
+            if let record = card.record, PaiChangeCheck.hashOf(record) != requested { throw PaiChangeCheck.Failure.forged }
+            return card
+        }
 
         public var isPending: Bool { status == "pending" }
         public var kind: PaiSignKind? { record.flatMap(PaiChangeCheck.signKind) }

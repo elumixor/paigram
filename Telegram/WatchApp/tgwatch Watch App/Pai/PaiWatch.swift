@@ -152,13 +152,13 @@ final class PaiWatch: NSObject, WCSessionDelegate {
     /// (its record hashes to it, it waits, the watch may sign it), tapped with this watch's key, and its challenge
     /// rebuilt from the record and the tap is signed after the watch's passcode or wrist check. `done` gets nil once the
     /// box took it, else what to tell him.
-    func approve(_ change: PaiGlance.Change, done: @escaping (String?) -> Void) {
-        decide(hash: change.hash, done: done) { source, finish in
+    func approve(_ change: PaiGlance.Change, requested: String, done: @escaping (String?) -> Void) {
+        decide(hash: requested, done: done) { source, finish in
             let store = PaiDeviceKeyStore.watch
             let kind: PaiSignKind
             let spki: Data?
             do {
-                kind = try PaiChangeCheck.check(requested: change.hash, hash: change.hash, status: change.status, record: change.record)
+                kind = try PaiChangeCheck.check(requested: requested, hash: change.hash, status: change.status, record: change.record)
                 spki = try store.publicKey()
             } catch {
                 return finish(error.localizedDescription)

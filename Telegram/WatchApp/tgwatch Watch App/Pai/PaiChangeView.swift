@@ -78,7 +78,9 @@ struct PaiChangeView: View {
         pai.change(hash) { result in
             switch result {
             case let .success(change): self.change = change
-            case .failure: message = "Can't reach pai"
+            case let .failure(error):
+                change = nil
+                message = (error as? PaiChangeCheck.Failure)?.localizedDescription ?? "Can't reach pai"
             }
         }
     }
@@ -92,7 +94,7 @@ struct PaiChangeView: View {
 
     private func approve(_ change: PaiGlance.Change) {
         message = nil
-        pai.approve(change, done: settled)
+        pai.approve(change, requested: hash, done: settled)
     }
 
     private func settled(_ error: String?) {

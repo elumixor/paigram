@@ -210,6 +210,22 @@ final class PaiDeviceKeyTests: XCTestCase {
         }
     }
 
+    func testWatchRejectsAValidButDifferentCardBeforeOfferingActions() throws {
+        func response(_ hash: String, record: String) -> Data {
+            Data(#"{"hash":"\#(hash)","status":"pending","record":\#(record)}"#.utf8)
+        }
+        let other = response(Self.unlockHash, record: Self.unlock)
+        XCTAssertThrowsError(try PaiGlance.Change.decode(other, requested: Self.grantHash)) {
+            XCTAssertEqual($0 as? PaiChangeCheck.Failure, .wrongChange)
+        }
+        let altered = response(Self.grantHash, record: Self.unlock)
+        XCTAssertThrowsError(try PaiGlance.Change.decode(altered, requested: Self.grantHash)) {
+            XCTAssertEqual($0 as? PaiChangeCheck.Failure, .forged)
+        }
+        let valid = try PaiGlance.Change.decode(response(Self.grantHash, record: Self.grant), requested: Self.grantHash)
+        XCTAssertTrue(valid.isPending && valid.watchSigns)
+    }
+
     func testCheckRefusesAnotherCardAForgedRecordAndADecidedOne() throws {
         let unlock = try record(Self.unlock)
         XCTAssertEqual(try PaiChangeCheck.check(requested: Self.unlockHash, hash: Self.unlockHash, status: "pending", record: unlock), .card)
