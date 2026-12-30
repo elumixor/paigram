@@ -10,7 +10,7 @@ import TelegramCore
 /// `approve(hash)`: it opens the card's screen (`PaiChangeScreen`), which runs the checks before Face ID (`review`:
 /// the record hashes to the card, the card waits, its kind is known, a grant is well formed, then the script and its
 /// keys or the datovka files), shows what the record says, and only on its Approve taps
-/// (`POST /changes/<hash>/tap`), asks Face ID and posts the assertion (`sign`). The tap follows the screen: reading a
+/// (`POST /changes/<hash>/tap`), asks Face ID concurrently and posts the checked assertion (`sign`). The tap follows the screen: reading a
 /// long script never outlasts the tap's two minutes. Denying needs no key. Also here: the unlock request, pairing this
 /// iPhone (a fresh sign-in's ticket, then the key and its proof) and the Watch (its key and proof relayed, then the
 /// card that confirms it approved here), the confirm card of a new device, and the kill switch's Resume, which talks to
@@ -97,10 +97,12 @@ public enum PaiApprove {
         let store = PaiDeviceKeyStore.phone
         guard let spki = try store.publicKey() else { throw PaiDeviceKeyStore.KeyError.noKey }
         let hash = review.change.hash
-        let tap = try await client.call(PaiTap.self, PaiChangePath.tap(hash), method: "POST", body: ["keyId": PaiDeviceKey.keyId(spki: spki)])
-        let challenge = try PaiChangeCheck.challenge(kind: review.kind, hash: hash, record: review.record, tap: tap)
-        let assertion = try await store.assert(challenge: challenge, reason: PaiChangeFormat.reason(review.binding))
-        _ = try await client.call(JSONValue.self, PaiChangePath.approve(hash), method: "POST", body: ["assertion": assertion.json])
+        let assertion = try await store.assert(reason: PaiChangeFormat.reason(review.binding)) {
+            let tap = try await client.call(PaiTap.self, PaiChangePath.tap(hash), method: "POST", body: ["keyId": PaiDeviceKey.keyId(spki: spki)], timeout: PaiChangePath.tapTimeout)
+            return try PaiChangeCheck.challenge(kind: review.kind, hash: hash, record: review.record, tap: tap)
+        }
+        try Task.checkCancellation()
+        _ = try await client.call(JSONValue.self, PaiChangePath.approve(hash), method: "POST", body: ["assertion": assertion.json], timeout: PaiChangePath.approveTimeout)
     }
 
     /// A root card's kept script, hashing to the card's sha256: pai's pin script as its keys (each this iPhone, or a

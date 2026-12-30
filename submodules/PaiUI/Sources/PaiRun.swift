@@ -22,6 +22,8 @@ public struct PaiRun: Codable, Equatable {
     /// The agent whose work it is.
     public let owner: String
     public let goal: String
+    /// Long task instructions are available on disclosure, never used as the short goal.
+    public let description: String?
     public let subtitle: String?
     /// A lucide icon name (`PaiRun.symbol`).
     public let icon: String?
@@ -37,6 +39,7 @@ public struct PaiRun: Codable, Equatable {
         id = try c.decode(Int.self, forKey: .id)
         owner = try c.decode(String.self, forKey: .owner)
         goal = try c.decode(String.self, forKey: .goal)
+        description = try? c.decodeIfPresent(String.self, forKey: .description)
         subtitle = try? c.decodeIfPresent(String.self, forKey: .subtitle)
         icon = try? c.decodeIfPresent(String.self, forKey: .icon)
         state = try c.decode(State.self, forKey: .state)
@@ -46,14 +49,23 @@ public struct PaiRun: Codable, Equatable {
         endedAt = try? c.decodeIfPresent(Double.self, forKey: .endedAt)
     }
 
-    private enum CodingKeys: String, CodingKey { case id, owner, goal, subtitle, icon, state, steps, result, createdAt, endedAt }
+    private enum CodingKeys: String, CodingKey { case id, owner, goal, description, subtitle, icon, state, steps, result, createdAt, endedAt }
 
     /// It waits on him now: a step of it does.
     public var waitsOnYou: Bool { !state.isEnded && steps.contains { $0.state == .needsYou } }
 
+    /// Browser work occupies one line. Keep pending decisions usable without exposing the attempt log.
+    public var compactBrowser: Bool { icon == "globe" }
+
+    public func visibleSteps(expanded: Bool) -> [Step] {
+        if expanded { return steps }
+        if !compactBrowser { return state.isEnded && state != .failed ? [] : steps }
+        return state.isEnded ? [] : steps.filter { $0.state == .needsYou }
+    }
+
     /// Part of every cached row list's name: raised when a run cached by an older build would read differently (a
     /// browser step's approval became a browser task's grant), so no screen opens on rows the box no longer sends.
-    static let cacheVersion = 3
+    static let cacheVersion = 4
 
     /// The `/needs` id of a run's step, the key his answer settles (`PaiSettled`).
     public static func needId(run: Int, step: String) -> String { "run:\(run):\(step)" }
@@ -106,6 +118,16 @@ public struct PaiRun: Codable, Equatable {
         public let state: State
         /// The line under it: what happens now, or how it ended.
         public let message: String?
+        public let paymentWarning: String?
+
+        /// Older releases included the warning only in the failure message.
+        public var retryWarning: String? {
+            if let warning = paymentWarning?.paiNonEmpty { return warning }
+            guard let message, message.localizedCaseInsensitiveContains("may have gone through") else { return nil }
+            return message
+        }
+
+        public func disclosedImage(_ open: Bool) -> String? { open ? image : nil }
         /// Its fine detail, folded.
         public let detail: [String]
         public let url: String?
@@ -128,6 +150,7 @@ public struct PaiRun: Codable, Equatable {
             title = try c.decode(String.self, forKey: .title)
             state = try c.decode(State.self, forKey: .state)
             message = try? c.decodeIfPresent(String.self, forKey: .message)
+            paymentWarning = try? c.decodeIfPresent(String.self, forKey: .paymentWarning)
             detail = (try? c.decodeIfPresent([String].self, forKey: .detail)) ?? []
             url = try? c.decodeIfPresent(String.self, forKey: .url)
             progress = try? c.decodeIfPresent(Double.self, forKey: .progress)
@@ -140,7 +163,7 @@ public struct PaiRun: Codable, Equatable {
             endedAt = try? c.decodeIfPresent(Double.self, forKey: .endedAt)
         }
 
-        private enum CodingKeys: String, CodingKey { case id, title, state, message, detail, url, progress, ask, answer, buttons, image, live, startedAt, endedAt }
+        private enum CodingKeys: String, CodingKey { case id, title, state, message, paymentWarning, detail, url, progress, ask, answer, buttons, image, live, startedAt, endedAt }
 
         /// What it asks while it waits on him.
         public var waiting: Ask? { state == .needsYou ? ask : nil }

@@ -178,6 +178,11 @@ public struct PaiTap: Decodable, Equatable {
 
 /// A card's routes on the box, for a hash `PaiChangeCheck.isHash` took.
 public enum PaiChangePath {
+    /// Allow the holder to finish its bounded checks on both devices. These are HTTP ceilings only.
+    /// The server still enforces the card expiry, the two-minute tap and single use.
+    public static let tapTimeout: TimeInterval = 145
+    public static let approveTimeout: TimeInterval = 115
+
     public static func card(_ hash: String) -> String { "/changes/\(hash)" }
     public static func tap(_ hash: String) -> String { "/changes/\(hash)/tap" }
     public static func approve(_ hash: String) -> String { "/changes/\(hash)/approve" }

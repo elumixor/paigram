@@ -4,16 +4,15 @@ import SwiftUI
 /// runs or waits), Watch live while it is unfinished and has a live view (`PaiLiveView`), a link, then indented under it
 /// his answer, what it asks while it waits (`PaiGroupRunAsk`; a code or a phone check after its line, which names the
 /// tab's origin), its buttons once finished or while it runs, its line ("Starting…" while his answer is on its way, a
-/// refusal in red), its progress, its screenshot (`image`: under it while unfinished, behind Details once finished) and
-/// its detail folded behind Details (open while it runs).
+/// refusal in red), its progress, its screenshot and its detail. Both stay behind Details even during an attempt.
 @available(iOS 16.0, *)
 struct PaiGroupRunStep: View {
     let step: PaiRun.Step
     let now: Date
     @ObservedObject var presser: PaiRunPresser
 
-    /// His fold of the detail; nil follows the step (open while it runs).
-    @State private var detailOpen: Bool?
+    var compact = false
+    @State private var detailOpen = false
     @Environment(\.openURL) private var openURL
 
     /// How far a step's marks and body sit in from the card's edge.
@@ -22,9 +21,9 @@ struct PaiGroupRunStep: View {
     private static let shotHeight: CGFloat = 220
 
     private var busy: Bool { presser.busy == step.id }
-    private var showsDetail: Bool { detailOpen ?? (step.state == .running) }
-    /// What Details folds: the detail, and a finished step's screenshot.
-    private var hasMore: Bool { !step.detail.isEmpty || (step.image != nil && step.state.isFinished) }
+    private var showsDetail: Bool { detailOpen }
+    /// What Details folds: the detail, and the screenshot.
+    private var hasMore: Bool { !step.detail.isEmpty || step.image != nil }
 
     /// A code or a phone check: its line names the tab's origin, so it comes before the ask.
     private var originFirst: Bool {
@@ -36,7 +35,7 @@ struct PaiGroupRunStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            titleLine
+            if !compact { titleLine }
             VStack(alignment: .leading, spacing: 6) {
                 if let answer = step.answer {
                     Text("\(answer.fromChat ? "Answered from your chat" : "You answered"): \(answer.text)")
@@ -44,6 +43,10 @@ struct PaiGroupRunStep: View {
                 }
                 if originFirst, let line {
                     Text(line).font(.caption.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                }
+                if let warning = step.retryWarning {
+                    Text(warning).font(.caption.weight(.semibold)).foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let ask = step.waiting {
                     PaiGroupRunAsk(step: step, ask: ask, now: now, presser: presser)
@@ -54,7 +57,7 @@ struct PaiGroupRunStep: View {
                 if let progress = step.progress, !step.state.isFinished {
                     ProgressView(value: max(0, min(1, progress))).tint(.accentColor)
                 }
-                if let image = step.image, !step.state.isFinished || showsDetail {
+                if let image = step.disclosedImage(showsDetail) {
                     PaiAuthedImage(path: image)
                         .frame(maxWidth: .infinity, maxHeight: Self.shotHeight)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -64,7 +67,7 @@ struct PaiGroupRunStep: View {
                     detail
                 }
             }
-            .padding(.leading, Self.indent)
+            .padding(.leading, compact ? 0 : Self.indent)
         }
     }
 
@@ -106,7 +109,8 @@ struct PaiGroupRunStep: View {
 
     /// The step's line, unless it only repeats the question its ask draws.
     private var line: String? {
-        guard let message = step.message?.paiNonEmpty else { return nil }
+        guard let message = step.message?.paiNonEmpty, message != step.retryWarning else { return nil }
+        if compact && !originFirst && step.retryWarning != nil { return nil }
         return step.waiting?.question == message ? nil : message
     }
 

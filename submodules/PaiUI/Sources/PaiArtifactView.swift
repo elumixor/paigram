@@ -19,6 +19,9 @@ public struct PaiArtifact: Codable, Equatable {
 
     public var heading: String { title?.paiNonEmpty ?? name.paiNonEmpty ?? "Artifact" }
 
+    /// Keep the attachment control short. A mock still advertises that it needs a review.
+    public var attachmentLabel: String { mock == nil ? heading : "Review mock · " + heading }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         file = try c.decode(String.self, forKey: .file)

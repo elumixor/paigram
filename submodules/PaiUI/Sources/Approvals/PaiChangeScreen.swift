@@ -40,6 +40,7 @@ final class PaiChangeScreen {
     }
     private weak var controller: ItemListController?
     private var done: ((PaiApprove.Outcome) -> Void)?
+    private var signing: Task<Void, Never>?
     private var outcome: PaiApprove.Outcome = .closed
 
     /// How long "Approved" shows before the screen closes.
@@ -198,9 +199,11 @@ final class PaiChangeScreen {
     private func approve() {
         guard let review = state.review, state.busy == nil, !state.approved else { return }
         state.busy = .approve
-        Task {
+        signing = Task {
+            defer { signing = nil }
             do {
                 try await PaiApprove.sign(review)
+                guard !Task.isCancelled else { return }
                 state.busy = nil
                 state.approved = true
                 outcome = .approved
@@ -208,6 +211,7 @@ final class PaiChangeScreen {
                 try? await Task.sleep(for: Self.linger)
                 close()
             } catch {
+                guard !Task.isCancelled else { return }
                 state.busy = nil
                 refused(error)
             }
@@ -244,6 +248,7 @@ final class PaiChangeScreen {
     /// Tells the flow how it ended, once.
     private func finish() {
         guard let done else { return }
+        signing?.cancel()
         self.done = nil
         PaiApprove.closed(hash)
         done(outcome)

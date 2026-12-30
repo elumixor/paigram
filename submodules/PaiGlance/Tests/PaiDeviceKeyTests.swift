@@ -142,6 +142,12 @@ final class PaiDeviceKeyTests: XCTestCase {
         }
     }
 
+    func testBothDevicesCanWaitForAQueuedHolderWithoutExtendingTapValidity() {
+        XCTAssertGreaterThan(PaiChangePath.tapTimeout, 130)
+        XCTAssertGreaterThan(PaiChangePath.approveTimeout, 100)
+        XCTAssertLessThan(PaiChangePath.approveTimeout, 120)
+    }
+
     func testAnApprovalNeedOpensAsItsCard() {
         let hash = String(repeating: "a", count: 64)
         let base: [String: Any] = ["id": "run:7:approve", "question": "Approve the grant", "kind": "card", "createdAt": 1_765_800_000_000.0]
@@ -341,5 +347,46 @@ private extension Data {
             let start = hex.index(hex.startIndex, offsetBy: offset)
             return UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16)!
         })
+    }
+}
+
+extension PaiDeviceKeyTests {
+    /// Neither an arbitrarily slow challenge nor unlocking first may determine the other operation's start.
+    func testFaceIDStartsBeforeSlowChallengeAndBothMustComplete() async throws {
+        let began = expectation(description: "Face ID started")
+        let requested = expectation(description: "Server tap started")
+        let task = Task {
+            try await PaiDeviceKeyStore.authorize(challenge: {
+                requested.fulfill()
+                await self.fulfillment(of: [began], timeout: 1)
+                return Data([0x42])
+            }, authenticate: {
+                began.fulfill()
+                await self.fulfillment(of: [requested], timeout: 1)
+            })
+        }
+        let challenge = try await task.value
+        XCTAssertEqual(challenge, Data([0x42]))
+    }
+
+    func testRefusedAndCancelledApprovalsCannotSign() async {
+        enum Refusal: Error { case auth, server }
+        do {
+            _ = try await PaiDeviceKeyStore.authorize(challenge: { Data([1]) }, authenticate: { throw Refusal.auth })
+            XCTFail("Face ID refused")
+        } catch Refusal.auth {} catch { XCTFail("Expected user refusal") }
+        do {
+            _ = try await PaiDeviceKeyStore.authorize(challenge: { throw Refusal.server }, authenticate: {})
+            XCTFail("The challenge was refused")
+        } catch Refusal.server {} catch { XCTFail("Expected server refusal") }
+        let task = Task {
+            try await PaiDeviceKeyStore.authorize(challenge: { Data([1]) }, authenticate: {
+                withUnsafeCurrentTask { $0?.cancel() }
+            })
+        }
+        do {
+            _ = try await task.value
+            XCTFail("A dismissed card must not sign")
+        } catch is CancellationError {} catch { XCTFail("Expected cancellation") }
     }
 }

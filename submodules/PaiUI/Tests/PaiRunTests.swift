@@ -46,6 +46,49 @@ final class PaiRunTests: XCTestCase {
         try XCTUnwrap(try decodeRow().meta.run)
     }
 
+    func testBrowserOnlyShowsPendingDecisionsAndNeverLoadsScreenshotsUntilRequested() throws {
+        let run = try decodedRun()
+        XCTAssertTrue(run.compactBrowser)
+        let visible = run.visibleSteps(expanded: false)
+        XCTAssertEqual(visible, run.steps.filter { $0.state == .needsYou })
+        XCTAssertTrue(visible.contains { $0.id == "grant" })
+        XCTAssertEqual(run.visibleSteps(expanded: true), run.steps)
+        XCTAssertNil(run.steps[2].disclosedImage(false))
+        XCTAssertEqual(run.steps[2].disclosedImage(true), "/browser-tasks/12/attempt.1.png")
+
+        let task = #"{"id":1,"owner":"a","goal":"Read news","description":"Internal instructions","icon":"globe","state":"done","steps":[{"id":"old","title":"Old approval","state":"needs_you"}]}"#
+        let done = try JSONDecoder().decode(PaiRun.self, from: Data(task.utf8))
+        XCTAssertEqual(done.goal, "Read news")
+        XCTAssertEqual(done.description, "Internal instructions")
+        XCTAssertTrue(done.visibleSteps(expanded: false).isEmpty)
+        let plain = task.replacingOccurrences(of: "globe", with: "terminal").replacingOccurrences(of: "done", with: "running")
+        let normal = try JSONDecoder().decode(PaiRun.self, from: Data(plain.utf8))
+        XCTAssertFalse(normal.compactBrowser)
+        XCTAssertEqual(normal.visibleSteps(expanded: false).count, 1)
+    }
+
+    func testFoldedBrowserPaymentWarningSurvivesLegacyAndCurrentFailures() throws {
+        for field in ["message", "paymentWarning"] {
+            let json = #"{"id":"retry","title":"Retry","state":"needs_you","\#(field)":"Payment may have gone through. Check before retrying."}"#
+            let step = try JSONDecoder().decode(PaiRun.Step.self, from: Data(json.utf8))
+            XCTAssertEqual(step.retryWarning, "Payment may have gone through. Check before retrying.")
+        }
+        XCTAssertNil(try decodedRun().steps[2].retryWarning)
+    }
+
+    func testMigratedCallsDoNotLeaveMessagesOrDayMarkers() throws {
+        let migrated = Self.row.replacingOccurrences(of: #""meta": {"run""#, with: #""meta": {"callStored": "telegram::call:123", "run""#)
+        let row = try JSONDecoder().decode(PaiLogMessage.self, from: Data(migrated.utf8))
+        XCTAssertTrue(PaiGroupItems.build(rows: [row], pending: [], busy: [], newSince: nil).isEmpty)
+        XCTAssertFalse(PaiGroupItems.build(rows: [try decodeRow()], pending: [], busy: [], newSince: nil).isEmpty)
+    }
+
+    func testReviewAttachmentUsesTheShortTitle() throws {
+        let json = #"{"file":"1234567890abcdef.html","name":"report.html","size":83444,"title":"Daily review · 29 Dec"}"#
+        let report = try JSONDecoder().decode(PaiArtifact.self, from: Data(json.utf8))
+        XCTAssertEqual(report.attachmentLabel, "Daily review · 29 Dec")
+    }
+
     func testRunDecodesWithEveryAskKind() throws {
         let run = try decodedRun()
         XCTAssertEqual(run.id, 41)

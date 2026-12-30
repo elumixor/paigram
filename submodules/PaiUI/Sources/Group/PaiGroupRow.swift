@@ -112,8 +112,11 @@ struct PaiGroupRow: View {
         if let card = PaiAsk.Card(row) {
             agentCard { PaiGroupAskCard(row: row, card: card, answer: chat.answer(ask: card.askId)) }
         } else if let run = row.meta.run {
-            agentCard {
-                PaiGroupRunCard(row: row, run: run, owner: run.owner == row.from ? nil : store.agent(run.owner)?.name ?? run.owner)
+            let card = PaiGroupRunCard(row: row, run: run, owner: run.owner == row.from ? nil : store.agent(run.owner)?.name ?? run.owner)
+            if run.compactBrowser {
+                card.padding(.vertical, 2)
+            } else {
+                agentCard { card }
             }
         } else if let draft = row.meta.draftId {
             agentCard { PaiGroupDraftCard(row: row, draftId: draft, store: store) }

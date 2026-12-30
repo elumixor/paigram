@@ -60,6 +60,8 @@ enum PaiGroupItems {
     }
 
     static func build(rows: [PaiLogMessage], pending: [PaiOutbox.Message], busy: [(slug: String, turn: PaiGroupStore.Turn)], newSince: [String: Double]?) -> [Item] {
+        // Filter before grouping so a migrated recording leaves no day divider or avatar behind.
+        let rows = rows.filter { $0.meta.callStored?.hasPrefix("telegram::call:") != true }
         var items: [Item] = []
         let calendar = Calendar.current
         var lastDay: Date?

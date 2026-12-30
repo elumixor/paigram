@@ -452,6 +452,8 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
         public var route: Route?
         /// A run's card (`PaiRun`), redrawn in place as its steps go.
         public var run: PaiRun?
+        /// The Messages receipt for a historical recording imported from chat.
+        public var callStored: String?
         public var draftId: Int?
         public var draft: DraftRow?
         public var artifacts: [PaiArtifact]?
@@ -487,6 +489,7 @@ public struct PaiLogMessage: Codable, Identifiable, Equatable {
             showing = field(.showing)
             route = field(.route)
             run = field(.run)
+            callStored = field(.callStored)
             draftId = field(.draftId)
             draft = field(.draft)
             artifacts = field(.artifacts)

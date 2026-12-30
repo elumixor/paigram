@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// An HTML page an agent attached, drawn live in a sandboxed frame themed like the chat, clamped at 560 pt with
-/// Expand; a UI mock's page carries its version and Approve & build under it.
+/// A single attachment link. Its sandboxed frame is only constructed in the open sheet.
+/// A UI mock keeps its version and Approve & build controls there.
 @available(iOS 16.0, *)
 struct PaiGroupArtifact: View {
     let artifact: PaiArtifact
@@ -10,10 +10,33 @@ struct PaiGroupArtifact: View {
     @State private var clamped = false
     @State private var mocks = 0
 
+    @State private var opened = false
+
     var body: some View {
+        Button { opened = true } label: {
+            Label(artifact.attachmentLabel, systemImage: artifact.mock == nil ? "doc.text" : "rectangle.on.rectangle")
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+                .frame(minHeight: 32, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .sheet(isPresented: $opened) {
+            NavigationStack {
+                ScrollView { document }
+                    .navigationTitle(artifact.heading)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { opened = false }
+                        }
+                    }
+            }
+        }
+    }
+
+    private var document: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(artifact.heading).font(.footnote.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 8)
-            Divider()
             PaiArtifactFrame(file: artifact.file, theme: theme) { measure() }
                 .frame(height: height)
             if clamped {
@@ -29,9 +52,7 @@ struct PaiGroupArtifact: View {
                 mockFoot(mock).padding(10)
             }
         }
-        .frame(maxWidth: 340)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .frame(maxWidth: .infinity)
         .onAppear(perform: measure)
         .onReceive(NotificationCenter.default.publisher(for: PaiMocks.changed)) { _ in mocks += 1 }
     }

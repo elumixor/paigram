@@ -142,22 +142,40 @@ public struct PaiDeviceKeyStore {
 
     /// The stored key's assertion over `challenge` at `origin`, after Face ID (or the passcode) with `reason`.
     public func assert(challenge: Data, origin: String = PaiDeviceKey.origin, reason: String) async throws -> PaiAssertion {
+        try await assert(origin: origin, reason: reason) { challenge }
+    }
+
+    /// The user already reviewed the card and tapped Approve. Start Face ID immediately while the
+    /// server prepares the challenge. Only this tap can use the context, and both checks must succeed.
+    public func assert(origin: String = PaiDeviceKey.origin, reason: String, challenge: @escaping () async throws -> Data) async throws -> PaiAssertion {
         guard let blob = try read() else { throw KeyError.noKey }
         let context = LAContext()
-        #if !targetEnvironment(simulator)
-        do {
-            _ = try await context.evaluateAccessControl(try Self.accessControl(), operation: .useKeySign, localizedReason: reason)
-        } catch let error as LAError {
-            switch error.code {
-            case .userCancel, .appCancel, .systemCancel: throw KeyError.cancelled
-            case .passcodeNotSet: throw KeyError.noPasscode
-            default: throw KeyError.refused(error.localizedDescription)
+        defer { context.invalidate() }
+        let challenge = try await Self.authorize(challenge: challenge) {
+            #if !targetEnvironment(simulator)
+            do {
+                _ = try await context.evaluateAccessControl(try Self.accessControl(), operation: .useKeySign, localizedReason: reason)
+            } catch let error as LAError {
+                switch error.code {
+                case .userCancel, .appCancel, .systemCancel: throw KeyError.cancelled
+                case .passcodeNotSet: throw KeyError.noPasscode
+                default: throw KeyError.refused(error.localizedDescription)
+                }
             }
+            #endif
         }
-        #endif
         let key = try Self.load(blob, context: context)
         let signature = try key.signature(for: PaiDeviceKey.signedBytes(challenge: challenge, origin: origin))
         return PaiAssertion(spki: key.publicKey.derRepresentation, challenge: challenge, origin: origin, signature: signature.derRepresentation)
+    }
+
+    static func authorize(challenge: @escaping () async throws -> Data, authenticate: () async throws -> Void) async throws -> Data {
+        try Task.checkCancellation()
+        async let pending = challenge()
+        try await authenticate()
+        let value = try await pending
+        try Task.checkCancellation()
+        return value
     }
 
     // MARK: Key

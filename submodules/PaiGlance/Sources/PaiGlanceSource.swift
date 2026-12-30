@@ -376,13 +376,13 @@ public final class PaiGlanceLiveSource: PaiGlanceSource {
 
     /// A tap of this watch's key on card `hash`: the nonce its signature binds, valid two minutes.
     public func tap(hash: String, keyId: String, completion: @escaping (Result<PaiTap, Error>) -> Void) {
-        post(PaiChangePath.tap(hash), body: ["keyId": keyId]) { result in
+        post(PaiChangePath.tap(hash), body: ["keyId": keyId], timeout: PaiChangePath.tapTimeout) { result in
             completion(result.flatMap { data in Result { try JSONDecoder().decode(PaiTap.self, from: data) } })
         }
     }
 
     public func approve(hash: String, assertion: PaiAssertion, completion: @escaping (Result<Void, Error>) -> Void) {
-        post(PaiChangePath.approve(hash), body: ["assertion": assertion.json]) { completion($0.map { _ in () }) }
+        post(PaiChangePath.approve(hash), body: ["assertion": assertion.json], timeout: PaiChangePath.approveTimeout) { completion($0.map { _ in () }) }
     }
 
     /// Saying no needs no key: the device token alone denies.
@@ -393,12 +393,13 @@ public final class PaiGlanceLiveSource: PaiGlanceSource {
     // MARK: - HTTP
 
     /// A JSON POST; a refusal carries the box's `{error, code}`.
-    private func post(_ path: String, body: [String: Any], completion: @escaping (Result<Data, Error>) -> Void) {
+    private func post(_ path: String, body: [String: Any], timeout: TimeInterval = 10, completion: @escaping (Result<Data, Error>) -> Void) {
         guard let url = URL(string: config.baseURL + path) else {
             completion(.failure(PaiGlanceError.badResponse))
             return
         }
         var request = request(url)
+        request.timeoutInterval = timeout
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
